@@ -18,6 +18,14 @@ These measurements describe particular sessions and small experiments, not expec
 - **Results:** Runs q21-q30 of the Jev-on arm logged 429 cooldowns, so only q01-q20 compare Jev with no Jev. For q01-q20 (OFF versus ON): mean wall time 6.01 s versus 7.94 s; mean tool time 0.51 s versus 1.82 s; model input plus cache read 90.8k versus 88.2k tokens; output 1,758 versus 1,644 tokens; tool output about 24.4k versus 23.6k tokens; target in tool output 12/20 versus 13/20; judge score 32/40 versus 30/40. Across all 30 questions, the judge totals were 49/60 off and 48/60 on. ON searches always returned 6 hits. Only 7 of 20 pairs issued the same search query, and 5 of those returned identical tool output; in one of those 5 (q17), the ON answer was "not found" while OFF was correct.
 - **Caveats:** One sample per cell, and the agent's own query wording varied more than Jev changed the hits, so answer-score differences are within model noise. The plugin does not log successful Jev calls or their latency. OpenCode reported zero cost for both arms, which says nothing about subscription billing. The judge model family is the same as the answering model's.
 
+## Retrieval versus memory size
+
+- **Date and environment:** 2026-11-27; throwaway `mementod` 0.3.3 (SQLite + Candle) on the same memory copy (2,639 segments; the largest project has 805), no Jev, no agent.
+- **Sample and setup:** The same 30 questions, searched with the question text and with the first query the agent issued in the Jev-off end-to-end run, k = 50. The copy was shrunk by randomly deleting 75%, 50% or 25% of each project's segments (three seeds each), always keeping every target message. At full size, `global` scope was also run.
+- **Measured:** Target in the top 6 and top 12, and mean reciprocal rank (MRR) of the best-ranked target chunk.
+- **Results:** Project scope, question text, mean over seeds (top 6 / MRR): 25% 26.7/30, 0.75; 50% 24.7/30, 0.65; 75% 24.3/30, 0.57; 100% 24/30, 0.54. Agent query: 27.0/30, 0.71; 24.3/30, 0.63; 23.0/30, 0.55; 21/30, 0.51. Top 12 went from 28/30 to 25/30 in both. At full size, `global` scope (all projects) gave 23/30, 0.52 with the question and 21/30, 0.49 with the agent query, close to project scope.
+- **Caveats:** Random deletion only approximates growth; real growth adds more same-topic notes, which is probably harder. 30 questions with one target each. The agent query came from one run.
+
 ## Retrieval fixes after Jev removal
 
 - **Date and environment:** 2026-11-27; `scripts/retrieval-bench.py` (no agent, no model) against a throwaway SQLite `mementod` built from the repository at each step, on the same memory copy as above (2,639 segments). Jev was removed first (`a7d36a96632f`) because the two benchmarks above showed no accuracy gain.
