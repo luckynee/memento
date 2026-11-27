@@ -64,6 +64,13 @@ These measurements describe particular sessions and small experiments, not expec
 - **Results (control / faithful):** judge 80 / 85 of 120 (0/1/2 counts 10/20/30 versus 8/19/33; per repeat 41+39 versus 41+44); paired by question, faithful better on 6, worse on 2, tied on 22; target retrieved 48 / 49 of 60; search calls 65 / 70; tool output 274k / 314k characters; model input 194k / 207k tokens; mean wall time 6.66 / 6.64 s; answers saying "not found" or hedging 5 / 3. Repeats of the same arm got the same score on 26/30 (control) and 25/30 (faithful) questions.
 - **Caveats:** 6 versus 2 is not statistically significant (sign test p about 0.29); same-family judge. Both arms still gave unsupported or wrong answers with the target retrieved (q15 wrong in all four answers). Kept because it costs little and did not hurt.
 
+## Held-out retrieval check
+
+- **Date and environment:** 2026-11-27; `scripts/retrieval-bench.py` on the same memory copy with daemons built from `a7d36a96632f` (before fixes 2 and 3) and `da440f46f402` (after). Sanity runs of both builds on the 30 tuning questions reproduced the recorded numbers exactly.
+- **Sample and setup:** 40 new questions written before any search was run, targets sampled with seed 20261127 in proportion to project size (12 OBS, 11 memento-pool, 9 cv-grader, 5 SOSMED, 3 others), excluding the 30 tuning targets and messages within 3 of them, command/file kinds, texts under 80 characters and progress narration. Each has a natural-language `query` and a 5-10 word `keyword_query`.
+- **Results (before -> after, top 6 / top 12 / MRR):** question 32 / 36 / 0.562 -> 32 / 36 / 0.567; keyword 30 / 35 / 0.601 -> 32 / 35 / 0.617; merged 33 / 36 / 0.623 -> 32 / 36 / 0.619. Duplicate-message slots 10 -> 0 (question) and 13 -> 0 (keyword); command slots 39 -> 22 and 78 -> 51 of 240. Across the 120 rankings, 21 targets ranked better, 5 worse (four in the bench-only merged variant, h03 6 -> 7 the only top-6 loss), 94 unchanged.
+- **Caveats:** Questions were written by one agent from the target text; same memory copy as the tuning set; SQLite only. The gains on held-out data are smaller than on the tuning set but in the same direction, with no question-variant top-6 loss.
+
 ## Ranking experiments
 
 - **Date and environment:** 2026-11-27; `scripts/retrieval-bench.py` on SQLite builds of an export of `95b03a471497`, same 30 questions and 53 agent queries. Reference: question 24/26/0.545, agent 40/46/0.529, merged 25/27/0.600 (top 6 / top 12 / MRR).
