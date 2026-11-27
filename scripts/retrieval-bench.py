@@ -125,14 +125,20 @@ def read_segments(path):
     with contextlib.closing(
         sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     ) as database:
-        rows = database.execute("SELECT id, source_id, chunk_index, kind FROM segments")
+        rows = database.execute(
+            "SELECT id, source_id, chunk_index, kind, text, harness, session, project FROM segments"
+        )
         return {
             segment_id: {
                 "source_id": source_id,
                 "chunk_index": chunk_index,
                 "kind": kind,
+                "stored_text": text,
+                "harness": harness,
+                "session": session,
+                "project": project,
             }
-            for segment_id, source_id, chunk_index, kind in rows
+            for segment_id, source_id, chunk_index, kind, text, harness, session, project in rows
         }
 
 
@@ -227,7 +233,15 @@ def search(port, question, query, k, segments):
         segment = segments[segment_id]
         if segment["kind"] != hit["kind"]:
             raise RuntimeError(f"search returned inconsistent kind for {segment_id}")
-        ranking.append({"id": segment_id, **segment})
+        ranking.append({
+            "id": segment_id,
+            "source_id": segment["source_id"],
+            "chunk_index": segment["chunk_index"],
+            "kind": segment["kind"],
+            "text": hit["text"],
+            "harness": hit["harness"],
+            "session": hit["session"],
+        })
     return ranking, elapsed
 
 
@@ -248,7 +262,31 @@ def group_ranking(ranking):
     return result
 
 
-def metrics(ranking, targets):
+def target_chunks(segments, project, targets):
+    groups = collections.defaultdict(list)
+    for segment in segments.values():
+        if segment["project"] == project and segment["source_id"] in targets:
+            key = (segment["harness"], segment["session"], segment["source_id"])
+            groups[key].append(segment)
+    result = {}
+    for key, chunks in groups.items():
+        chunks.sort(key=lambda chunk: chunk["chunk_index"])
+        merged = ""
+        weighted = []
+        for chunk in chunks:
+            text = chunk["stored_text"]
+            overlap = next(
+                (length for length in range(min(300, len(merged), len(text)), 0, -1)
+                 if merged.endswith(text[:length])),
+                0,
+            )
+            weighted.append((text[:200], len(text) - overlap))
+            merged += text[overlap:]
+        result[key] = (weighted, len(merged))
+    return result
+
+
+def metrics(ranking, targets, chunks):
     rank = next(
         (index for index, hit in enumerate(ranking, 1) if hit["source_id"] in targets),
         None,
@@ -260,12 +298,25 @@ def metrics(ranking, targets):
     )
     top = ranking[:6]
     counts = collections.Counter(hit["kind"] for hit in top)
+    target_hit = next((hit for hit in top if hit["source_id"] in targets), None)
+    coverage = None
+    if target_hit is not None:
+        key = (target_hit["harness"], target_hit["session"], target_hit["source_id"])
+        weighted, total = chunks[key]
+        coverage = (
+            sum(
+                length for prefix, length in weighted
+                if any(prefix in hit["text"] for hit in top)
+            ) / total if total else 1.0
+        )
     return {
         "rank": rank,
         "top6": rank is not None and rank <= 6,
         "top12": rank is not None and rank <= 12,
         "grouped_rank": grouped_rank,
         "grouped_top6": grouped_rank is not None and grouped_rank <= 6,
+        "target_coverage": coverage,
+        "top6_chars": sum(len(hit["text"]) for hit in top),
         "slots": {
             "total": len(top),
             "duplicate_message_chunks": len(top) - len(group_ranking(top)),
@@ -291,6 +342,8 @@ def merge_rankings(rankings, k):
 
 def aggregate(rows):
     ranks = [row["rank"] for row in rows if row["rank"] is not None]
+    coverage = [row["target_coverage"] for row in rows if row["target_coverage"] is not None]
+    chars = [row["top6_chars"] for row in rows]
     counts = collections.Counter()
     for row in rows:
         counts.update(row["slots"]["kinds"])
@@ -302,6 +355,9 @@ def aggregate(rows):
         "mrr": sum(1 / row["rank"] for row in rows if row["rank"] is not None) / len(rows),
         "median_rank": statistics.median(ranks) if ranks else None,
         "misses": len(rows) - len(ranks),
+        "mean_target_coverage": statistics.mean(coverage) if coverage else None,
+        "mean_top6_chars": statistics.mean(chars),
+        "median_top6_chars": statistics.median(chars),
         "slots": {
             "total": sum(row["slots"]["total"] for row in rows),
             "duplicate_message_chunks": sum(
@@ -329,6 +385,7 @@ def run_benchmark(args):
         with daemon(binary, database, args.port):
             for question in questions:
                 target_ids = set(question["target_source_ids"])
+                chunks = target_chunks(segments, question["project"], target_ids)
                 question_ranking, latency = search(
                     args.port, question, question["query"], args.k, segments
                 )
@@ -342,7 +399,7 @@ def run_benchmark(args):
                     agent_runs.append(
                         {
                             "query_sha256": hashlib.sha256(query.encode()).hexdigest(),
-                            "metrics": metrics(ranking, target_ids),
+                            "metrics": metrics(ranking, target_ids, chunks),
                             "hits": ranking,
                         }
                     )
@@ -360,7 +417,7 @@ def run_benchmark(args):
                         ).hexdigest(),
                         "target_source_ids": sorted(target_ids),
                         "question": {
-                            "metrics": metrics(question_ranking, target_ids),
+                            "metrics": metrics(question_ranking, target_ids, chunks),
                             "hits": question_ranking,
                         },
                         "agent": {
@@ -369,7 +426,7 @@ def run_benchmark(args):
                             "top6_share": sum(row["top6"] for row in agent_metrics) / len(agent_metrics),
                             "runs": agent_runs,
                         },
-                        "merged": {"metrics": metrics(merged, target_ids), "hits": merged},
+                        "merged": {"metrics": metrics(merged, target_ids, chunks), "hits": merged},
                     }
                 )
     aggregates = {
@@ -421,6 +478,22 @@ def summary(result):
             f"| {variant} | {row['rankings']} | {row['top6']} | {row['top12']} | "
             f"{row['grouped_top6']} | {row['mrr']:.4f} | {display(row['median_rank'])} | "
             f"{row['misses']} | {row['slots']['duplicate_message_chunks']} |"
+        )
+    lines.extend(
+        [
+            "",
+            "Coverage is the overlap-adjusted fraction of target chunk characters whose 200-character prefix appears in a top-6 hit, averaged only when the target is in the top 6.",
+            "",
+            "| Variant | Mean target coverage | Mean top 6 chars | Median top 6 chars |",
+            "| --- | ---: | ---: | ---: |",
+        ]
+    )
+    for variant in VARIANTS:
+        row = result["aggregates"][variant]
+        coverage = row["mean_target_coverage"]
+        lines.append(
+            f"| {variant} | {coverage:.2%} | {row['mean_top6_chars']:.1f} | {row['median_top6_chars']:.1f} |"
+            if coverage is not None else f"| {variant} | - | {row['mean_top6_chars']:.1f} | {row['median_top6_chars']:.1f} |"
         )
     lines.extend(
         [
@@ -500,6 +573,9 @@ def compare(old_path, new_path):
             for key in ("top6", "top12", "grouped_top6", "misses")
         ]
         values.append(f"mrr={right['mrr'] - left['mrr']:+.4f}")
+        for key in ("mean_target_coverage", "mean_top6_chars", "median_top6_chars"):
+            if left.get(key) is not None and right.get(key) is not None:
+                values.append(f"{key}={left[key]:.4f}->{right[key]:.4f} ({right[key] - left[key]:+.4f})")
         if left["median_rank"] is not None and right["median_rank"] is not None:
             values.append(f"median_rank={right['median_rank'] - left['median_rank']:+g}")
         values.append(
