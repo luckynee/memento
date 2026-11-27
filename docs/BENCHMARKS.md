@@ -26,6 +26,14 @@ These measurements describe particular sessions and small experiments, not expec
 - **Results:** Project scope, question text, mean over seeds (top 6 / MRR): 25% 26.7/30, 0.75; 50% 24.7/30, 0.65; 75% 24.3/30, 0.57; 100% 24/30, 0.54. Agent query: 27.0/30, 0.71; 24.3/30, 0.63; 23.0/30, 0.55; 21/30, 0.51. Top 12 went from 28/30 to 25/30 in both. At full size, `global` scope (all projects) gave 23/30, 0.52 with the question and 21/30, 0.49 with the agent query, close to project scope.
 - **Caveats:** Random deletion only approximates growth; real growth adds more same-topic notes, which is probably harder. 30 questions with one target each. The agent query came from one run.
 
+## Split memory versus one search
+
+- **Date and environment:** 2026-11-27; throwaway `mementod` 0.3.3 (SQLite + Candle) on the same full memory copy, no Jev, no agent.
+- **Sample and setup:** The same 30 questions (question text and the agent's first query), project scope. Memory split three ways: by message hash (one split), by time thirds per project, or by kind with the `kinds` filter (prose, `command`, `file_change` + `file_ref`). Each part was searched separately and merged by score, round robin, or a 4/1/1 kind quota.
+- **Measured:** Target in the merged results (question/agent, out of 30).
+- **Results:** One search: top 6 24/21, top 12 25/25, top 18 27/26. Hash split into 6 slots: merged by score 22/23, round robin 24/24; all 18 hits shown 27/26, the same as one search showing 18. Time split into 6 slots: 18/15 by score, 20/17 round robin. Kind split: prose-only top 6 24/23, 4/1/1 quota 22/21, round robin 16/18.
+- **Caveats:** One hash split and one run of 30 single-target questions; differences of 1-3 questions are within noise. Scores from separate parts are normalized per part, so merging by score compares unlike scales.
+
 ## Retrieval fixes after Jev removal
 
 - **Date and environment:** 2026-11-27; `scripts/retrieval-bench.py` (no agent, no model) against a throwaway SQLite `mementod` built from the repository at each step, on the same memory copy as above (2,639 segments). Jev was removed first (`a7d36a96632f`) because the two benchmarks above showed no accuracy gain.
