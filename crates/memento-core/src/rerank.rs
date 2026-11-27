@@ -20,6 +20,7 @@ pub struct RerankConfig {
     pub recency_weight: f32,
     pub half_life: Duration,
     pub exact_match_bonus: f32,
+    pub prose_command_factor: f32,
 }
 
 impl Default for RerankConfig {
@@ -28,6 +29,7 @@ impl Default for RerankConfig {
             recency_weight: 0.15,
             half_life: Duration::hours(24),
             exact_match_bonus: 0.5,
+            prose_command_factor: 0.6,
         }
     }
 }
@@ -43,6 +45,13 @@ pub fn rerank(
         .map(|token| token.trim_matches(|ch: char| !ch.is_alphanumeric()))
         .filter(|token| is_identifier(token))
         .collect();
+    let has_flag = query.split_whitespace().any(|token| {
+        token
+            .strip_prefix("--")
+            .or_else(|| token.strip_prefix('-'))
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(char::is_alphanumeric)
+    });
     let Some(newest) = candidates
         .iter()
         .map(|candidate| candidate.segment.ts)
@@ -76,6 +85,12 @@ pub fn rerank(
             } else {
                 normalized
             };
+            let normalized =
+                if identifiers.is_empty() && !has_flag && candidate.segment.kind == Kind::Command {
+                    normalized * config.prose_command_factor
+                } else {
+                    normalized
+                };
             let age = newest.signed_duration_since(candidate.segment.ts);
             let age_secs =
                 age.num_seconds() as f64 + f64::from(age.subsec_nanos()) / 1_000_000_000.0;
@@ -409,6 +424,68 @@ mod tests {
         );
         assert_eq!(hits[0].text, "Deploy window: Friday.");
         assert!((hits[1].score - 0.55).abs() < 0.00001);
+    }
+
+    #[test]
+    fn prose_query_demotes_only_commands() {
+        let mut command = candidate("a command", 0, 1.0);
+        command.segment.kind = Kind::Command;
+        let mut note = candidate("z note", 0, 1.0);
+        note.segment.kind = Kind::AssistantNote;
+        let config = RerankConfig {
+            prose_command_factor: 0.6,
+            ..RerankConfig::default()
+        };
+        let hits = rerank("what was decided", vec![command, note], &config, 2);
+        assert_eq!(hits[0].kind, Kind::AssistantNote);
+        assert_eq!(hits[1].kind, Kind::Command);
+        assert!((hits[0].score - 1.15).abs() < 0.00001);
+        assert!((hits[1].score - 0.75).abs() < 0.00001);
+    }
+
+    #[test]
+    fn identifier_query_keeps_command_at_full_weight() {
+        let mut command = candidate("command", 0, 1.0);
+        command.segment.kind = Kind::Command;
+        let config = RerankConfig {
+            prose_command_factor: 0.4,
+            ..RerankConfig::default()
+        };
+        for query in ["src/main.rs", "module::name", "item2", "camelCase"] {
+            let hits = rerank(query, vec![command.clone()], &config, 1);
+            assert!((hits[0].score - 1.15).abs() < 0.00001);
+        }
+    }
+
+    #[test]
+    fn flag_query_keeps_command_at_full_weight_without_identifier_bonus() {
+        let mut command = candidate("command", 0, 1.0);
+        command.segment.kind = Kind::Command;
+        command.segment.text = "--verbose --dry-run -k".into();
+        let config = RerankConfig {
+            prose_command_factor: 0.4,
+            ..RerankConfig::default()
+        };
+        for query in ["--verbose", "use --dry-run", "-k"] {
+            let hits = rerank(query, vec![command.clone()], &config, 1);
+            assert!((hits[0].score - 1.15).abs() < 0.00001, "{query}");
+        }
+        for query in ["-", "--", "---verbose", "-?"] {
+            let hits = rerank(query, vec![command.clone()], &config, 1);
+            assert!((hits[0].score - 0.55).abs() < 0.00001, "{query}");
+        }
+    }
+
+    #[test]
+    fn command_factor_one_is_a_no_op() {
+        let mut command = candidate("command", 0, 1.0);
+        command.segment.kind = Kind::Command;
+        let config = RerankConfig {
+            prose_command_factor: 1.0,
+            ..RerankConfig::default()
+        };
+        let hits = rerank("what was decided", vec![command], &config, 1);
+        assert!((hits[0].score - 1.15).abs() < 0.00001);
     }
 
     #[test]
