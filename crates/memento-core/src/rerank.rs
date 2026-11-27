@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::Duration;
 
 use crate::absence::is_absence_statement;
@@ -118,8 +120,17 @@ pub fn rerank(
             .then_with(|| left.path.cmp(&right.path))
             .then_with(|| kind_order(left.kind).cmp(&kind_order(right.kind)))
     });
+    let mut seen_sources = HashSet::new();
     scored
         .into_iter()
+        .filter(|(_, segment)| {
+            segment.source_id.is_empty()
+                || seen_sources.insert((
+                    segment.harness.clone(),
+                    segment.session.clone(),
+                    segment.source_id.clone(),
+                ))
+        })
         .take(k)
         .map(|(score, segment)| SearchHit {
             id: segment.id,
@@ -272,6 +283,74 @@ mod tests {
     }
 
     #[test]
+    fn distinct_messages_keep_the_best_chunk_and_fill_k() {
+        let mut weaker = candidate("message", 0, 0.9);
+        weaker.segment.chunk_index = 0;
+        weaker.segment.text = "weaker chunk".into();
+        let mut best = candidate("message", 0, 1.0);
+        best.segment.chunk_index = 1;
+        best.segment.text = "best chunk".into();
+        let mut other_session = candidate("message", 0, 0.7);
+        other_session.segment.session = "other".into();
+        other_session.segment.text = "other session".into();
+        let mut other_harness = candidate("message", 0, 0.6);
+        other_harness.segment.harness = "other".into();
+        other_harness.segment.text = "other harness".into();
+        let mut missing_one = candidate("", 0, 0.5);
+        missing_one.segment.text = "missing one".into();
+        let mut missing_two = candidate("", 0, 0.4);
+        missing_two.segment.text = "missing two".into();
+        let candidates = vec![
+            weaker,
+            best,
+            candidate("next", 0, 0.8),
+            other_session,
+            other_harness,
+            missing_one,
+            missing_two,
+        ];
+        let hits = rerank("search", candidates.clone(), &RerankConfig::default(), 6);
+        assert_eq!(
+            hits.iter().map(|hit| hit.text.as_str()).collect::<Vec<_>>(),
+            [
+                "best chunk",
+                "next",
+                "other session",
+                "other harness",
+                "missing one",
+                "missing two"
+            ]
+        );
+        let mut reversed = candidates;
+        reversed.reverse();
+        assert_eq!(
+            hits,
+            rerank("search", reversed, &RerankConfig::default(), 6)
+        );
+    }
+
+    #[test]
+    fn equal_scored_chunks_select_deterministically() {
+        let mut later = candidate("message", 0, 1.0);
+        later.segment.chunk_index = 1;
+        later.segment.text = "later".into();
+        let mut earlier = candidate("message", 0, 1.0);
+        earlier.segment.text = "earlier".into();
+        let hits = rerank(
+            "search",
+            vec![later.clone(), earlier.clone()],
+            &RerankConfig::default(),
+            2,
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].text, "earlier");
+        assert_eq!(
+            hits,
+            rerank("search", vec![earlier, later], &RerankConfig::default(), 2)
+        );
+    }
+
+    #[test]
     fn zero_scores_only_get_recency() {
         let hits = rerank(
             "search",
@@ -389,6 +468,7 @@ mod tests {
         matched.segment.text = "run camelCase with item2 and mod::name".into();
         matched.segment.path = Some("src/invoice-worker.rs".into());
         let mut partial = matched.clone();
+        partial.segment.source_id = "partial".into();
         partial.segment.text = "run camelcase with item2 and mod::name".into();
         let query = r#""camelCase", (src/invoice-worker.rs) item2 mod::name"#;
         let hits = rerank(query, vec![partial, matched], &RerankConfig::default(), 2);

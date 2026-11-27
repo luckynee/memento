@@ -1310,7 +1310,7 @@ async fn search(
     let candidates = state
         .app
         .store
-        .hybrid_candidates(&request.query, &filter, 50)
+        .hybrid_candidates(&request.query, &filter, 100)
         .await;
     let candidates = store_result(&state, candidates)
         .await?
