@@ -17,8 +17,8 @@ use uuid::Uuid;
 use crate::{
     embed::Embedder,
     store::{
-        CONTINUATION_NAMESPACE, SESSION_NAMESPACE, ScopeFilter, SourceKey, kind_name, prose_kind,
-        role_name, shingle_jaccard,
+        CONTINUATION_NAMESPACE, SESSION_NAMESPACE, ScopeFilter, kind_name, prose_kind, role_name,
+        shingle_jaccard,
     },
 };
 
@@ -491,48 +491,6 @@ impl SqliteStore {
                 .collect())
         })
         .await
-    }
-
-    pub async fn sibling_segments(
-        &self,
-        sources: &[SourceKey],
-        filter: &ScopeFilter,
-    ) -> Result<Vec<Segment>> {
-        if sources.is_empty() {
-            return Ok(Vec::new());
-        }
-        let sources = sources.to_vec();
-        let filter = filter.clone();
-        self.run(move |connection| {
-            connection.ensure_dense_cache()?;
-            let sources: std::collections::HashSet<_> = sources
-                .iter()
-                .map(|source| {
-                    (
-                        source.harness.as_str(),
-                        source.session.as_str(),
-                        source.source_id.as_str(),
-                    )
-                })
-                .collect();
-            Ok(connection
-                .dense_cache
-                .as_deref()
-                .unwrap_or_default()
-                .iter()
-                .filter(|item| {
-                    matches_filter(&item.segment, &filter)
-                        && sources.contains(&(
-                            item.segment.harness.as_str(),
-                            item.segment.session.as_str(),
-                            item.segment.source_id.as_str(),
-                        ))
-                })
-                .map(|item| item.segment.clone())
-                .collect())
-        })
-        .await
-        .context("fetching SQLite sibling segments")
     }
 
     pub async fn count_segments(&self, filter: &ScopeFilter) -> Result<u64> {

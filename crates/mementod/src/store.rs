@@ -39,13 +39,6 @@ pub struct ScopeFilter {
     pub kinds: Option<Vec<Kind>>,
 }
 
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
-pub struct SourceKey {
-    pub harness: String,
-    pub session: String,
-    pub source_id: String,
-}
-
 impl ScopeFilter {
     pub fn to_filter(&self) -> Result<Filter> {
         let mut conditions = Vec::new();
@@ -191,14 +184,6 @@ impl Store {
 
     pub async fn scroll_segments(&self, filter: &ScopeFilter) -> Result<Vec<Segment>> {
         dispatch!(self, scroll_segments(filter))
-    }
-
-    pub async fn sibling_segments(
-        &self,
-        sources: &[SourceKey],
-        filter: &ScopeFilter,
-    ) -> Result<Vec<Segment>> {
-        dispatch!(self, sibling_segments(sources, filter))
     }
 
     pub async fn count_segments(&self, filter: &ScopeFilter) -> Result<u64> {
@@ -670,33 +655,6 @@ impl QdrantStore {
     pub async fn scroll_segments(&self, filter: &ScopeFilter) -> Result<Vec<Segment>> {
         self.scroll_payloads(&self.segments_collection, filter.to_filter()?)
             .await?
-            .into_iter()
-            .map(|(id, payload)| segment_from_payload(id, payload))
-            .collect()
-    }
-
-    pub async fn sibling_segments(
-        &self,
-        sources: &[SourceKey],
-        filter: &ScopeFilter,
-    ) -> Result<Vec<Segment>> {
-        if sources.is_empty() {
-            return Ok(Vec::new());
-        }
-        let source_conditions = sources.iter().map(|source| {
-            Condition::from(Filter::must([
-                Condition::matches("harness", source.harness.clone()),
-                Condition::matches("session", source.session.clone()),
-                Condition::matches("source_id", source.source_id.clone()),
-            ]))
-        });
-        let filter = Filter::must([
-            Condition::from(filter.to_filter()?),
-            Condition::from(Filter::should(source_conditions)),
-        ]);
-        self.scroll_payloads(&self.segments_collection, filter)
-            .await
-            .context("fetching Qdrant sibling segments")?
             .into_iter()
             .map(|(id, payload)| segment_from_payload(id, payload))
             .collect()

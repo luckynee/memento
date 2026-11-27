@@ -25,7 +25,7 @@ use memento_core::{
         IngestResponse, ReleaseRequest, ReleaseResponse, Retention, Scope, SearchRequest,
         SearchResponse, SessionRecord, SweepRequest, SweepResponse,
     },
-    rerank::{Candidate, MAX_HIT_CHARS, RerankConfig, message_window, rerank},
+    rerank::{Candidate, RerankConfig, rerank},
     segment::{SegmentPolicy, segment_items},
 };
 use serde::{Deserialize, Serialize};
@@ -33,7 +33,7 @@ use tokio::sync::{Mutex, RwLock, oneshot};
 
 use crate::{
     config::Config,
-    store::{ScopeFilter, SourceKey, Store},
+    store::{ScopeFilter, Store},
 };
 
 #[derive(Clone)]
@@ -1312,7 +1312,7 @@ async fn search(
         .store
         .hybrid_candidates(&request.query, &filter, 100)
         .await;
-    let candidates: Vec<_> = store_result(&state, candidates)
+    let candidates = store_result(&state, candidates)
         .await?
         .into_iter()
         .filter(|(segment, _)| {
@@ -1326,34 +1326,9 @@ async fn search(
             fused_score,
         })
         .collect();
-    let mut hits = rerank(
-        &request.query,
-        candidates.clone(),
-        &state.app.rerank,
-        request.k,
-    );
-    let best_by_id: HashMap<_, _> = candidates
-        .iter()
-        .map(|candidate| (candidate.segment.id, &candidate.segment))
-        .collect();
-    let sources: Vec<_> = hits
-        .iter()
-        .filter_map(|hit| best_by_id.get(&hit.id))
-        .filter(|segment| !segment.source_id.is_empty())
-        .map(|segment| SourceKey {
-            harness: segment.harness.clone(),
-            session: segment.session.clone(),
-            source_id: segment.source_id.clone(),
-        })
-        .collect();
-    let siblings = state.app.store.sibling_segments(&sources, &filter).await;
-    let siblings = store_result(&state, siblings).await?;
-    for hit in &mut hits {
-        if let Some(best) = best_by_id.get(&hit.id) {
-            hit.text = message_window(best, &siblings, MAX_HIT_CHARS);
-        }
-    }
-    Ok(Json(SearchResponse { hits }))
+    Ok(Json(SearchResponse {
+        hits: rerank(&request.query, candidates, &state.app.rerank, request.k),
+    }))
 }
 
 #[derive(Deserialize)]

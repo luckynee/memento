@@ -353,45 +353,6 @@ async fn run_workflow(address: &str, store: &Store) {
     let call = |method: &'static str, path: &'static str, body: Value| async move {
         request(address, method, path, Some("test-token"), &body.to_string()).await
     };
-    let text = format!(
-        "{} unique_window_marker {}",
-        (0..110).map(|i| format!("before{i} ")).collect::<String>(),
-        (0..110).map(|i| format!("after{i} ")).collect::<String>()
-    );
-    let ingest = json!({
-        "harness": "window-test", "project": "window-test", "session": "window-test",
-        "items": [{"source_id": "window-message", "ts": "2026-11-18T10:00:00Z",
-                   "role": "assistant", "text": text}]
-    });
-    assert_eq!(call("POST", "/v1/ingest", ingest).await.0, 200);
-    let response = call(
-        "POST",
-        "/v1/search",
-        json!({
-            "harness": "window-test", "project": "window-test", "session": "window-test",
-            "scope": "session", "query": "unique_window_marker", "k": 6
-        }),
-    )
-    .await;
-    assert_eq!(response.0, 200);
-    let hits = response.1["hits"].as_array().unwrap();
-    assert_eq!(hits.len(), 1);
-    let shown = hits[0]["text"].as_str().unwrap();
-    assert!(shown.contains("unique_window_marker"));
-    assert!(shown.contains("before0"));
-    assert!(shown.contains("after109"));
-    assert_eq!(
-        call(
-            "POST",
-            "/v1/forget",
-            json!({
-                "harness": "window-test", "project": "window-test", "scope": "project"
-            })
-        )
-        .await
-        .0,
-        200
-    );
     assert_eq!(request(address, "GET", "/health", None, "").await.0, 200);
     let (status, body) = request(address, "GET", "/v1/stats?harness=h", None, "").await;
     assert_eq!(status, 401);
