@@ -34,6 +34,23 @@ These measurements describe particular sessions and small experiments, not expec
 - **Results (top 6 / top 12 / MRR):** question 24 / 25 / 0.540 -> 24 / 26 / 0.545; agent 37 / 42 / 0.522 (of 53) -> 40 / 46 / 0.529. Duplicate-message slots in the top 6 fell from 23 to 0 (question) and 39 to 0 (agent); command slots from 10 to 8 (question) and 46 to 26 (agent). Merged after both fixes: 25 / 27 / 0.600. q12 and q14 remain outside the top 50 for every wording. Full questions beat agent keyword queries (24/30 versus 37/53 in the top 6 at baseline; q10 rank 6 versus 41), which motivated asking for full questions in the tool descriptions (`c2df4c4320e5`); that change and the OpenCode default scope `project` affect agent behavior and are not measurable here.
 - **Caveats:** 30 single-target questions written by one agent on one memory copy; factor selection used the same questions it is scored on. Qdrant was not benchmarked. The end-to-end agent benchmark was not re-run after these changes.
 
+## Search fixes end to end
+
+- **Date and environment:** 2026-11-27; OpenCode 2.4.2 `opencode run --standalone`, answering and judge model `openai/gpt-6-luna#medium`, throwaway SQLite `mementod` restored from the same memory copy per run. Arms: `old` = installed plugin and daemon 0.3.3 with `jev: false`; `new` = plugin bundled from `95b03a471497` with the release daemon from the same commit (full-question tool description, project default scope, one hit per message showing the best chunk, command factor 0.6); `new-default` = `new` with a prompt that does not mention scope.
+- **Sample and setup:** The same 30 questions, one run per arm, rotated order, only `memory_search` allowed. One blind judge call per question graded all three answers (0/1/2).
+- **Results (old / new / new-default):** target text in tool output 21 / 24 / 25 of 30; judge 46 / 46 / 48 of 60 (0/1/2 counts 4/6/20, 3/8/19, 2/8/20); full-question queries 1/33, 32/32, 33/33; mean words per query 8.6, 15.4, 15.7; duplicate-message hits 25, 0, 0; command hits 23, 9, 6; mean wall time 6.18, 6.07, 6.26 s; mean search time per run 0.44, 0.56, 0.54 s; tool output about 35.3k, 34.1k, 34.8k tokens (chars / 4). In `new-default` the model omitted scope in 30 of 33 calls.
+- **Failure pattern:** Below-2 answers with the target missing from the output fell from 8/10 (old) to 4/11 (new). The remaining new-arm losses were mostly omissions or wrong details on retrieved notes; showing only the best chunk per message cut the target chunks shown for long notes (q15 3 -> 1, q21 3 -> 1, q23 5 -> 2, q24 4 -> 2, q26 4 -> 2, q30 3 -> 2).
+- **Caveats:** One sample per cell; same-family judge; ground truth is stored memory. The runs created 128 archived sessions in the developer's OpenCode database. Spontaneous tool use and primer behavior were not measured.
+
+## Ranking experiments
+
+- **Date and environment:** 2026-11-27; `scripts/retrieval-bench.py` on SQLite builds of an export of `95b03a471497`, same 30 questions and 53 agent queries. Reference: question 24/26/0.545, agent 40/46/0.529, merged 25/27/0.600 (top 6 / top 12 / MRR).
+- **Recency:** `recency_weight` 0, 0.05, 0.3 and a 7-day half-life never improved top 6 or top 12 (0.3 lost one agent top-6 hit); defaults kept.
+- **Candidate depth:** 100 or 200 per retriever lost one agent top-6 hit; q12 reached only rank 46-47. Kept at 50.
+- **FTS stop-word removal:** lowered MRR (question 0.545 -> 0.513) and worsened seven question ranks. FTS already uses OR.
+- **RRF k (SQLite uses 2, matching the Qdrant 1.20.2 server default):** k = 5: 24/27/0.549, 42/47/0.547, 25/28/0.601; k = 20: 24/27/0.557, 47/48/0.545, 26/27/0.554; k = 60: 24/27/0.534, 46/48/0.539, 26/27/0.551. Larger k mainly helps keyword-style agent queries and pushes some question ranks down (q03 1 -> 5 at k = 60). Not changed, because agents now write full questions and k was selected on the scored questions.
+- **Misses:** q12's target is dense rank 54 and FTS rank 37; q14's 107-character note is outside dense top 500 and at FTS rank 297, so depth or fusion changes do not reach it.
+
 ## Real usage audit
 
 - **Date and environment:** 2026-11-26; OpenCode 2.4.1, real sessions, read-only audit of `opencode.db`. The models and provider versions for the individual observations were not recorded in the map.
