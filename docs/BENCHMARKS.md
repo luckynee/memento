@@ -57,6 +57,13 @@ These measurements describe particular sessions and small experiments, not expec
 - **Results (old / new-default / window):** fresh judge 47 / 49 / 44 of 60 (earlier judge 46 / 48 for the first two); 0/1/2 counts 3/7/20, 2/7/21, 4/8/18; target retrieved 21 / 25 / 24; target chunks in tool output 36/91, 26/91, 57/91; tool output about 35.3k, 34.8k, 60.2k tokens (chars / 4); model input 104k, 106k, 130k tokens; mean wall time 6.18, 6.26, 6.53 s. Window scored higher than new-default on 2 questions, lower on 5, tied on 23; seven of its twelve sub-2 answers had the target in the output (omissions or unsupported claims).
 - **Caveats:** Re-judging changed 3 old and 5 new-default scores, so a 5-point difference is within judge and sampling noise; one sample per cell. More context did not measurably improve answers, while tool output grew by about 73%.
 
+## Faithful search-result wording end to end
+
+- **Date and environment:** 2026-11-27; same setup as above with the release daemon from `fd31ed5350ab`. Arms differ only in the OpenCode search-result header: `control` (plugin from `87f526e54ec0`) versus `faithful` (`fd31ed5350ab`: answer only with what the results state, results may be excerpts, say so or search again when they do not answer). Prompt without scope.
+- **Sample and setup:** 30 questions, two repeats per arm (120 runs), rotated order; one blind judge call per question grading all four answers (0/1/2).
+- **Results (control / faithful):** judge 80 / 85 of 120 (0/1/2 counts 10/20/30 versus 8/19/33; per repeat 41+39 versus 41+44); paired by question, faithful better on 6, worse on 2, tied on 22; target retrieved 48 / 49 of 60; search calls 65 / 70; tool output 274k / 314k characters; model input 194k / 207k tokens; mean wall time 6.66 / 6.64 s; answers saying "not found" or hedging 5 / 3. Repeats of the same arm got the same score on 26/30 (control) and 25/30 (faithful) questions.
+- **Caveats:** 6 versus 2 is not statistically significant (sign test p about 0.29); same-family judge. Both arms still gave unsupported or wrong answers with the target retrieved (q15 wrong in all four answers). Kept because it costs little and did not hurt.
+
 ## Ranking experiments
 
 - **Date and environment:** 2026-11-27; `scripts/retrieval-bench.py` on SQLite builds of an export of `95b03a471497`, same 30 questions and 53 agent queries. Reference: question 24/26/0.545, agent 40/46/0.529, merged 25/27/0.600 (top 6 / top 12 / MRR).
