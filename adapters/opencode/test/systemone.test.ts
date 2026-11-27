@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createJevGate, DEFAULT_JEV_MODEL, type DecisionsFn } from "../src/jev";
+import { createJevFallbackDecider, createJevGate, DEFAULT_JEV_MODEL, type DecisionsFn } from "../src/jev";
 import { createSystemOneDecisions } from "../src/systemone";
 
 const originalFetch = globalThis.fetch;
@@ -134,4 +134,83 @@ test("gate timeout aborts the System One fetch", async () => {
     expire!();
     await expect(result).rejects.toThrow("Jev request timed out");
     expect(signal?.aborted).toBe(true);
+});
+
+test("System One fallback transport observes independent cooldown and fallback recovery", async () => {
+    let now = 0;
+    let fallbackFails = true;
+    const requests: string[] = [];
+    globalThis.fetch = (async (url) => {
+        requests.push(String(url));
+        if (String(url).includes("primary")) {
+            if (now < 101) {
+                return Response.json({ error: { retryAfterMs: 100 } }, { status: 429 });
+            }
+            return Response.json({ answers: {} });
+        }
+        if (fallbackFails) {
+            fallbackFails = false;
+            return Response.json({ error: { retryAfterMs: 50 } }, { status: 429 });
+        }
+        return Response.json({ answers: {} });
+    }) as typeof fetch;
+    const createGate = (url: string, model: string) => createJevGate({
+        decide: createSystemOneDecisions({ url: `https://${url}.example/v1/systemone`, model }),
+        cooldownMs: 1,
+        now: () => now,
+        scheduleTimeout: () => () => {},
+        log() {},
+    });
+    const decide = createJevFallbackDecider(
+        createGate("primary", "primary-model"),
+        createGate("fallback", "fallback-model"),
+    );
+    const shortInput = { ...input, input: [], questions: [] };
+    await expect(decide(shortInput)).rejects.toMatchObject({ status: 429 });
+    expect(requests).toEqual(["https://primary.example/v1/systemone", "https://fallback.example/v1/systemone"]);
+    await expect(decide(shortInput)).rejects.toThrow("Jev cooldown active");
+    expect(requests).toHaveLength(2);
+    now = 51;
+    await decide(shortInput);
+    expect(requests).toEqual([
+        "https://primary.example/v1/systemone",
+        "https://fallback.example/v1/systemone",
+        "https://fallback.example/v1/systemone",
+    ]);
+    now = 102;
+    await decide(shortInput);
+    expect(requests.at(-1)).toBe("https://primary.example/v1/systemone");
+});
+
+test("concurrent primary failures start independent cooldown before later fallback routing", async () => {
+    let now = 0;
+    let primaryCalls = 0;
+    let fallbackCalls = 0;
+    globalThis.fetch = (async (url) => {
+        if (String(url).includes("primary")) {
+            primaryCalls++;
+            if (now >= 100) {
+                return Response.json({ answers: {} });
+            }
+            return Response.json({ error: { retryAfterMs: 100 } }, { status: 429 });
+        }
+        fallbackCalls++;
+        return Response.json({ answers: {} });
+    }) as typeof fetch;
+    const makeGate = (url: string, model: string) => createJevGate({
+        decide: createSystemOneDecisions({ url: `https://${url}.example`, model }),
+        cooldownMs: 50,
+        now: () => now,
+        scheduleTimeout: () => () => {},
+        log() {},
+    });
+    const decide = createJevFallbackDecider(makeGate("primary", "primary-model"), makeGate("fallback", "fallback-model"));
+    const shortInput = { ...input, input: [], questions: [] };
+    await Promise.all(Array.from({ length: 3 }, () => decide(shortInput)));
+    expect([primaryCalls, fallbackCalls]).toEqual([3, 3]);
+    await decide(shortInput);
+    expect([primaryCalls, fallbackCalls]).toEqual([3, 4]);
+    now = 101;
+    await decide(shortInput);
+    expect([primaryCalls, fallbackCalls]).toEqual([4, 4]);
 });

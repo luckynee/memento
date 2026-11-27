@@ -37,6 +37,24 @@ test("validates adapter options and model references", () => {
 });
 
 test("validates System One options without parsing endpoint model ids", () => {
+    expect(resolveOptions({})).toMatchObject({
+        jevFallbackUrl: undefined,
+        jevFallbackModel: undefined,
+        jevFallbackApiKeyEnv: undefined,
+        jevFallbackApiKeyFile: undefined,
+    });
+    expect(resolveOptions({
+        jevFallbackUrl: " https://backup.example/v1/systemone ",
+        jevFallbackModel: "backup/model",
+        jevFallbackApiKeyEnv: " BACKUP_KEY ",
+        jevFallbackApiKeyFile: " ~/backup-key ",
+    })).toMatchObject({
+        jevFallbackUrl: "https://backup.example/v1/systemone",
+        jevFallbackModel: "backup/model",
+        jevFallbackApiKeyEnv: "BACKUP_KEY",
+        jevFallbackApiKeyFile: "~/backup-key",
+    });
+    expect(resolveOptions({ jevFallbackUrl: "https://backup.example", jevFallbackModel: " " }).jevFallbackModel).toBeUndefined();
     expect(resolveOptions({
         jevUrl: " https://router.example/v1/systemone ",
         jevModel: "openrouter/typesafe/jev-1.13",

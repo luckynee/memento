@@ -179,6 +179,7 @@ export function createJevGate(deps: {
     decide: DecisionsFn;
     cooldownMs: number;
     log(message: string): void;
+    cooldownLogLabel?: string;
     now?: () => number;
     timeoutMs?: number;
     scheduleTimeout?: (callback: () => void, delay: number) => () => void;
@@ -239,7 +240,10 @@ export function createJevGate(deps: {
                     }
                 }
                 const message = safeJevMessage(structured || fallback) || "unknown error";
-                deps.log(Array.from(`Jev cooldown started: ${message}`).slice(0, 300).join(""));
+                const prefix = deps.cooldownLogLabel
+                    ? `Jev ${deps.cooldownLogLabel} cooldown started: `
+                    : "Jev cooldown started: ";
+                deps.log(Array.from(`${prefix}${message}`).slice(0, 300).join(""));
             }
             throw error;
         } finally {
@@ -247,6 +251,23 @@ export function createJevGate(deps: {
         }
     };
     return decide;
+}
+
+export function createJevFallbackDecider(primary: DecisionsFn, fallback?: DecisionsFn): DecisionsFn {
+    return async (input, signal) => {
+        try {
+            return await primary(input, signal);
+        } catch (primaryError) {
+            if (!fallback) {
+                throw primaryError;
+            }
+            try {
+                return await fallback(input, signal);
+            } catch {
+                throw primaryError;
+            }
+        }
+    };
 }
 
 export function parseJevModel(option: unknown): JevModel {

@@ -3,7 +3,7 @@ import { createActivityLog, recordActivity } from "./activity-log";
 import { MementoClient } from "./client";
 import { createContinueCommand, createHandoffCommand } from "./commands";
 import { createIngestor } from "./ingest";
-import { createJevGate, type DecisionsFn } from "./jev";
+import { createJevFallbackDecider, createJevGate, type DecisionsFn } from "./jev";
 import { resolveOptions } from "./options";
 import { createProjectPrimerController } from "./project-primer";
 import { createResumeController } from "./resume";
@@ -96,19 +96,40 @@ export default Plugin.define({
         if (options.jev && options.jevUrl && !options.jevSystemOneModel) {
             log("Jev disabled: jevModel is required when jevUrl is configured");
         }
-        const decide: DecisionsFn | undefined = options.jev && (!options.jevUrl || options.jevSystemOneModel)
+        if (options.jevFallbackUrl && !options.jevFallbackModel) {
+            log("Jev fallback disabled: jevFallbackModel is required when jevFallbackUrl is configured");
+        }
+        const primaryDecide = options.jevUrl && options.jevSystemOneModel
+            ? createSystemOneDecisions({
+                url: options.jevUrl,
+                model: options.jevSystemOneModel,
+                apiKeyEnv: options.jevApiKeyEnv,
+                apiKeyFile: options.jevApiKeyFile,
+            })
+            : (input: Parameters<DecisionsFn>[0]) => ctx.experimental.generate.decisions(input);
+        const primaryGate = options.jev && (!options.jevUrl || options.jevSystemOneModel)
             ? createJevGate({
-                decide: options.jevUrl && options.jevSystemOneModel
-                    ? createSystemOneDecisions({
-                        url: options.jevUrl,
-                        model: options.jevSystemOneModel,
-                        apiKeyEnv: options.jevApiKeyEnv,
-                        apiKeyFile: options.jevApiKeyFile,
-                    })
-                    : (input) => ctx.experimental.generate.decisions(input),
+                decide: primaryDecide,
                 cooldownMs: options.jevCooldownMs,
                 log,
+                ...(options.jevFallbackUrl && options.jevFallbackModel ? { cooldownLogLabel: "primary" } : {}),
             })
+            : undefined;
+        const fallbackGate = options.jev && options.jevFallbackUrl && options.jevFallbackModel
+            ? createJevGate({
+                decide: createSystemOneDecisions({
+                    url: options.jevFallbackUrl,
+                    model: options.jevFallbackModel,
+                    apiKeyEnv: options.jevFallbackApiKeyEnv,
+                    apiKeyFile: options.jevFallbackApiKeyFile,
+                }),
+                cooldownMs: options.jevCooldownMs,
+                log,
+                cooldownLogLabel: "fallback",
+            })
+            : undefined;
+        const decide: DecisionsFn | undefined = primaryGate
+            ? createJevFallbackDecider(primaryGate, fallbackGate)
             : undefined;
         const ingestor = createIngestor({
             client,

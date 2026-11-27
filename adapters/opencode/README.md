@@ -47,6 +47,10 @@ Alternatively, add the checkout plugin to `opencode.jsonc` manually:
 | `jevUrl` | unset | Full System One endpoint URL; otherwise use OpenCode's built-in decisions API |
 | `jevApiKeyEnv` | unset | Name of an environment variable holding the endpoint key |
 | `jevApiKeyFile` | unset | File holding the endpoint key, with `~` expanded and whitespace trimmed |
+| `jevFallbackUrl` | unset | Optional System One fallback endpoint; disabled unless configured with `jevFallbackModel` |
+| `jevFallbackModel` | unset | Model sent to the fallback endpoint |
+| `jevFallbackApiKeyEnv` | unset | Name of an environment variable holding the fallback endpoint key |
+| `jevFallbackApiKeyFile` | unset | File holding the fallback endpoint key |
 | `jevCooldownMs` | `600000` | Milliseconds to skip Jev after a failure; non-negative integer |
 | `harness` | `opencode` | Harness identifier |
 
@@ -64,6 +68,29 @@ Set either `jevApiKeyFile` or `jevApiKeyEnv`, not both. With neither, the
 request is unauthenticated. A missing `jevModel` disables Jev for a custom
 endpoint. The endpoint receives classified session text and search queries
 and candidate memories; use a trusted HTTPS endpoint for remote services.
+
+Fallback is opt-in. When configured, a primary Jev failure (including HTTP 429)
+immediately tries the fallback; while the primary is cooling down, requests use
+the fallback directly. Each endpoint has its own cooldown. The fallback receives
+the same classified session text, search queries, and candidate memories as the
+primary, so configure only a trusted endpoint. Set either fallback key source,
+not both. If both endpoints fail, Jev is skipped as before.
+
+Example with a configured primary and fallback:
+
+```jsonc
+{
+    "jevUrl": "https://primary.example.com/v1/systemone",
+    "jevModel": "provider/primary-jev",
+    "jevApiKeyEnv": "PRIMARY_JEV_KEY",
+    "jevFallbackUrl": "https://backup.example.com/v1/systemone",
+    "jevFallbackModel": "provider/backup-jev",
+    "jevFallbackApiKeyFile": "~/.config/backup/jev-key"
+}
+```
+
+Each endpoint request has a 3-second timeout. A fallback attempt after the
+primary times out can therefore take about 6 seconds total.
 
 On each completed step and execution the adapter ingests transcript messages.
 A backlog (new install on an existing session, reset cursor, fork) is sent in batches

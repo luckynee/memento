@@ -1,9 +1,58 @@
 import { expect, test } from "bun:test";
 import { createIngestor } from "../src/ingest";
-import { classifyKind, createJevGate, DEFAULT_JEV_MODEL, stripScaffolding, type DecisionsFn } from "../src/jev";
+import { classifyKind, createJevFallbackDecider, createJevGate, DEFAULT_JEV_MODEL, stripScaffolding, type DecisionsFn } from "../src/jev";
 import { createMemorySearchTool } from "../src/tools";
 
 const noTimer = () => () => {};
+
+test("fallback runs after primary failure and primary resumes after cooldown", async () => {
+    let now = 0;
+    let primaryCalls = 0;
+    let fallbackCalls = 0;
+    let primaryFails = true;
+    const primary = createJevGate({
+        decide: async () => {
+            primaryCalls++;
+            if (primaryFails) {
+                throw Object.assign(new Error("rate limited"), { status: 429, retryAfterMs: 100 });
+            }
+            return { answers: [] };
+        },
+        cooldownMs: 50,
+        now: () => now,
+        scheduleTimeout: noTimer,
+        log: () => {},
+    });
+    const fallback = createJevGate({
+        decide: async () => {
+            fallbackCalls++;
+            return { answers: [] };
+        },
+        cooldownMs: 50,
+        now: () => now,
+        scheduleTimeout: noTimer,
+        log: () => {},
+    });
+    const decide = createJevFallbackDecider(primary, fallback);
+    const input = { model: DEFAULT_JEV_MODEL, input: [], questions: [] };
+    await decide(input);
+    expect([primaryCalls, fallbackCalls]).toEqual([1, 1]);
+    await decide(input);
+    expect([primaryCalls, fallbackCalls]).toEqual([1, 2]);
+    now = 101;
+    primaryFails = false;
+    await decide(input);
+    expect([primaryCalls, fallbackCalls]).toEqual([2, 2]);
+});
+
+test("fallback failure preserves no-Jev failure behavior", async () => {
+    const primaryError = new Error("primary unavailable");
+    const decide = createJevFallbackDecider(
+        async () => { throw primaryError; },
+        async () => { throw new Error("fallback unavailable"); },
+    );
+    await expect(decide({ model: DEFAULT_JEV_MODEL, input: [], questions: [] })).rejects.toBe(primaryError);
+});
 
 test("user classification requires confidence and uses request instead of note", async () => {
     const questions: unknown[] = [];
