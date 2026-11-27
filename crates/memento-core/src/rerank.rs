@@ -3,11 +3,107 @@ use std::collections::HashSet;
 use chrono::Duration;
 
 use crate::absence::is_absence_statement;
+use crate::digest::merge_chunks;
 use crate::protocol::{Kind, SearchHit};
 use crate::segment::Segment;
 
 const QUESTION_RRF_FACTOR: f32 = 0.6;
 const ABSENCE_RRF_FACTOR: f32 = 0.4;
+pub const MAX_HIT_CHARS: usize = 2000;
+
+pub fn message_window(best: &Segment, siblings: &[Segment], max_chars: usize) -> String {
+    if best.source_id.is_empty() {
+        return best.text.clone();
+    }
+    let mut chunks: Vec<_> = siblings
+        .iter()
+        .filter(|segment| {
+            segment.harness == best.harness
+                && segment.session == best.session
+                && segment.source_id == best.source_id
+                && segment.id != best.id
+        })
+        .chain(std::iter::once(best))
+        .collect();
+    chunks.sort_by(|left, right| {
+        left.chunk_index
+            .cmp(&right.chunk_index)
+            .then_with(|| left.ts.cmp(&right.ts))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    let best_index = chunks
+        .iter()
+        .position(|segment| segment.id == best.id)
+        .unwrap();
+    let merged = merge_chunks(
+        &chunks
+            .iter()
+            .map(|segment| segment.text.as_str())
+            .collect::<Vec<_>>(),
+        300,
+    );
+    let prefix = merge_chunks(
+        &chunks[..=best_index]
+            .iter()
+            .map(|segment| segment.text.as_str())
+            .collect::<Vec<_>>(),
+        300,
+    );
+    let best_end = prefix.chars().count();
+    let best_chars: Vec<char> = best.text.chars().collect();
+    let best_len = best_chars.len();
+    let best_start = best_end.saturating_sub(best_len);
+    let chars: Vec<char> = merged.chars().collect();
+    if best_len > best_end || chars[best_start..best_end] != best_chars {
+        return bounded_best_text(best, max_chars);
+    }
+    if chars.len() <= max_chars {
+        return merged;
+    }
+    let mut start = best_start;
+    let mut end = best_end;
+    if end - start + usize::from(start > 0) * 3 + usize::from(end < chars.len()) * 3 > max_chars {
+        return bounded_best_text(best, max_chars);
+    }
+    let mut following = true;
+    while end - start + usize::from(start > 0) * 3 + usize::from(end < chars.len()) * 3 < max_chars
+    {
+        if following && end < chars.len() {
+            end += 1;
+        } else if !following && start > 0 {
+            start -= 1;
+        } else if end < chars.len() {
+            end += 1;
+        } else if start > 0 {
+            start -= 1;
+        } else {
+            break;
+        }
+        following = !following;
+    }
+    let mut result = String::new();
+    if start > 0 {
+        result.push_str("...");
+    }
+    result.extend(&chars[start..end]);
+    if end < chars.len() {
+        result.push_str("...");
+    }
+    result
+}
+
+fn bounded_best_text(best: &Segment, max_chars: usize) -> String {
+    if best.text.chars().count() <= max_chars {
+        return best.text.clone();
+    }
+    if max_chars <= 3 {
+        return best.text.chars().take(max_chars).collect();
+    }
+    format!(
+        "{}...",
+        best.text.chars().take(max_chars - 3).collect::<String>()
+    )
+}
 
 #[derive(Debug, Clone)]
 pub struct Candidate {
@@ -258,6 +354,62 @@ mod tests {
             },
             fused_score: score,
         }
+    }
+
+    #[test]
+    fn message_window_joins_ordered_chunks_and_preserves_best() {
+        let mut first = candidate("message", 0, 1.0).segment;
+        first.text = "begin αβγ".into();
+        let mut best = first.clone();
+        best.id = Uuid::from_u128(2);
+        best.chunk_index = 1;
+        best.text = "αβγ middle 界🙂".into();
+        let mut last = first.clone();
+        last.id = Uuid::from_u128(3);
+        last.chunk_index = 2;
+        last.text = "界🙂 ending".into();
+        let siblings = vec![last.clone(), best.clone(), first.clone()];
+        assert_eq!(
+            message_window(&best, &siblings, 100),
+            "begin αβγ middle 界🙂 ending"
+        );
+        let window = message_window(&best, &siblings, 20);
+        assert!(window.contains(&best.text));
+        assert!(window.chars().count() <= 20);
+        assert!(window.starts_with("...") || window.ends_with("..."));
+        first.source_id.clear();
+        assert_eq!(message_window(&first, &siblings, 1), first.text);
+    }
+
+    #[test]
+    fn message_window_caps_unicode_text_at_cut_boundaries() {
+        let mut best = candidate("message", 0, 1.0).segment;
+        best.text = "αβγδεζηθ".into();
+        assert_eq!(message_window(&best, &[], 6), "αβγ...");
+        let mut following = best.clone();
+        following.id = Uuid::from_u128(7);
+        following.chunk_index = 1;
+        following.text = "θ界🙂tail-longer".into();
+        let window = message_window(&best, &[following], 14);
+        assert!(window.contains(&best.text));
+        assert!(window.ends_with("..."));
+        assert!(window.chars().count() <= 14);
+    }
+
+    #[test]
+    fn message_window_keeps_repeated_best_chunk_when_merge_collapses_it() {
+        let mut earlier = candidate("message", 0, 1.0).segment;
+        earlier.text = "ab".into();
+        let mut best = earlier.clone();
+        best.id = Uuid::from_u128(9);
+        best.chunk_index = 1;
+        best.text = "abab".into();
+        let mut later = earlier.clone();
+        later.id = Uuid::from_u128(10);
+        later.chunk_index = 2;
+        later.text = "more".into();
+        let window = message_window(&best, &[earlier, later], 100);
+        assert!(window.contains(&best.text));
     }
 
     #[test]

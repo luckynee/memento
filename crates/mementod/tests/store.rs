@@ -7,7 +7,7 @@ use memento_core::{
 };
 use mementod::{
     embed::FakeEmbedder,
-    store::{ScopeFilter, Store},
+    store::{ScopeFilter, SourceKey, Store},
 };
 use qdrant_client::{Qdrant, qdrant::DeleteCollectionBuilder};
 use uuid::Uuid;
@@ -89,6 +89,39 @@ async fn run_test(store: &Store) -> anyhow::Result<()> {
     };
     let lexical = segment("lexical", "s1", "read src/segment.rs");
     let semantic = segment("semantic", "s2", "semantic memory vector embedding");
+    let mut sibling = lexical.clone();
+    sibling.id = Uuid::new_v5(&Uuid::NAMESPACE_OID, b"lexical sibling");
+    sibling.chunk_index = 1;
+    sibling.text = "sibling chunk".into();
+    sibling.ts = "2026-11-19T10:00:00Z".parse().unwrap();
+    store
+        .upsert_segments(&[lexical.clone(), sibling.clone(), semantic.clone()])
+        .await?;
+    let key = SourceKey {
+        harness: "h".into(),
+        session: "s1".into(),
+        source_id: "lexical".into(),
+    };
+    let mut found = store
+        .sibling_segments(std::slice::from_ref(&key), &ScopeFilter::default())
+        .await?;
+    found.sort_by_key(|segment| segment.chunk_index);
+    assert_eq!(found, vec![lexical.clone(), sibling.clone()]);
+    let filtered = ScopeFilter {
+        lineage: Some(vec![memento_core::lineage::Ancestor {
+            key: SessionKey {
+                harness: "h".into(),
+                session: "s1".into(),
+            },
+            cutoff: Some(lexical.ts),
+        }]),
+        ..Default::default()
+    };
+    assert_eq!(
+        store.sibling_segments(&[key], &filtered).await?,
+        vec![lexical.clone()]
+    );
+    store.delete_stale_chunks("h", "s1", "lexical", 1).await?;
     store
         .upsert_segments(&[lexical.clone(), semantic.clone()])
         .await?;
