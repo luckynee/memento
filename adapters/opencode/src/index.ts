@@ -3,8 +3,6 @@ import { createActivityLog, recordActivity } from "./activity-log";
 import { MementoClient } from "./client";
 import { createContinueCommand, createHandoffCommand } from "./commands";
 import { createIngestor } from "./ingest";
-import { createJevFallbackDecider, createJevGate, type DecisionsFn } from "./jev";
-import { loadJevConfig, mergeJevConfig } from "./jev-config";
 import { resolveOptions } from "./options";
 import { createProjectPrimerController } from "./project-primer";
 import { createResumeController } from "./resume";
@@ -12,7 +10,6 @@ import { createSessionOwnership, normalizeDirectory } from "./session-ownership"
 import { createSubagentMemoryController } from "./subagent-memory";
 import { cloneMessage, type ConversationMessage, type SystemText } from "./switch";
 import { createSwitchController } from "./switch-controller";
-import { createSystemOneDecisions } from "./systemone";
 import { createMemorySearchTool } from "./tools";
 
 function waitForRetry(signal: AbortSignal): Promise<void> {
@@ -87,7 +84,10 @@ export default Plugin.define({
             }
             recordActivity(activity, { level: "warn", event: "error", project, message, ...(errorClass ? { detail: { errorClass } } : {}) });
         };
-        const options = mergeJevConfig(ctx.options, await loadJevConfig(log));
+        if (Object.keys(ctx.options).some((key) => key.startsWith("jev"))) {
+            log("Jev was removed; jev options are ignored");
+        }
+        const options = initialOptions;
         const client = new MementoClient({ url: options.url, token: options.token, autostart: options.autostart, mementoBin: options.mementoBin, activity, project });
         const ownsSession = createSessionOwnership({
             getSession: (sessionID) => ctx.session.get({ sessionID }),
@@ -95,56 +95,12 @@ export default Plugin.define({
             directory: ctx.location.directory,
             log,
         });
-        if (options.jev && options.jevUrl && !options.jevSystemOneModel) {
-            log(options.jevPrimaryFromFile
-                ? "Jev disabled: model is required for the jev.json primary endpoint"
-                : "Jev disabled: jevModel is required when jevUrl is configured");
-        }
-        if (options.jevFallbackUrl && !options.jevFallbackModel) {
-            log(options.jevFallbackFromFile
-                ? "Jev fallback disabled: model is required for the jev.json fallback endpoint"
-                : "Jev fallback disabled: jevFallbackModel is required when jevFallbackUrl is configured");
-        }
-        const primaryDecide = options.jevUrl && options.jevSystemOneModel
-            ? createSystemOneDecisions({
-                url: options.jevUrl,
-                model: options.jevSystemOneModel,
-                apiKeyEnv: options.jevApiKeyEnv,
-                apiKeyFile: options.jevApiKeyFile,
-            })
-            : (input: Parameters<DecisionsFn>[0]) => ctx.experimental.generate.decisions(input);
-        const primaryGate = options.jev && (!options.jevUrl || options.jevSystemOneModel)
-            ? createJevGate({
-                decide: primaryDecide,
-                cooldownMs: options.jevCooldownMs,
-                log,
-                ...(options.jevFallbackUrl && options.jevFallbackModel ? { cooldownLogLabel: "primary" } : {}),
-            })
-            : undefined;
-        const fallbackGate = options.jev && options.jevFallbackUrl && options.jevFallbackModel
-            ? createJevGate({
-                decide: createSystemOneDecisions({
-                    url: options.jevFallbackUrl,
-                    model: options.jevFallbackModel,
-                    apiKeyEnv: options.jevFallbackApiKeyEnv,
-                    apiKeyFile: options.jevFallbackApiKeyFile,
-                }),
-                cooldownMs: options.jevCooldownMs,
-                log,
-                cooldownLogLabel: "fallback",
-            })
-            : undefined;
-        const decide: DecisionsFn | undefined = primaryGate
-            ? createJevFallbackDecider(primaryGate, fallbackGate)
-            : undefined;
         const ingestor = createIngestor({
             client,
             storage: ctx.storage,
             loadContext: (sessionID) => ctx.session.context({ sessionID }).catch(() => []),
             loadSession: (sessionID) => ctx.session.get({ sessionID }),
             putInstruction: (sessionID, key, value) => ctx.session.instructions.entry.put({ sessionID, key, value }),
-            decide,
-            jevModel: options.jevModel,
             harness: options.harness,
             project,
             activity,
@@ -198,7 +154,7 @@ export default Plugin.define({
             activity,
             log,
         });
-        const tool = createMemorySearchTool({ client, decide, jevModel: options.jevModel, harness: options.harness, project });
+        const tool = createMemorySearchTool({ client, harness: options.harness, project });
         const command = createContinueCommand({
             client,
             putInstruction: (sessionID, key, value) => ctx.session.instructions.entry.put({ sessionID, key, value }),

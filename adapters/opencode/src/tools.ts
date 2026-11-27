@@ -1,11 +1,8 @@
 import { MementoError, type MementoClient, type SearchScope } from "./client";
-import { forEachJevItem, judgeRelevance, type DecisionsFn, type JevModel } from "./jev";
 import { neutralizeMementoTags } from "./switch";
 
 export function createMemorySearchTool(deps: {
     client: Pick<MementoClient, "search">;
-    decide?: DecisionsFn;
-    jevModel: JevModel;
     harness: string;
     project: string;
 }) {
@@ -46,21 +43,7 @@ export function createMemorySearchTool(deps: {
                     ...(scope === undefined ? {} : { scope }),
                     k: 12,
                 }, context.signal);
-                let hits = result.hits;
-                if (deps.decide) {
-                    const decide = deps.decide;
-                    const proseKinds = new Set(["user_request", "assistant_note", "decision", "constraint", "task"]);
-                    const judgments: (number | undefined)[] = Array(hits.length).fill(undefined);
-                    await forEachJevItem(hits, async (hit, index) => {
-                        if (proseKinds.has(hit.kind)) {
-                            judgments[index] = await judgeRelevance(decide, deps.jevModel, query, hit.text);
-                        }
-                    });
-                    if (judgments.some((probability) => probability !== undefined)) {
-                        hits = hits.filter((_, index) => judgments[index] === undefined || judgments[index]! >= 0.5);
-                    }
-                }
-                hits = [...hits].sort((a, b) => b.score - a.score).slice(0, 6);
+                const hits = [...result.hits].sort((a, b) => b.score - a.score).slice(0, 6);
                 if (!hits.length) {
                     return { content: `No relevant memories found for "${query}".` };
                 }

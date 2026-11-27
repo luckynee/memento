@@ -99,7 +99,6 @@ fn detached_stop_returns_before_ingest_and_clears_marker() {
     let mut hook = Command::new(env!("CARGO_BIN_EXE_memento"))
         .args(["--url", &url, "hook", "claude-code"])
         .env("XDG_STATE_HOME", temp.path().join("state"))
-        .env("MEMENTO_JEV", "0")
         .env_remove("MEMENTO_HOOK_SYNC")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

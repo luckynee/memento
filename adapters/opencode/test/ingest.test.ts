@@ -2,13 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type { ActivityEntry } from "../src/activity-log";
 import { MementoClient, MementoError } from "../src/client";
 import { createIngestor } from "../src/ingest";
-import { DEFAULT_JEV_MODEL, type DecisionsFn } from "../src/jev";
 import type { IngestItem } from "../src/transcript";
 
 const user = (id: string) => ({ id, type: "user", time: { created: 0 }, text: id });
 const assistant = (id: string, text: string) => ({ id, type: "assistant", time: { created: 0 }, content: [{ type: "text", text }] });
 
-function setup(decide?: DecisionsFn, loadSession?: (sessionID: string) => Promise<{ fork?: { sessionID: string }; time: { created: number | Date | string } }>) {
+function setup(loadSession?: (sessionID: string) => Promise<{ fork?: { sessionID: string }; time: { created: number | Date | string } }>) {
     const values = new Map<string, unknown>();
     const contexts = new Map<string, unknown[]>();
     const puts: unknown[] = [];
@@ -33,8 +32,6 @@ function setup(decide?: DecisionsFn, loadSession?: (sessionID: string) => Promis
         async loadContext(sessionID) { return contexts.get(sessionID) ?? []; },
         loadSession,
         async putInstruction() {},
-        decide,
-        jevModel: DEFAULT_JEV_MODEL,
         harness: "opencode",
         project: "p",
         activity: { record(entry) { activity.push(entry); } },
@@ -57,7 +54,7 @@ describe("incremental ingestion", () => {
         expect(JSON.stringify(fake.activity)).not.toContain("private-text");
     });
     test("links forks and ingests only messages created at or after the fork", async () => {
-        const fake = setup(undefined, async () => ({ fork: { sessionID: "parent" }, time: { created: 100 } }));
+        const fake = setup(async () => ({ fork: { sessionID: "parent" }, time: { created: 100 } }));
         fake.contexts.set("fork", [
             { ...user("copied-user"), time: { created: 10 } },
             { ...assistant("copied-assistant", "old"), time: { created: 20 } },
@@ -73,7 +70,7 @@ describe("incremental ingestion", () => {
 
     test("normalizes numeric, Date, and string fork creation times", async () => {
         for (const created of [100, new Date(100), "1970-01-01T01:00:00.100+01:00"]) {
-            const fake = setup(undefined, async () => ({ fork: { sessionID: "parent" }, time: { created } }));
+            const fake = setup(async () => ({ fork: { sessionID: "parent" }, time: { created } }));
             fake.contexts.set("fork", [
                 { ...user("copied"), time: { created: 99 } },
                 { ...user("new"), time: { created: 100 } },
@@ -87,7 +84,7 @@ describe("incremental ingestion", () => {
 
     test("invalid fork creation times log and backfill without a parent", async () => {
         for (const created of [Number.NaN, new Date(Number.NaN), "invalid", 9e15]) {
-            const fake = setup(undefined, async () => ({ fork: { sessionID: "parent" }, time: { created } }));
+            const fake = setup(async () => ({ fork: { sessionID: "parent" }, time: { created } }));
             fake.contexts.set("fork", [user("copied")]);
             await fake.ingestor.flush("fork");
             expect(fake.puts).toEqual([{ harness: "opencode", project: "p", session: "fork" }]);
@@ -119,7 +116,7 @@ describe("incremental ingestion", () => {
             async loadSession() { return { fork: { sessionID: "parent" }, time: { created: 100 } }; },
             async loadContext() { return [{ ...user("copied"), time: { created: 1 } }, { ...user("new"), time: { created: 100 } }]; },
             async putInstruction() {},
-            jevModel: DEFAULT_JEV_MODEL, harness: "opencode", project: "p", log() {},
+            harness: "opencode", project: "p", log() {},
         });
         await ingestor.flush("fork");
         expect(puts).toEqual([
@@ -130,12 +127,8 @@ describe("incremental ingestion", () => {
         expect(ingests.map((item) => item.source_id)).toEqual(["copied", "new"]);
     });
 
-    test("forget clears cached registration and classifications", async () => {
-        let classifications = 0;
-        const fake = setup(async () => {
-            classifications++;
-            return { answers: [{ type: "choice", name: "kind", choice: "decision" }] };
-        });
+    test("forget clears cached registration", async () => {
+        const fake = setup();
         fake.contexts.set("s", [assistant("a", "text")]);
         await fake.ingestor.flush("s");
         await fake.ingestor.forget("s");
@@ -143,11 +136,10 @@ describe("incremental ingestion", () => {
         fake.values.delete("memento/ingest/s");
         await fake.ingestor.flush("s");
         expect(fake.puts).toHaveLength(2);
-        expect(classifications).toBe(2);
     });
 
     test("fork filtering survives a restart and a context without the cursor", async () => {
-        const fake = setup(undefined, async () => ({ fork: { sessionID: "parent" }, time: { created: 100 } }));
+        const fake = setup(async () => ({ fork: { sessionID: "parent" }, time: { created: 100 } }));
         fake.contexts.set("fork", [{ ...user("copied"), time: { created: 1 } }]);
         await fake.ingestor.flush("fork");
         expect(fake.ingests).toHaveLength(0);
@@ -162,7 +154,7 @@ describe("incremental ingestion", () => {
     });
 
     test("session lookup failure logs and backfills without a parent", async () => {
-        const fake = setup(undefined, async () => { throw new Error("lookup failed"); });
+        const fake = setup(async () => { throw new Error("lookup failed"); });
         fake.contexts.set("s", [user("a")]);
         await fake.ingestor.flush("s");
         expect(fake.puts).toEqual([{ harness: "opencode", project: "p", session: "s" }]);
@@ -171,7 +163,7 @@ describe("incremental ingestion", () => {
     });
 
     test("a non-fork lookup preserves full backfill", async () => {
-        const fake = setup(undefined, async () => ({ time: { created: 100 } }));
+        const fake = setup(async () => ({ time: { created: 100 } }));
         fake.contexts.set("s", [user("a")]);
         await fake.ingestor.flush("s");
         expect(fake.puts).toEqual([{ harness: "opencode", project: "p", session: "s" }]);
@@ -238,7 +230,7 @@ describe("incremental ingestion", () => {
             },
             async loadContext() { return [user("private-text")]; },
             async putInstruction() {},
-            jevModel: DEFAULT_JEV_MODEL, harness: "opencode", project: "p",
+            harness: "opencode", project: "p",
             activity: { record(entry) { activity.push(entry); } },
             log() {},
         });
@@ -284,7 +276,7 @@ describe("incremental ingestion", () => {
             },
             async loadContext() { return [user("a")]; },
             async putInstruction() {},
-            jevModel: DEFAULT_JEV_MODEL, harness: "opencode", project: "p",
+            harness: "opencode", project: "p",
             activity: { record(entry) { activity.push(entry); } },
             log() {},
         });
@@ -324,7 +316,7 @@ describe("incremental ingestion", () => {
             },
             async loadContext() { return [user("a")]; },
             async putInstruction() {},
-            jevModel: DEFAULT_JEV_MODEL, harness: "opencode", project: "p",
+            harness: "opencode", project: "p",
             activity: { record(entry) { activity.push(entry); } },
             log() {},
         });
@@ -347,27 +339,11 @@ describe("incremental ingestion", () => {
         expect(fake.values.get("memento/ingest/s")).toBe("ignored");
     });
 
-    test("classifies assistant items with fallback and a concurrency cap", async () => {
-        let active = 0;
-        let maximum = 0;
-        const decide: DecisionsFn = async (input) => {
-            active++;
-            maximum = Math.max(maximum, active);
-            await Promise.resolve();
-            active--;
-            const text = input.input[0].text;
-            if (text === "throw") { throw new Error("jev"); }
-            return { answers: [{ type: "choice", name: "kind", choice: text }] };
-        };
-        const fake = setup(decide);
-        fake.contexts.set("s", ["decision", "note", "throw", "task", "constraint", "note"].map((text, i) => assistant(String(i), text)));
-        await fake.ingestor.handleExecutionSucceeded("s");
-        expect(fake.ingests[0].items.map((item) => item.kind_hint)).toEqual(["decision", null, null, "task", "constraint", null]);
-        expect(maximum).toBeLessThanOrEqual(4);
-        const disabled = setup();
-        disabled.contexts.set("s", [assistant("x", "decision")]);
-        await disabled.ingestor.handleExecutionSucceeded("s");
-        expect(disabled.ingests[0].items[0].kind_hint).toBeNull();
+    test("imports user and assistant items without kind hints", async () => {
+        const fake = setup();
+        fake.contexts.set("s", [user("a"), assistant("b", "decision")]);
+        await fake.ingestor.flush("s");
+        expect(fake.ingests[0].items.map((item) => item.kind_hint)).toEqual([null, null]);
     });
 
     test("markRegistered prevents a parent-clearing registration", async () => {
@@ -389,23 +365,6 @@ describe("incremental ingestion", () => {
         await fake.ingestor.flush("s");
         expect(fake.ingests).toHaveLength(2);
         expect(fake.ingests[1].items[0].text).toBe("first and more");
-    });
-
-    test("resends growing assistant content and caches unchanged classifications", async () => {
-        let calls = 0;
-        const fake = setup(async () => {
-            calls++;
-            return { answers: [{ type: "choice", name: "kind", choice: "decision" }] };
-        });
-        fake.contexts.set("s", [assistant("a", "first")]);
-        await fake.ingestor.flush("s");
-        await fake.ingestor.flush("s");
-        expect(calls).toBe(1);
-        expect(fake.ingests).toHaveLength(1);
-        fake.contexts.set("s", [assistant("a", "changed")]);
-        await fake.ingestor.flush("s");
-        expect(calls).toBe(2);
-        expect(fake.ingests[1].items[0].kind_hint).toBe("decision");
     });
 
     test("sends changed tool results and new messages", async () => {
@@ -453,68 +412,8 @@ describe("incremental ingestion", () => {
         expect(fake.ingests).toHaveLength(2);
     });
 
-    test("classifies user items through the same gate as assistant items", async () => {
-        const questions: string[][] = [];
-        const fake = setup(async (input) => {
-            const question = input.questions[0];
-            if (question.type === "choice") {
-                questions.push(question.choices.map((choice) => String(choice.value)));
-            }
-            return { answers: [{ type: "choice", name: "kind", choice: "constraint", confidence: 0.6 }] };
-        });
-        fake.contexts.set("s", [user("a"), assistant("b", "answer")]);
-        await fake.ingestor.flush("s");
-        expect(fake.ingests[0].items.map((item) => item.kind_hint)).toEqual(["constraint", "constraint"]);
-        expect(questions).toEqual([
-            ["decision", "constraint", "request"],
-            ["decision", "constraint", "task", "note"],
-        ]);
-    });
-
-    test("classifies stripped text while sending original items to the daemon", async () => {
-        const inputs: string[] = [];
-        const fake = setup(async (input) => {
-            inputs.push(input.input[0].text);
-            return { answers: [{ type: "choice", name: "kind", choice: "decision", confidence: 0.6 }] };
-        });
-        const text = `<skill_content>${"injected".repeat(600)}</skill_content>workspace decision`;
-        fake.contexts.set("s", [
-            assistant("a", text),
-            { ...user("b"), text: "<system-reminder>hidden</system-reminder>" },
-        ]);
-        await fake.ingestor.flush("s");
-        expect(inputs).toEqual(["workspace decision"]);
-        expect(fake.ingests[0].items.map((item) => [item.text, item.kind_hint])).toEqual([
-            [text, "decision"],
-            ["<system-reminder>hidden</system-reminder>", null],
-        ]);
-    });
-
-    test("evicts old classifications after 500 entries", async () => {
-        let calls = 0;
-        const fake = setup(async () => {
-            calls++;
-            return { answers: [{ type: "choice", name: "kind", choice: "decision" }] };
-        });
-        fake.contexts.set("s", Array.from({ length: 501 }, (_, index) => assistant(String(index), `text ${index}`)));
-        await fake.ingestor.flush("s");
-        expect(calls).toBe(501);
-        fake.values.delete("memento/ingest/s");
-        fake.contexts.set("s", [assistant("500", "text 500")]);
-        await fake.ingestor.flush("s");
-        expect(calls).toBe(501);
-        fake.values.delete("memento/ingest/s");
-        fake.contexts.set("s", [assistant("0", "text 0")]);
-        await fake.ingestor.flush("s");
-        expect(calls).toBe(502);
-    });
-
     test("evicts least recently used sessions and reloads durable registration", async () => {
-        let calls = 0;
-        const fake = setup(async () => {
-            calls++;
-            return { answers: [{ type: "choice", name: "kind", choice: "decision" }] };
-        });
+        const fake = setup();
         for (let i = 0; i < 64; i++) {
             fake.contexts.set(`s${i}`, [assistant("a", "text")]);
             await fake.ingestor.flush(`s${i}`);
@@ -523,9 +422,7 @@ describe("incremental ingestion", () => {
         fake.contexts.set("s64", [assistant("a", "text")]);
         await fake.ingestor.flush("s64");
         await fake.ingestor.flush("s0");
-        expect(calls).toBe(65);
         await fake.ingestor.flush("s1");
-        expect(calls).toBe(66);
         expect(fake.puts).toHaveLength(65);
     });
 
@@ -558,7 +455,7 @@ describe("incremental ingestion", () => {
             storage: { async get() { return undefined; }, async set() {} },
             async loadContext() { return [user("a")]; },
             async putInstruction() {},
-            jevModel: DEFAULT_JEV_MODEL, harness: "h", project: "p", log() {},
+            harness: "h", project: "p", log() {},
         });
         const first = ingestor.handleExecutionSucceeded("s");
         while (!order.length) { await Promise.resolve(); }
@@ -584,7 +481,7 @@ test("a claimed continuation wins over the fork parent while copied messages sta
         async loadSession() { return { fork: { sessionID: "fork-parent" }, time: { created: 100 } }; },
         async loadContext() { return [{ ...user("copied"), time: { created: 1 } }, { ...user("new"), time: { created: 100 } }]; },
         async putInstruction() {},
-        jevModel: DEFAULT_JEV_MODEL, harness: "opencode", project: "p", log() {},
+        harness: "opencode", project: "p", log() {},
     });
     await ingestor.flush("s");
     expect(puts).toEqual([{ harness: "opencode", project: "p", session: "s" }]);
@@ -614,7 +511,7 @@ test("claims once before registration, serializes with ingestion, and stores a f
         },
         async loadContext() { return [user("a")]; },
         async putInstruction(_session, _key, value) { order.push("instruction"); instruction = value; },
-        jevModel: DEFAULT_JEV_MODEL, harness: "opencode", project: "p", log() {},
+        harness: "opencode", project: "p", log() {},
     });
     const concurrent = Promise.all([ingestor.ensureRegistered("s"), ingestor.flush("s"), ingestor.ensureRegistered("s")]);
     while (!order.length) { await Promise.resolve(); }
@@ -648,7 +545,7 @@ test("an unclaimed response persists before a registration retry", async () => {
         },
         async loadContext() { return []; },
         async putInstruction() { throw new Error("unexpected instruction"); },
-        jevModel: DEFAULT_JEV_MODEL, harness: "opencode", project: "p", log() {},
+        harness: "opencode", project: "p", log() {},
     });
     await expect(ingestor.ensureRegistered("s")).rejects.toThrow("retry registration");
     expect(values.get("memento/claimed/s")).toBe(true);
@@ -676,7 +573,7 @@ test("failed claims retry on a later event, including after restart", async () =
         },
         async loadContext() { return [user("a")]; },
         async putInstruction() { order.push("instruction"); },
-        jevModel: DEFAULT_JEV_MODEL, harness: "opencode", project: "p",
+        harness: "opencode", project: "p",
         log() { order.push("logged"); },
     };
     const first = createIngestor(deps);
@@ -720,7 +617,7 @@ test("reclaims after an instruction failure and marks the claim complete only af
             if (++instructionAttempts === 1) { throw new Error("instruction unavailable"); }
             instructions.set(`${session}/${key}`, value);
         },
-        jevModel: DEFAULT_JEV_MODEL, harness: "opencode", project: "p",
+        harness: "opencode", project: "p",
         log() { order.push("logged"); },
     });
     await ingestor.ensureRegistered("s");
@@ -761,7 +658,7 @@ test("reclaims after a parent save failure", async () => {
         },
         async loadContext() { return []; },
         async putInstruction() { instructions++; },
-        jevModel: DEFAULT_JEV_MODEL, harness: "opencode", project: "p", log() {},
+        harness: "opencode", project: "p", log() {},
     });
     await ingestor.ensureRegistered("s");
     expect(values.get("memento/claimed/s")).toBeUndefined();
@@ -798,7 +695,7 @@ test("repeated successful claims replace the fixed continuation instruction", as
         },
         async loadContext() { return []; },
         async putInstruction(session, key, value) { instructions.set(`${session}/${key}`, value); },
-        jevModel: DEFAULT_JEV_MODEL, harness: "opencode", project: "p", log() {},
+        harness: "opencode", project: "p", log() {},
     });
     await ingestor.ensureRegistered("s");
     await ingestor.ensureRegistered("s");
@@ -819,7 +716,7 @@ test("repeated successful claims replace the fixed continuation instruction", as
         storage: { async get(key) { return values.get(key); }, async set(key, value) { values.set(key, value); } },
         async loadContext() { return []; },
         async putInstruction(session, key, value) { instructions.set(`${session}/${key}`, value); },
-        jevModel: DEFAULT_JEV_MODEL, harness: "opencode", project: "p", log() {},
+        harness: "opencode", project: "p", log() {},
     }).ensureRegistered("s");
     expect(attempts).toBe(3);
     expect(instructions.size).toBe(1);

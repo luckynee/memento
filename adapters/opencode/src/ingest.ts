@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { recordActivity, type ActivitySink } from "./activity-log";
 import { MementoError, type MementoClient } from "./client";
 import { frameContinuation } from "./commands";
-import { classifyKind, forEachJevItem, type DecisionsFn, type JevModel } from "./jev";
 import { mapMessage, selectNewMessages, type IngestItem } from "./transcript";
 
 type Storage = {
@@ -44,8 +43,6 @@ export function createIngestor(deps: {
     loadContext(sessionID: string): Promise<unknown[]>;
     loadSession?(sessionID: string): Promise<{ fork?: { sessionID: string }; time: { created: number | Date | string } }>;
     putInstruction(sessionID: string, key: string, value: string): Promise<unknown>;
-    decide?: DecisionsFn;
-    jevModel: JevModel;
     harness: string;
     project: string;
     activity?: ActivitySink;
@@ -56,12 +53,11 @@ export function createIngestor(deps: {
     const sessions = new Map<string, {
         registered: boolean;
         retryClaim: boolean;
-        classifications: Map<string, { hash: string; kind: string | null }>;
         lastIngestHash?: string;
     }>();
 
     function sessionState(sessionID: string) {
-        const state = sessions.get(sessionID) ?? { registered: false, retryClaim: false, classifications: new Map<string, { hash: string; kind: string | null }>() };
+        const state = sessions.get(sessionID) ?? { registered: false, retryClaim: false };
         sessions.delete(sessionID);
         sessions.set(sessionID, state);
         if (sessions.size > 64) {
@@ -205,25 +201,6 @@ export function createIngestor(deps: {
             }
             for (const [index, batch] of batches.entries()) {
                 const items = batch.items;
-                if (deps.decide) {
-                    const decide = deps.decide;
-                    const textItems = items.filter((item) => item.role === "assistant" || item.role === "user");
-                    const cache = sessionState(sessionID).classifications;
-                    await forEachJevItem(textItems, async (item) => {
-                        const itemHash = createHash("sha256").update(item.role).update("\0").update(item.text).digest("hex");
-                        const cached = cache.get(item.source_id);
-                        if (cached?.hash === itemHash) {
-                            item.kind_hint = cached.kind;
-                        } else {
-                            item.kind_hint = await classifyKind(decide, deps.jevModel, item.text, item.role as "user" | "assistant");
-                        }
-                        cache.delete(item.source_id);
-                        cache.set(item.source_id, { hash: itemHash, kind: item.kind_hint });
-                        if (cache.size > 500) {
-                            cache.delete(cache.keys().next().value!);
-                        }
-                    });
-                }
                 if (items.length) {
                     const started = Date.now();
                     const result = await deps.client.ingest({ harness: deps.harness, project: deps.project, session: sessionID, items }, waitForStartup);

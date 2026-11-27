@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test";
 import { resolveOptions } from "../src/options";
-import { parseJevModel } from "../src/jev";
-
-test("validates adapter options and model references", () => {
-    const defaults = resolveOptions({ tailUserTurns: 0, tailCharBudget: -1, digestBudget: 1.5, enabled: "no", harness: "", jevCooldownMs: -1 });
-    expect(defaults).toMatchObject({ tailUserTurns: 3, tailCharBudget: 40000, digestBudget: 12000, enabled: true, reconcile: true, jev: true, jevCooldownMs: 600000, harness: "opencode" });
-    expect(resolveOptions({ enabled: false, reconcile: false, harness: "custom", tailCharBudget: 99, jevCooldownMs: 0 })).toMatchObject({ enabled: false, reconcile: false, harness: "custom", tailCharBudget: 99, jevCooldownMs: 0 });
+test("validates adapter options", () => {
+    const defaults = resolveOptions({ tailUserTurns: 0, tailCharBudget: -1, digestBudget: 1.5, enabled: "no", harness: "" });
+    expect(defaults).toMatchObject({ tailUserTurns: 3, tailCharBudget: 40000, digestBudget: 12000, enabled: true, reconcile: true, harness: "opencode" });
+    expect(resolveOptions({ enabled: false, reconcile: false, harness: "custom", tailCharBudget: 99 })).toMatchObject({ enabled: false, reconcile: false, harness: "custom", tailCharBudget: 99 });
     expect(resolveOptions({})).toMatchObject({ subagentMemory: "digest", subagentMemoryAgents: {}, subagentDigestBudget: 12000 });
     expect(resolveOptions({}).compaction).toBe("native");
     expect(resolveOptions({}).activityLog).toBe(true);
@@ -31,49 +29,6 @@ test("validates adapter options and model references", () => {
     for (const value of [0, -1, 1.5, "42", Infinity]) {
         expect(resolveOptions({ subagentDigestBudget: value }).subagentDigestBudget).toBe(12000);
     }
-    expect(parseJevModel("provider/model")).toEqual({ providerID: "provider", id: "model" });
-    expect(parseJevModel({ providerID: "p", id: "m", variant: "v" })).toEqual({ providerID: "p", id: "m", variant: "v" });
-    expect(parseJevModel("bad")).toEqual({ providerID: "opencode", id: "jev-1.13-free" });
-});
-
-test("validates System One options without parsing endpoint model ids", () => {
-    expect(resolveOptions({})).toMatchObject({
-        jevFallbackUrl: undefined,
-        jevFallbackModel: undefined,
-        jevFallbackApiKeyEnv: undefined,
-        jevFallbackApiKeyFile: undefined,
-    });
-    expect(resolveOptions({
-        jevFallbackUrl: " https://backup.example/v1/systemone ",
-        jevFallbackModel: "backup/model",
-        jevFallbackApiKeyEnv: " BACKUP_KEY ",
-        jevFallbackApiKeyFile: " ~/backup-key ",
-    })).toMatchObject({
-        jevFallbackUrl: "https://backup.example/v1/systemone",
-        jevFallbackModel: "backup/model",
-        jevFallbackApiKeyEnv: "BACKUP_KEY",
-        jevFallbackApiKeyFile: "~/backup-key",
-    });
-    expect(resolveOptions({ jevFallbackUrl: "https://backup.example", jevFallbackModel: " " }).jevFallbackModel).toBeUndefined();
-    expect(resolveOptions({
-        jevUrl: " https://router.example/v1/systemone ",
-        jevModel: "openrouter/typesafe/jev-1.13",
-        jevApiKeyEnv: " ROUTER_KEY ",
-        jevApiKeyFile: " ~/router-key ",
-    })).toMatchObject({
-        jevUrl: "https://router.example/v1/systemone",
-        jevSystemOneModel: "openrouter/typesafe/jev-1.13",
-        jevApiKeyEnv: "ROUTER_KEY",
-        jevApiKeyFile: "~/router-key",
-    });
-    for (const value of [undefined, "", "  ", null, 42, { providerID: "p", id: "m" }]) {
-        const options = resolveOptions({ jevUrl: "https://router.example", jevModel: value, jevApiKeyEnv: value, jevApiKeyFile: value });
-        expect(options.jevSystemOneModel).toBeUndefined();
-        expect(options.jevApiKeyEnv).toBeUndefined();
-        expect(options.jevApiKeyFile).toBeUndefined();
-    }
-    expect(resolveOptions({ jevModel: "provider/model" }).jevModel).toEqual({ providerID: "provider", id: "model" });
-    expect(resolveOptions({ jevUrl: "", jevModel: "provider/model" }).jevSystemOneModel).toBeUndefined();
 });
 
 test("resume options are opt-in and validate positive finite thresholds", () => {

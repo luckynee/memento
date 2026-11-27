@@ -13,16 +13,13 @@ use clap::{Args, ValueEnum};
 use memento_core::lineage::SessionKey;
 use memento_core::protocol::{
     ClaimRequest, ClaimResponse, ContinuationRecord, ContinuationRequest, DigestResponse,
-    IngestItem, IngestRequest, Kind, ReleaseRequest, ReleaseResponse, Role, SessionRecord,
-    ToolCall,
+    IngestItem, IngestRequest, ReleaseRequest, ReleaseResponse, Role, SessionRecord, ToolCall,
 };
-use memento_core::segment::strip_default_scaffolding;
 use reqwest::Method;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::jev_config::{JevConfig, JevEndpoint};
 use crate::{Cli, CliError, IngestResponse, endpoint, parse_response, response_error};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -1847,327 +1844,6 @@ fn spawn_import_with_executable(
     Ok(())
 }
 
-fn jev_request(item: &IngestItem, text: &str) -> Value {
-    let (instructions, choices) = if item.role == Role::User {
-        (
-            "Classify the text as a decision, constraint, or ordinary request.",
-            json!([{"value": "decision"}, {"value": "constraint"}, {"value": "request"}]),
-        )
-    } else {
-        (
-            "Classify the text as a decision, constraint, task, or ordinary request or note.",
-            json!([{"value": "decision"}, {"value": "constraint"}, {"value": "task"}, {"value": "note"}]),
-        )
-    };
-    json!({
-        "model": {"providerID": "opencode", "id": "jev-1.13-free"},
-        "input": [{"type": "text", "text": text.chars().take(4000).collect::<String>()}],
-        "questions": [{
-            "type": "choice",
-            "name": "kind",
-            "instructions": instructions,
-            "choices": choices
-        }]
-    })
-}
-
-fn jev_answer(response: &Value, role: Role) -> Result<Option<Kind>, ()> {
-    let answer = response
-        .pointer("/data/answers")
-        .and_then(Value::as_array)
-        .and_then(|answers| {
-            answers.iter().find(|answer| {
-                answer.get("type").and_then(Value::as_str) == Some("choice")
-                    && answer.get("name").and_then(Value::as_str) == Some("kind")
-            })
-        })
-        .ok_or(())?;
-    let confidence = answer.get("confidence").and_then(Value::as_f64).ok_or(())?;
-    let choice = answer.get("choice").and_then(Value::as_str).ok_or(())?;
-    let kind = match choice {
-        "decision" => Some(Kind::Decision),
-        "constraint" => Some(Kind::Constraint),
-        "task" if role == Role::Assistant => Some(Kind::Task),
-        "request" if role == Role::User => None,
-        "note" if role == Role::Assistant => None,
-        _ => return Err(()),
-    };
-    if !(0.0..=1.0).contains(&confidence) {
-        return Err(());
-    }
-    Ok(if confidence >= 0.6 { kind } else { None })
-}
-
-fn run_jev(executable: &Path, request: &Value, timeout: Duration) -> Result<Value, ()> {
-    let mut child = Command::new(executable)
-        .args([
-            "api",
-            "post",
-            "/api/experimental/generate/decisions",
-            "--data",
-            &request.to_string(),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| ())?;
-    let mut stdout = child.stdout.take().ok_or(())?;
-    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    let reader = std::thread::spawn(move || {
-        let mut output = Vec::new();
-        let result = stdout.read_to_end(&mut output).map(|_| output);
-        let _ = sender.send(result);
-    });
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    if !status.is_some_and(|status| status.success()) {
-        return Err(());
-    }
-    let bytes = receiver
-        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .map_err(|_| ())?
-        .map_err(|_| ())?;
-    reader.join().map_err(|_| ())?;
-    serde_json::from_slice(&bytes).map_err(|_| ())
-}
-
-fn system_one_request(item: &IngestItem, text: &str, model: &str) -> Value {
-    let request = jev_request(item, text);
-    let question = &request["questions"][0];
-    let criteria: serde_json::Map<String, Value> = question["choices"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|choice| choice["value"].as_str())
-        .map(|choice| (choice.to_owned(), json!(choice)))
-        .collect();
-    json!({
-        "model": model,
-        "state": request["input"][0]["text"],
-        "questions": {
-            "kind": {
-                "type": "choice",
-                "instructions": question["instructions"],
-                "criteria": criteria
-            }
-        }
-    })
-}
-
-fn system_one_answer(response: &Value, role: Role) -> Result<Option<Kind>, ()> {
-    let answer = response.pointer("/answers/kind").ok_or(())?;
-    if answer.get("type").and_then(Value::as_str) != Some("choice") {
-        return Err(());
-    }
-    let choice = answer.get("choice").and_then(Value::as_str).ok_or(())?;
-    let kind = match choice {
-        "decision" => Some(Kind::Decision),
-        "constraint" => Some(Kind::Constraint),
-        "task" if role == Role::Assistant => Some(Kind::Task),
-        "request" if role == Role::User => None,
-        "note" if role == Role::Assistant => None,
-        _ => return Err(()),
-    };
-    let Some(confidence) = answer.get("confidence") else {
-        return Ok(None);
-    };
-    let confidence = confidence.as_f64().ok_or(())?;
-    if !(0.0..=1.0).contains(&confidence) {
-        return Err(());
-    }
-    Ok(if confidence >= 0.6 { kind } else { None })
-}
-
-fn run_system_one(
-    endpoint: &JevEndpoint,
-    item: &IngestItem,
-    text: &str,
-    timeout: Duration,
-) -> Result<Option<Kind>, ()> {
-    let key = endpoint.api_key().map_err(|_| ())?;
-    let client = Client::builder()
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!("memento-cli/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|_| ())?;
-    let mut request =
-        client
-            .post(&endpoint.url)
-            .json(&system_one_request(item, text, &endpoint.model));
-    if let Some(key) = key {
-        request = request.bearer_auth(key);
-    }
-    let response = request.send().map_err(|_| ())?;
-    if !response.status().is_success() {
-        return Err(());
-    }
-    let response: Value = response.json().map_err(|_| ())?;
-    system_one_answer(&response, item.role)
-}
-
-enum JevSource<'a> {
-    OpenCode(&'a Path),
-    SystemOne(&'a JevEndpoint),
-}
-
-fn jev_source_answer(
-    source: &JevSource<'_>,
-    item: &IngestItem,
-    text: &str,
-    timeout: Duration,
-) -> Result<Option<Kind>, ()> {
-    match source {
-        JevSource::OpenCode(executable) => run_jev(executable, &jev_request(item, text), timeout)
-            .and_then(|response| jev_answer(&response, item.role)),
-        JevSource::SystemOne(endpoint) => run_system_one(endpoint, item, text, timeout),
-    }
-}
-
-fn jev_cooling_down(path: &Path, duration: Duration) -> bool {
-    match fs::metadata(path).and_then(|metadata| metadata.modified()) {
-        Ok(modified) => SystemTime::now()
-            .duration_since(modified)
-            .map_or(true, |elapsed| elapsed < duration),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(_) => true,
-    }
-}
-
-#[cfg(test)]
-fn classify_items_with(
-    items: &mut [IngestItem],
-    state: &Path,
-    executable: &Path,
-    timeout: Duration,
-) {
-    classify_items_configured(
-        items,
-        state,
-        Some(executable),
-        &JevConfig::default(),
-        timeout,
-    );
-}
-
-fn classify_items_configured(
-    items: &mut [IngestItem],
-    state: &Path,
-    executable: Option<&Path>,
-    config: &JevConfig,
-    timeout: Duration,
-) {
-    if !config.enabled {
-        return;
-    }
-    let primary = config
-        .primary
-        .as_ref()
-        .map(JevSource::SystemOne)
-        .or_else(|| executable.map(JevSource::OpenCode));
-    let fallback = config.fallback.as_ref().map(JevSource::SystemOne);
-    let cooldown_duration = Duration::from_millis(config.cooldown_ms);
-    let primary_cooldown = state.join("jev-cooldown");
-    let fallback_cooldown = state.join("jev-fallback-cooldown");
-    let mut primary_available =
-        primary.is_some() && !jev_cooling_down(&primary_cooldown, cooldown_duration);
-    let mut fallback_available =
-        fallback.is_some() && !jev_cooling_down(&fallback_cooldown, cooldown_duration);
-    let mut classified = 0;
-    for item in items
-        .iter_mut()
-        .rev()
-        .filter(|item| !item.injected && matches!(item.role, Role::User | Role::Assistant))
-    {
-        let text = strip_default_scaffolding(&item.text);
-        if text.trim().is_empty() {
-            continue;
-        }
-        if classified == 12 {
-            break;
-        }
-        classified += 1;
-        let mut result = None;
-        if primary_available {
-            match jev_source_answer(primary.as_ref().unwrap(), item, &text, timeout) {
-                Ok(kind) => result = Some(kind),
-                Err(()) => {
-                    let _ = save_atomic(&primary_cooldown, Utc::now().to_rfc3339().as_bytes());
-                    primary_available = false;
-                }
-            }
-        }
-        if result.is_none() && fallback_available {
-            match jev_source_answer(fallback.as_ref().unwrap(), item, &text, timeout) {
-                Ok(kind) => result = Some(kind),
-                Err(()) => {
-                    let _ = save_atomic(&fallback_cooldown, Utc::now().to_rfc3339().as_bytes());
-                    fallback_available = false;
-                }
-            }
-        }
-        match result {
-            Some(kind) => item.kind_hint = kind,
-            None => break,
-        }
-    }
-}
-
-fn classify_items(items: &mut [IngestItem], state: &Path) {
-    if env::var_os("MEMENTO_JEV").is_some_and(|value| value == "0") {
-        return;
-    }
-    let config = crate::jev_config::load();
-    if !config.enabled {
-        return;
-    }
-    let executable = env::var_os("PATH")
-        .into_iter()
-        .flat_map(|path| env::split_paths(&path).collect::<Vec<_>>())
-        .map(|directory| directory.join("opencode"))
-        .find(|path| {
-            fs::metadata(path).is_ok_and(|metadata| {
-                #[cfg(unix)]
-                {
-                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-                }
-                #[cfg(not(unix))]
-                {
-                    metadata.is_file()
-                }
-            })
-        });
-    classify_items_configured(
-        items,
-        state,
-        executable.as_deref(),
-        &config,
-        Duration::from_secs(5),
-    );
-}
-
-fn import(
-    cli: &Cli,
-    args: &ImportArgs,
-    client: &Client,
-    state: &Path,
-) -> Result<IngestResponse, CliError> {
-    import_with_classification(cli, args, client, state, true)
-}
-
 fn link_codex_fork(cli: &Cli, client: &Client, project: &str, session: &str, fork: &CodexFork) {
     let registration = json!({
         "harness":"codex",
@@ -2193,12 +1869,11 @@ fn link_codex_fork(cli: &Cli, client: &Client, project: &str, session: &str, for
     }
 }
 
-fn import_with_classification(
+fn import(
     cli: &Cli,
     args: &ImportArgs,
     client: &Client,
     state: &Path,
-    classify: bool,
 ) -> Result<IngestResponse, CliError> {
     let transcript = if matches!(args.harness, Harness::Agy) {
         resolve_agy_transcript(&args.transcript)
@@ -2297,7 +1972,7 @@ fn import_with_classification(
     {
         link_codex_fork(cli, client, &project, &session, fork);
     }
-    let mut request = IngestRequest {
+    let request = IngestRequest {
         harness: args
             .identity_harness
             .clone()
@@ -2306,9 +1981,6 @@ fn import_with_classification(
         session: session.clone(),
         items: parsed.items,
     };
-    if classify {
-        classify_items(&mut request.items, state);
-    }
     let response: IngestResponse = if request.items.is_empty() {
         IngestResponse {
             segments: 0,
@@ -2529,7 +2201,7 @@ fn subagent_hook(
             full: false,
             identity_harness: None,
         };
-        import_with_classification(cli, &args, client, state, false)?;
+        import(cli, &args, client, state)?;
     }
     let project = project_key(input.cwd.as_deref())?;
     let mut query = vec![
@@ -4113,8 +3785,8 @@ mod tests {
             full: false,
             identity_harness: None,
         };
-        import_with_classification(&cli, &args, &client, temp.path(), false).unwrap();
-        import_with_classification(&cli, &args, &client, temp.path(), false).unwrap();
+        import(&cli, &args, &client, temp.path()).unwrap();
+        import(&cli, &args, &client, temp.path()).unwrap();
         let requests = server.join().unwrap();
         assert_eq!(requests[0]["session"], "fork");
         assert_eq!(requests[0]["parent"], "parent");
@@ -5207,281 +4879,5 @@ mod tests {
             fs::metadata(new).unwrap().permissions().mode() & 0o777,
             0o600
         );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn jev_strips_scaffolding_before_classifying_and_skips_empty() {
-        let temp = tempfile::tempdir().unwrap();
-        let executable = temp.path().join("opencode");
-        let capture = temp.path().join("request");
-        fs::write(
-            &executable,
-            format!(
-                "#!/bin/sh\nprintf '%s' \"$5\" > '{}'\nprintf '%s' '{{\"data\":{{\"answers\":[{{\"type\":\"choice\",\"name\":\"kind\",\"choice\":\"decision\",\"confidence\":0.9}}]}}}}'\n",
-                capture.display()
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let mut items = vec![
-            item(
-                "visible".into(),
-                Utc::now(),
-                Role::User,
-                "<system-reminder>hidden</system-reminder><command-args>visible</command-args>"
-                    .into(),
-                false,
-            ),
-            item(
-                "empty".into(),
-                Utc::now(),
-                Role::User,
-                "<system-reminder>only hidden</system-reminder>".into(),
-                false,
-            ),
-        ];
-        classify_items_with(&mut items, temp.path(), &executable, Duration::from_secs(1));
-        let request: Value = serde_json::from_slice(&fs::read(&capture).unwrap()).unwrap();
-        assert_eq!(request["input"][0]["text"], "visible");
-        assert_eq!(items[0].kind_hint, Some(Kind::Decision));
-        assert_eq!(items[1].kind_hint, None);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn jev_classifies_newest_twelve_and_cools_down_on_failure() {
-        let temp = tempfile::tempdir().unwrap();
-        let executable = temp.path().join("opencode");
-        fs::write(&executable, "#!/bin/sh\nprintf '%s' '{\"data\":{\"answers\":[{\"type\":\"choice\",\"name\":\"kind\",\"choice\":\"decision\",\"confidence\":0.6}]}}'\n").unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let mut items: Vec<_> = (0..15)
-            .map(|index| {
-                item(
-                    index.to_string(),
-                    Utc::now(),
-                    Role::User,
-                    "x".repeat(4100),
-                    false,
-                )
-            })
-            .collect();
-        let request = jev_request(&items[0], &items[0].text);
-        assert_eq!(request["input"][0]["text"].as_str().unwrap().len(), 4000);
-        assert_eq!(
-            request["questions"][0]["choices"],
-            json!([{"value": "decision"}, {"value": "constraint"}, {"value": "request"}])
-        );
-        assert_eq!(
-            jev_request(
-                &item("a".into(), Utc::now(), Role::Assistant, "x".into(), false),
-                "x"
-            )["questions"][0]["choices"],
-            json!([{"value": "decision"}, {"value": "constraint"}, {"value": "task"}, {"value": "note"}])
-        );
-        classify_items_with(&mut items, temp.path(), &executable, Duration::from_secs(1));
-        assert!(items[..3].iter().all(|item| item.kind_hint.is_none()));
-        assert!(
-            items[3..]
-                .iter()
-                .all(|item| item.kind_hint == Some(Kind::Decision))
-        );
-        fs::write(&executable, "#!/bin/sh\nexit 1\n").unwrap();
-        classify_items_with(&mut items, temp.path(), &executable, Duration::from_secs(1));
-        assert!(temp.path().join("jev-cooldown").exists());
-        items[14].kind_hint = None;
-        fs::write(&executable, "#!/bin/sh\nexit 99\n").unwrap();
-        classify_items_with(&mut items, temp.path(), &executable, Duration::from_secs(1));
-        assert!(items[14].kind_hint.is_none());
-        let low = json!({"data":{"answers":[{"type":"choice","name":"kind","choice":"decision","confidence":0.59}]}});
-        assert_eq!(jev_answer(&low, Role::User), Ok(None));
-        let task = json!({"data":{"answers":[{"type":"choice","name":"kind","choice":"task","confidence":0.9}]}});
-        assert!(jev_answer(&task, Role::User).is_err());
-        assert_eq!(jev_answer(&task, Role::Assistant), Ok(Some(Kind::Task)));
-        assert!(jev_answer(&json!({}), Role::User).is_err());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn jev_timeout_is_bounded() {
-        let temp = tempfile::tempdir().unwrap();
-        let executable = temp.path().join("opencode");
-        fs::write(&executable, "#!/bin/sh\nexec sleep 10\n").unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let started = Instant::now();
-        assert!(run_jev(&executable, &json!({}), Duration::from_millis(50)).is_err());
-        assert!(started.elapsed() < Duration::from_secs(2));
-    }
-
-    fn mock_system_one(status: &str, response: &str) -> (String, std::thread::JoinHandle<String>) {
-        use std::net::TcpListener;
-
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let status = status.to_owned();
-        let response = response.to_owned();
-        let handle = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            let mut bytes = Vec::new();
-            let mut buffer = [0; 4096];
-            let header_end = loop {
-                let count = stream.read(&mut buffer).unwrap();
-                assert_ne!(count, 0);
-                bytes.extend_from_slice(&buffer[..count]);
-                if let Some(index) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-                    break index + 4;
-                }
-            };
-            let headers = String::from_utf8_lossy(&bytes[..header_end]);
-            let length: usize = headers
-                .lines()
-                .find_map(|line| {
-                    let (name, value) = line.split_once(':')?;
-                    name.eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse().unwrap())
-                })
-                .unwrap();
-            while bytes.len() < header_end + length {
-                let count = stream.read(&mut buffer).unwrap();
-                assert_ne!(count, 0);
-                bytes.extend_from_slice(&buffer[..count]);
-            }
-            write!(
-                stream,
-                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
-                response.len()
-            )
-            .unwrap();
-            String::from_utf8(bytes).unwrap()
-        });
-        (format!("http://{address}/v1/systemone"), handle)
-    }
-
-    fn mock_endpoint(url: String) -> JevEndpoint {
-        JevEndpoint {
-            url,
-            model: "example-model".into(),
-            api_key_env: None,
-            api_key_file: None,
-        }
-    }
-
-    #[test]
-    fn system_one_body_auth_and_answer_validation() {
-        let temp = tempfile::tempdir().unwrap();
-        let key = temp.path().join("key");
-        fs::write(&key, "private-test-key\n").unwrap();
-        let (url, server) = mock_system_one(
-            "200 OK",
-            r#"{"answers":{"kind":{"type":"choice","choice":"decision","confidence":0.8}}}"#,
-        );
-        let mut endpoint = mock_endpoint(url);
-        endpoint.api_key_file = Some(key.to_string_lossy().into_owned());
-        let input = item("x".into(), Utc::now(), Role::User, "z".repeat(4100), false);
-        assert_eq!(
-            run_system_one(&endpoint, &input, &input.text, Duration::from_secs(2)),
-            Ok(Some(Kind::Decision))
-        );
-        let request = server.join().unwrap();
-        let (headers, body) = request.split_once("\r\n\r\n").unwrap();
-        assert!(
-            headers
-                .to_ascii_lowercase()
-                .contains("authorization: bearer private-test-key")
-        );
-        assert!(
-            headers
-                .to_ascii_lowercase()
-                .contains("content-type: application/json")
-        );
-        let body: Value = serde_json::from_str(body).unwrap();
-        assert_eq!(body["model"], "example-model");
-        assert_eq!(body["state"].as_str().unwrap().len(), 4000);
-        assert_eq!(
-            body["questions"]["kind"]["criteria"],
-            json!({"decision":"decision","constraint":"constraint","request":"request"})
-        );
-        assert_eq!(
-            body["questions"]["kind"]["instructions"],
-            "Classify the text as a decision, constraint, or ordinary request."
-        );
-        assert_eq!(
-            system_one_answer(
-                &json!({"answers":{"kind":{"type":"choice","choice":"decision"}}}),
-                Role::User
-            ),
-            Ok(None)
-        );
-        assert_eq!(
-            system_one_answer(
-                &json!({"answers":{"kind":{"type":"choice","choice":"decision","confidence":0.59}}}),
-                Role::User
-            ),
-            Ok(None)
-        );
-        assert!(
-            system_one_answer(
-                &json!({"answers":{"kind":{"type":"choice","choice":"task","confidence":0.9}}}),
-                Role::User
-            )
-            .is_err()
-        );
-        assert!(
-            system_one_answer(
-                &json!({"answers":{"kind":{"type":"choice","choice":"decision","confidence":1.1}}}),
-                Role::User
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn system_one_fallback_and_independent_cooldowns() {
-        let temp = tempfile::tempdir().unwrap();
-        let (primary_url, primary_server) = mock_system_one("429 Too Many Requests", "{}");
-        let (fallback_url, fallback_server) = mock_system_one(
-            "200 OK",
-            r#"{"answers":{"kind":{"type":"choice","choice":"constraint","confidence":0.9}}}"#,
-        );
-        let mut config = JevConfig {
-            primary: Some(mock_endpoint(primary_url)),
-            fallback: Some(mock_endpoint(fallback_url)),
-            ..JevConfig::default()
-        };
-        let mut items = vec![item(
-            "x".into(),
-            Utc::now(),
-            Role::User,
-            "visible".into(),
-            false,
-        )];
-        classify_items_configured(
-            &mut items,
-            temp.path(),
-            None,
-            &config,
-            Duration::from_secs(2),
-        );
-        primary_server.join().unwrap();
-        fallback_server.join().unwrap();
-        assert_eq!(items[0].kind_hint, Some(Kind::Constraint));
-        assert!(temp.path().join("jev-cooldown").exists());
-        assert!(!temp.path().join("jev-fallback-cooldown").exists());
-        let (fallback_url, fallback_server) = mock_system_one("500 Internal Server Error", "{}");
-        config.fallback = Some(mock_endpoint(fallback_url));
-        items[0].kind_hint = None;
-        classify_items_configured(
-            &mut items,
-            temp.path(),
-            None,
-            &config,
-            Duration::from_secs(2),
-        );
-        fallback_server.join().unwrap();
-        assert!(items[0].kind_hint.is_none());
-        assert!(temp.path().join("jev-fallback-cooldown").exists());
     }
 }

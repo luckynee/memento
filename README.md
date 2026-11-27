@@ -231,10 +231,6 @@ Use `--user` instead of `--project DIR` for user-wide installation, or `--source
 | Codex | `.agents/skills` | `~/.agents/skills` |
 | agy | `.agents/skills` | `~/.gemini/config/skills` |
 
-### Optional OpenCode classifier: Jev
-
-Jev is an optional free OpenCode classifier model used to classify assistant notes and filter search hits. The adapter uses `opencode/jev-1.13-free` through `ctx.experimental.generate.decisions`; the paid `opencode/jev-1.13` uses OpenCode Models credits and returns HTTP 402 without balance. On failure, the adapter falls back to unclassified notes and score ordering, and pauses Jev for `jevCooldownMs`. Set `jev: false` to disable it.
-
 ## Development
 
 Build from a checkout:

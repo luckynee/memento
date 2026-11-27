@@ -20,7 +20,6 @@ mod assets;
 mod cross_harness;
 mod daemon;
 mod doctor;
-mod jev_config;
 mod receipt;
 mod setup;
 mod update;

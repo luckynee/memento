@@ -40,6 +40,9 @@ test("global project keys resolve missing directories without throwing", () => {
 test("context claims inject once, preserve existing continuation, and coexist with switch rewrites", async () => {
     const values = new Map<string, unknown>();
     const instructions = new Map<string, string>();
+    const warnings: unknown[][] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => { warnings.push(args); };
     const hooks = new Map<string, (event: any) => Promise<void>>();
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async (url, init) => {
@@ -57,7 +60,7 @@ test("context claims inject once, preserve existing continuation, and coexist wi
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, reconcile: false, tailUserTurns: 1 },
+        options: { jev: false, jevUrl: "ignored", reconcile: false, tailUserTurns: 1 },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -89,6 +92,7 @@ test("context claims inject once, preserve existing continuation, and coexist wi
     let cleanup: void | (() => void | Promise<void>) = undefined;
     try {
         cleanup = await plugin.setup(ctx);
+        expect(warnings.filter(([message]) => message === "[memento] Jev was removed; jev options are ignored")).toHaveLength(1);
         const continuation = frameContinuation("codex", "parent", "parent digest");
         const user = { id: "u", role: "user", content: [{ type: "text", text: "hello" }] };
         const first = { sessionID: "first", model: { providerID: "p", id: "new" }, system: [] as { type: string; text: string }[], messages: [user] };
@@ -131,6 +135,7 @@ test("context claims inject once, preserve existing continuation, and coexist wi
     } finally {
         await cleanup?.();
         globalThis.fetch = originalFetch;
+        console.warn = originalWarn;
     }
 });
 
@@ -149,7 +154,7 @@ test("project primer skips subagents and claimed continuations", async () => {
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, reconcile: false, activityLog: false, projectPrimer: true, subagentMemory: "off" },
+        options: { reconcile: false, activityLog: false, projectPrimer: true, subagentMemory: "off" },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -204,7 +209,7 @@ test("project primer survives a model-selected event before the first context", 
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, reconcile: false, activityLog: false, projectPrimer: true },
+        options: { reconcile: false, activityLog: false, projectPrimer: true },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -263,7 +268,7 @@ test("step ended dispatches ingestion and cleanup stops the subscription", async
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, reconcile: false },
+        options: { reconcile: false },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -328,7 +333,7 @@ test("foreign sessions cannot ingest, rewrite, compact, use commands, or search"
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, reconcile: false, resume: true },
+        options: { reconcile: false, resume: true },
         location: { project: { id: "p" } },
         storage: {
             async get() { throw new Error("foreign session accessed storage"); },
@@ -413,7 +418,7 @@ test("deletion waits for ingest, releases without ownership lookup, and clears s
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, reconcile: false, harness: "custom" },
+        options: { reconcile: false, harness: "custom" },
         location: { project: { id: "p", canonical: "/project" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -494,7 +499,7 @@ test("release failure is logged and later events are processed", async () => {
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, reconcile: false, activityLog: activityPath },
+        options: { reconcile: false, activityLog: activityPath },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -563,7 +568,7 @@ test("resume prompt hook compacts owned primary sessions after idle time", async
     console.warn = (...args: unknown[]) => { warnings.push(args); };
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, reconcile: false, resume: { idleMinutes: 1, minContextTokens: 1 } },
+        options: { reconcile: false, resume: { idleMinutes: 1, minContextTokens: 1 } },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -618,7 +623,7 @@ test("subagents skip session processing while search uses the root and forks rem
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, reconcile: false, subagentMemory: "off", resume: true },
+        options: { reconcile: false, subagentMemory: "off", resume: true },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -697,7 +702,7 @@ test("opt-in child context receives the flushed root digest without child regist
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, reconcile: false, subagentMemory: "off", subagentMemoryAgents: { reviewer: "filtered" }, subagentDigestBudget: 700 },
+        options: { reconcile: false, subagentMemory: "off", subagentMemoryAgents: { reviewer: "filtered" }, subagentDigestBudget: 700 },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -784,7 +789,7 @@ test("startup and periodic reconciliation release deleted sessions and subagents
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, harness: "custom" },
+        options: { harness: "custom" },
         location: { project: { id: "p", canonical: "/project" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -852,7 +857,7 @@ test("disabled reconciliation creates no timer or startup request", async () => 
     globalThis.setInterval = ((..._args: unknown[]) => { timers++; return {} as ReturnType<typeof setInterval>; }) as unknown as typeof setInterval;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { reconcile: false, jev: false },
+        options: { reconcile: false },
         location: { project: { id: "p" } },
         storage: {},
         session: { async hook() { return registration(); } },
@@ -900,7 +905,7 @@ test("global reconciliation releases only subagents from the plugin directory", 
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false },
+        options: {},
         location: { directory: "/project", project: { id: "global", canonical: "/shared" } },
         storage: { async remove() {} },
         session: {
