@@ -4,6 +4,7 @@ import { MementoClient } from "./client";
 import { createContinueCommand, createHandoffCommand } from "./commands";
 import { createIngestor } from "./ingest";
 import { createJevFallbackDecider, createJevGate, type DecisionsFn } from "./jev";
+import { loadJevConfig, mergeJevConfig } from "./jev-config";
 import { resolveOptions } from "./options";
 import { createProjectPrimerController } from "./project-primer";
 import { createResumeController } from "./resume";
@@ -67,13 +68,12 @@ function injectContinuation<M extends ConversationMessage, S extends SystemText>
 export default Plugin.define({
     id: "memento",
     async setup(ctx) {
-        const options = resolveOptions(ctx.options);
-        if (!options.enabled) {
+        const initialOptions = resolveOptions(ctx.options);
+        if (!initialOptions.enabled) {
             return () => {};
         }
         const project = projectKey(ctx.location.project, ctx.location.directory);
-        const activity = options.activityLog === false ? undefined : createActivityLog(typeof options.activityLog === "string" ? { path: options.activityLog } : {});
-        const client = new MementoClient({ url: options.url, token: options.token, autostart: options.autostart, mementoBin: options.mementoBin, activity, project });
+        const activity = initialOptions.activityLog === false ? undefined : createActivityLog(typeof initialOptions.activityLog === "string" ? { path: initialOptions.activityLog } : {});
         const log = (message: string, error?: unknown) => {
             console.warn("[memento] " + message, error ?? "");
             if (error === undefined && message.startsWith("resume compaction")) {
@@ -87,6 +87,8 @@ export default Plugin.define({
             }
             recordActivity(activity, { level: "warn", event: "error", project, message, ...(errorClass ? { detail: { errorClass } } : {}) });
         };
+        const options = mergeJevConfig(ctx.options, await loadJevConfig(log));
+        const client = new MementoClient({ url: options.url, token: options.token, autostart: options.autostart, mementoBin: options.mementoBin, activity, project });
         const ownsSession = createSessionOwnership({
             getSession: (sessionID) => ctx.session.get({ sessionID }),
             projectID: ctx.location.project.id,
@@ -94,10 +96,14 @@ export default Plugin.define({
             log,
         });
         if (options.jev && options.jevUrl && !options.jevSystemOneModel) {
-            log("Jev disabled: jevModel is required when jevUrl is configured");
+            log(options.jevPrimaryFromFile
+                ? "Jev disabled: model is required for the jev.json primary endpoint"
+                : "Jev disabled: jevModel is required when jevUrl is configured");
         }
         if (options.jevFallbackUrl && !options.jevFallbackModel) {
-            log("Jev fallback disabled: jevFallbackModel is required when jevFallbackUrl is configured");
+            log(options.jevFallbackFromFile
+                ? "Jev fallback disabled: model is required for the jev.json fallback endpoint"
+                : "Jev fallback disabled: jevFallbackModel is required when jevFallbackUrl is configured");
         }
         const primaryDecide = options.jevUrl && options.jevSystemOneModel
             ? createSystemOneDecisions({

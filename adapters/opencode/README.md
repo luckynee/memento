@@ -54,7 +54,36 @@ Alternatively, add the checkout plugin to `opencode.jsonc` manually:
 | `jevCooldownMs` | `600000` | Milliseconds to skip Jev after a failure; non-negative integer |
 | `harness` | `opencode` | Harness identifier |
 
-For a custom System One endpoint, add options to the existing plugin entry:
+For shared Jev settings, create `${XDG_CONFIG_HOME:-~/.config}/memento/jev.json`.
+This is the recommended way to configure endpoints for all supported harnesses:
+
+```json
+{
+    "enabled": true,
+    "cooldownMs": 600000,
+    "primary": {
+        "url": "https://primary.example.com/v1/systemone",
+        "model": "provider/primary-jev",
+        "apiKeyEnv": "PRIMARY_JEV_KEY"
+    },
+    "fallback": {
+        "url": "https://backup.example.com/v1/systemone",
+        "model": "provider/backup-jev",
+        "apiKeyFile": "~/.config/backup/jev-key"
+    }
+}
+```
+
+Both endpoint objects are optional. Omit `primary` to use OpenCode's built-in
+decisions API, and omit `fallback` to disable fallback. Each configured URL
+requires a model. Set at most one of `apiKeyFile` or `apiKeyEnv` per endpoint;
+with neither, requests are unauthenticated. The plugin reads this file once at
+startup, so restart OpenCode after changes.
+
+Existing plugin options override the shared file: `jev` and `jevCooldownMs`
+override their corresponding fields, while `jevUrl` and `jevFallbackUrl`
+override their respective endpoint groups. For example, a custom primary can
+still be configured in the existing plugin entry:
 
 ```jsonc
 {
