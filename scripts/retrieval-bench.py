@@ -277,12 +277,16 @@ def metrics(ranking, targets):
 def merge_rankings(rankings, k):
     scores = collections.defaultdict(float)
     hits = {}
+    best_ranks = {}
     for ranking in rankings:
-        for rank, hit in enumerate(ranking, 1):
-            scores[hit["id"]] += 1 / (60 + rank)
-            hits[hit["id"]] = hit
-    ordered = sorted(scores, key=lambda segment_id: (-scores[segment_id], segment_id))
-    return [hits[segment_id] for segment_id in ordered[:k]]
+        for rank, hit in enumerate(group_ranking(ranking), 1):
+            key = group_key(hit)
+            scores[key] += 1 / (60 + rank)
+            if key not in best_ranks or rank < best_ranks[key]:
+                best_ranks[key] = rank
+                hits[key] = hit
+    ordered = sorted(scores, key=lambda key: (-scores[key], key))
+    return [hits[key] for key in ordered[:k]]
 
 
 def aggregate(rows):
