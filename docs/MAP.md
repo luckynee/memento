@@ -8,7 +8,7 @@
 | `crates/memento-core/src/segment.rs` | `SegmentPolicy` (tool sets, truncation and chunk limits) and `segment_items` |
 | `crates/memento-core/src/ids.rs` | `POINT_NAMESPACE`: changing it changes every stored point id |
 | `crates/memento-core/src/lineage.rs` | `ancestors`, `descendants`, `would_create_cycle` |
-| `crates/memento-core/src/rerank.rs` | RRF normalization + recency rerank (no wall clock); question `user_request` factor 0.6, absence-only factor 0.4, query without identifiers or flags `command` factor 0.6; identifier bonus proportional to token-boundary matches |
+| `crates/memento-core/src/rerank.rs` | RRF normalization + recency rerank (no wall clock); question `user_request` factor 0.6, absence-only factor 0.4, query without identifiers or flags `command` factor 0.6; identifier bonus proportional to token-boundary matches; returns at most one chunk per `(harness, session, source_id)` from a 100-candidate pool |
 | `crates/memento-core/src/absence.rs` | `is_absence_statement`: shared by digest (skip) and rerank (penalty); phrase heuristics, not semantic |
 | `crates/memento-core/src/digest.rs` | `render_digest`, `merge_chunks`; byte-stable output |
 | `crates/mementod/src/routes.rs` | HTTP routes, bearer auth, loopback-only admin shutdown, error mapping; `RouterState` (shared locks) and `run_stale_sweep`, started and joined by `main.rs` |
