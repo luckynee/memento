@@ -42,6 +42,13 @@ These measurements describe particular sessions and small experiments, not expec
 - **Failure pattern:** Below-2 answers with the target missing from the output fell from 8/10 (old) to 4/11 (new). The remaining new-arm losses were mostly omissions or wrong details on retrieved notes; showing only the best chunk per message cut the target chunks shown for long notes (q15 3 -> 1, q21 3 -> 1, q23 5 -> 2, q24 4 -> 2, q26 4 -> 2, q30 3 -> 2).
 - **Caveats:** One sample per cell; same-family judge; ground truth is stored memory. The runs created 128 archived sessions in the developer's OpenCode database. Spontaneous tool use and primer behavior were not measured.
 
+## Message windows end to end
+
+- **Date and environment:** 2026-11-27; same setup as above. Arm `window` = plugin and release daemon from `914644fdb028` (hits re-join the message to at most 2,000 characters around the best chunk), prompt without scope. The earlier `old` and `new-default` answers were re-judged together with `window` in one fresh blind call per question.
+- **Retrieval benchmark first:** mean target coverage among top-six hits rose from 57% to 92% (questions) at about 7.3k instead of 3.5k characters per search; caps 3,000/4,000/6,000 gave 96/99/100% at 8.5k/9.1k/9.7k.
+- **Results (old / new-default / window):** fresh judge 47 / 49 / 44 of 60 (earlier judge 46 / 48 for the first two); 0/1/2 counts 3/7/20, 2/7/21, 4/8/18; target retrieved 21 / 25 / 24; target chunks in tool output 36/91, 26/91, 57/91; tool output about 35.3k, 34.8k, 60.2k tokens (chars / 4); model input 104k, 106k, 130k tokens; mean wall time 6.18, 6.26, 6.53 s. Window scored higher than new-default on 2 questions, lower on 5, tied on 23; seven of its twelve sub-2 answers had the target in the output (omissions or unsupported claims).
+- **Caveats:** Re-judging changed 3 old and 5 new-default scores, so a 5-point difference is within judge and sampling noise; one sample per cell. More context did not measurably improve answers, while tool output grew by about 73%.
+
 ## Ranking experiments
 
 - **Date and environment:** 2026-11-27; `scripts/retrieval-bench.py` on SQLite builds of an export of `95b03a471497`, same 30 questions and 53 agent queries. Reference: question 24/26/0.545, agent 40/46/0.529, merged 25/27/0.600 (top 6 / top 12 / MRR).
