@@ -672,7 +672,7 @@ test("subagents skip session processing while search uses the root and forks rem
             await expect(commands.get(name).execute({ sessionID: "child", prompt: { text: "parent" } })).rejects.toThrow("subagent");
         }
         await tool.execute({ query: "test" }, { sessionID: "child", signal: new AbortController().signal });
-        expect(requests).toEqual([{ path: "/v1/search", body: { harness: "opencode", project: "p", session: "root", query: "test", k: 12 } }]);
+        expect(requests).toEqual([{ path: "/v1/search", body: { harness: "opencode", project: "p", session: "root", query: "test", scope: "project", k: 12 } }]);
         await hooks.get("context")!({ ...context, sessionID: "fork" });
         expect(requests.some((request) => request.path === "/v1/sessions" && request.body?.parent === "root")).toBe(true);
         expect(values.has("memento/registered/fork")).toBe(true);

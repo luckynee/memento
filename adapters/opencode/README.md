@@ -56,7 +56,9 @@ remains unchanged on failure and it retries once after successful startup. Faile
 starts have a 60-second cooldown. Attempts and outcomes are recorded in the
 activity log without content.
 After a model switch it adds a per-model frozen digest to the outgoing context
-while preserving a bounded recent tail. The `memory_search` tool retrieves stored memories, and
+while preserving a bounded recent tail. The `memory_search` tool retrieves stored memories.
+Ask a full natural-language question about one thing per search. Its scope defaults to
+`project`; use `session` or `lineage` to narrow it, or `global` to search all projects.
 `/memento-continue <harness>/<session>` links a session to an earlier session,
 including one from another harness. A bare session ID means `opencode`.
 `/memento-handoff [<harness>]` flushes the current session and prepares the

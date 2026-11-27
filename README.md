@@ -160,7 +160,7 @@ Migration stops only the Docker `mementod`, re-embeds every memory in a one-off 
 - Switch models in an OpenCode session: the adapter supplies a per-model snapshot instead of replaying the full transcript.
 - Continue an old session in OpenCode with `/memento-continue <harness>/<session>`; a bare session ID means OpenCode.
 - Hand off to the next session with `/memento-handoff [harness]` in OpenCode, or `memento continue --from <harness>/<session> [--to <harness>]` in a shell. The next session in the project claims it on its first event or `SessionStart` hook.
-- Inspect memory from the project directory with `memento search "topic"`, `memento stats`, `memento digest`, or `memento sessions lineage --harness <h> --session <ses>`.
+- Inspect memory from the project directory with `memento search "What retry limit did we choose for the upload job?"`, `memento stats`, `memento digest`, or `memento sessions lineage --harness <h> --session <ses>`. Ask one full natural-language question per search.
 
 The project key is the main checkout path, shared across harnesses and linked worktrees. Run `memento project-key` to see it.
 
@@ -175,6 +175,8 @@ The project key is the main checkout path, shared across harnesses and linked wo
 | Generic | `turn_end` imports a supported transcript or neutral items | `session_start` returns claimed context for injection | Wire JSON events to `memento hook generic --harness NAME`; see the [contract](docs/DESIGN.md#generic-hook-contract) |
 
 Native plugins provide memory tools such as `memory_search` and `memory_note`: [Claude Code](adapters/claude-code/README.md) uses hooks and native Mod tools without MCP; [agy](adapters/agy/README.md) uses hooks and MCP; [Codex](adapters/codex/README.md) uses MCP. Use either the native plugin hooks or `install-hooks` for a harness, not both. Codex 0.170 does not run plugin hooks, so its plugin still needs `memento install-hooks codex`.
+
+`memory_search` defaults to project scope across harnesses. Ask a full natural-language question about one thing per search; use `global` scope for all projects.
 
 OpenCode and Codex give subagents parent memory by default. Claude Code is opt-in with `memento install-hooks claude-code --subagent-memory digest`; disable Codex's default with `--subagent-memory off` or set OpenCode's `subagentMemory` to `"off"`. Both OpenCode and Codex also support `"filtered"`; agy does not support subagent memory.
 

@@ -1,6 +1,6 @@
 ---
 name: memento-recall
-description: Retrieve earlier decisions, facts, errors, and working context from memento memory. Use focused searches, inspect a session digest and counts, and verify retrieved code details against the current workspace before relying on them.
+description: Retrieve earlier decisions, facts, errors, and working context from memento memory. Ask a natural-language question for each topic, inspect a session digest and counts, and verify retrieved code details against the current workspace before relying on them.
 metadata:
     source: memento
 ---
@@ -11,10 +11,10 @@ Use when earlier session context may answer a question or guide continued work.
 
 ## Steps
 
-1. From the project directory, search one specific topic per query:
+1. From the project directory, search with a full natural-language question about one thing, not a keyword list. Search again for each further topic:
 
    ```sh
-   memento search "one specific topic"
+   memento search "What retry limit did we choose for the upload job?"
    memento digest
    memento stats
    ```
