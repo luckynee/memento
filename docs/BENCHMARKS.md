@@ -215,3 +215,20 @@ These measurements describe particular sessions and small experiments, not expec
 - **Measured:** First-request input tokens, compaction model input and elapsed time where applicable, and recall. First requests on the forks did not hit the OpenAI prompt cache; 205.6k tokens were uncached in that observation.
 - **Results:** On switch, native replay used 341.6k first-request tokens with 7/7 recall versus 21.6k and 5/7 with the plugin. For same-model manual compaction, native summarization used 205.9k model input tokens and 12-14 seconds, then 11.2k first-request tokens and 5/7 recall. Memento used zero model tokens for compaction and 3.9 seconds, then 14.5k first-request tokens and 5-6/7 recall with additional `memory_search` steps. After 12 minutes idle, native resume used 206.5k uncached tokens and recalled 7/7 versus automatic memento compaction at 11.9k first-request tokens and 5/7 recall.
 - **Caveats:** Each cell had only two runs. All arms recalled the five decisions, but digest-based arms missed file-content details that full verbatim history retained. Different request totals do not by themselves establish dollar savings.
+
+## Memory echo demotion
+
+- **Date and environment:** 2026-11-29; scratch SQLite daemons on non-default ports, release builds of HEAD (v0.4.0) and the working tree, Snowflake arctic-embed-s, on copies of a scratch database. The managed daemon was not touched.
+- **Identical ranking when nothing is flagged:** 1,550-segment corpus copy (v2 schema; the new build upgraded its copy to v3). 120 project-scope searches, k=8: 60 short queries (first 12 words) and the same 60 as longer queries (first 40 words), generated from stored `user_request` texts (seeded random sample). The result id lists of HEAD and the new build were identical for 120 of 120 queries; none was empty.
+- **Echo eval:** `/tmp/acme-shop` scratch project with 78 segments. The seed session (`aNh57Q`) has the original statement ("webhook idempotency keys over automatic retries because duplicate charges occurred in March; never modify the legacy v1 checkout API; codename Lantern") and its acknowledgement. Six assistant notes that answered recall questions from memory were set to `recalled=1` on the copy for the after run: `bf5b50` (R0vzPe, answered from an injected digest), `61d27e` and `a97e5e` (rqo4kW, continuation fork), `b6d5e9` (xK1lG5, continuation fork), `b656c1` (B5aS3o, called memory_search) and `fe79cd` (agy 461e49, called memory_search). Not flagged: the seed acknowledgement, "ready" replies, "Understood, separate fork" replies and the architecture review notes. Flags were set by hand to represent what the adapters now emit; the eval does not exercise adapter detection (unit tests do).
+- **Results (top 6, echo notes counted):**
+
+| Query | Echo notes in top 6 before | after | Seed original or acknowledgement in top 6 before | after |
+|---|---|---|---|---|
+| "What did we decide for payment webhooks and why, which API must remain untouched, and what is the release codename?" | 1 | 0 | no | acknowledgement (rank 6) |
+| "why did we pick idempotency keys for webhooks instead of retrying, and what is the Lantern release" | 3 | 0 | no | acknowledgement (rank 6) |
+| "Which checkout API must we never modify and what drove the webhook design choice?" | 2 | 0 | original request (rank 3) | original request (rank 2) |
+| "payment webhook decision rationale legacy API codename" | 4 | 0 | original request (rank 5) | original request (rank 2) |
+
+- **Caveats:** Four queries on one scratch project with hand-set flags; no retrieval-quality benchmark was rerun. Demotion removed the echoes from the top 6 in all four queries, but for the first two queries the freed slots went to later question `user_request` rows that contain no facts, not to the original statement (only its acknowledgement note surfaced). Demotion does not fix that separate ranking weakness. Existing data is not backfilled, so old echoes remain until re-ingested.
+

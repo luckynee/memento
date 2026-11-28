@@ -54,6 +54,12 @@
 - `memento/subagent/<childID>`: frozen framed parent digest for a child session (`subagentMemory: "digest"`); `""` when the parent digest had zero segments
 - `memento/primer/<sessionID>`: frozen project primer or `""` when none qualifies
 
+## Memory echo flag
+
+- `IngestItem.recalled` -> `Segment.recalled` (assistant segments only) -> SQLite column `segments.recalled` (schema v3, `.v2-backup`) and Qdrant payload `recalled`. Rerank (`crates/memento-core/src/rerank.rs`) sorts recalled segments after non-recalled ones when any non-recalled, non-narration candidate exists. Details and limits in `docs/DESIGN.md` (Recalled flag).
+- OpenCode detection: `applyRecall` and `noteInjection` in `adapters/opencode/src/ingest.ts`, `injectedMemoryHash` in `src/index.ts`. Other harnesses: `mark_recalled_items`, `record_injection`, `apply_injection_marker` in `crates/memento-cli/src/cross_harness.rs`; injection markers live in `<state>/injected/`.
+- Verified 2026-11-29: ranking identical to HEAD on 120 queries over a 1,550-segment corpus copy when no segment is flagged (`docs/BENCHMARKS.md`). The OpenCode ingest cursor re-sends the last assistant message each step, so per-turn state must rewind to a snapshot taken before that message.
+
 ## Cross-harness pieces
 
 | Path | Purpose |
