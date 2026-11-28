@@ -131,6 +131,12 @@ These measurements describe particular sessions and small experiments, not expec
 - **Retrieve (top 6 / top 12 / MRR, of 60):** full questions v0.2.2 57/59/.744, v0.3.3 56/59/.747, HEAD 58/59/.776; keyword queries v0.2.2 60/60/.705, v0.3.3 59/60/.706, HEAD 60/60/.767. Top-6 slots repeating an OpenCode message: 43-44 (v0.2.2), 40-42 (v0.3.3), 4-6 (HEAD; distinct parts of one message). Mean search latency 8-15 ms for all.
 - **Caveats:** small corpus (438 segments) close to the ceiling; many sessions are earlier benchmark runs; single run. Storage logic produced identical segments on this corpus, so the differences come from search (embedder, store, fusion, rerank).
 
+## Successful command output trimming
+
+- **Exact (clean raw corpus replay, HEAD with successful output dropped, command line kept):** control reproduced every hit; full questions 58/59/.776 -> 58/59/.784, keyword 60/60/.767 -> 60/60/.768, no top-6 change; 438 -> 433 segments, SQLite 2.02 -> 1.95 MB.
+- **Approximate (benchmark corpus, 781 command messages assumed successful trimmed to the command line by a first-line/heredoc heuristic, re-embedded):** tuning question 25/27/.621 -> 25/27/.586, agent 46/49/.640 -> 45/49/.631; held-out question 33/38/.607 -> 36/40/.628 (h03 14 -> 5, h24 10 -> 4, h30 7 -> 5), keyword 34/36/.683 -> 34/36/.699; heldout2 question 55/55/.733 -> 55/56/.708, keyword 55/57/.774 -> 55/58/.792 (h2_02 keyword 6 -> 7 lost, h2_09 7 -> 6 gained); 2,639 -> 2,404 segments, 11.8 -> 10.1 MB after vacuum.
+- **Decision:** not adopted (no gain on the exact replay, mixed and MRR-negative on tuning and heldout2 full questions; no question set targets facts that live only in command output). The replay showed 3 of 80 OpenCode shell calls marked completed despite a non-zero exit; segmentation now treats such output as a failure.
+
 ## Experiments after the embedder switch
 
 - **Date and environment:** 2026-11-28; daemons built from exports of `ee11cf1e0ace` (arctic-embed-s) on the migrated memory copy; reference tuning question 25/27/.621, agent 46/49/.640; held-out question 33/38/.607, keyword 34/36/.683; heldout2 question 55/55/.733, keyword 55/57/.774 (top 6 / top 12 / MRR). Of the 17 remaining question misses, 7 targets are short notes (under 170 characters) and 5 are multi-chunk notes; in most misses all six returned hits came from the target's own session.
