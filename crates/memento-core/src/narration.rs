@@ -1,0 +1,166 @@
+pub fn is_progress_narration(text: &str) -> bool {
+    let text = text.trim();
+    if text.chars().count() >= 200 {
+        return false;
+    }
+
+    let text = text.replace('’', "'").to_lowercase();
+    let starts_with_trigger = [
+        "i'll",
+        "i will",
+        "i am going to",
+        "i'm going to",
+        "let me",
+        "now i",
+        "next i",
+        "checking",
+        "running",
+        "looking",
+        "reading",
+        "starting",
+    ]
+    .iter()
+    .any(|trigger| {
+        text.strip_prefix(trigger)
+            .is_some_and(|rest| rest.chars().next().is_none_or(|ch| !is_word_character(ch)))
+    });
+
+    starts_with_trigger && !has_keep_veto(&text)
+}
+
+fn is_word_character(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+fn has_keep_veto(text: &str) -> bool {
+    if text.split(|ch: char| !is_word_character(ch)).any(|word| {
+        word.starts_with("decid") || matches!(word, "chose" | "chosen" | "choosing" | "because")
+    }) {
+        return true;
+    }
+
+    let characters: Vec<char> = text.chars().collect();
+    for start in 0..characters.len() {
+        if !characters[start].is_numeric() || start > 0 && is_word_character(characters[start - 1])
+        {
+            continue;
+        }
+        let mut end = start;
+        while end < characters.len() && characters[end].is_numeric() {
+            end += 1;
+        }
+        if end + 1 < characters.len() && characters[end] == '.' && characters[end + 1].is_numeric()
+        {
+            end += 1;
+            while end < characters.len() && characters[end].is_numeric() {
+                end += 1;
+            }
+        }
+        while end < characters.len() && characters[end].is_whitespace() {
+            end += 1;
+        }
+        if characters.get(end) == Some(&'%') {
+            return true;
+        }
+        let unit_start = end;
+        while end < characters.len() && is_word_character(characters[end]) {
+            end += 1;
+        }
+        let unit: String = characters[unit_start..end].iter().collect();
+        if matches!(
+            unit.as_str(),
+            "ms" | "s"
+                | "second"
+                | "seconds"
+                | "minute"
+                | "minutes"
+                | "hour"
+                | "hours"
+                | "day"
+                | "days"
+                | "kb"
+                | "mb"
+                | "gb"
+                | "mib"
+                | "gib"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_progress_narration;
+
+    #[test]
+    fn recognizes_short_progress_narration() {
+        for text in [
+            "I'll check the logs and rebuild.",
+            "I’ll check the logs and rebuild.",
+            "Let me look at the config",
+            "Checking whether the daemon is up.",
+            "Checking the decision",
+            "Now I update the map",
+            "I will check.",
+            "I am going to check.",
+            "I'm going to check.",
+            "Next I check.",
+            "Running tests.",
+            "Looking at logs.",
+            "Reading the config.",
+            "Starting the build.",
+            "  CHECKING!  ",
+        ] {
+            assert!(is_progress_narration(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn retains_decisions_measurements_and_non_narration() {
+        for text in [
+            "I'll use port 7377 because the other is taken",
+            "Running it took 12 ms",
+            "I decided to keep k=2",
+            "Checking: 95% done",
+            "Checking what we chose",
+            "Checking the chosen value",
+            "Checking while choosing",
+            "Readings show the result",
+            "Lettuce",
+            "- [pending] Check logs",
+            "The daemon is up.",
+        ] {
+            assert!(!is_progress_narration(text), "{text}");
+        }
+        let long = format!("Checking {}", "x".repeat(191));
+        assert_eq!(long.chars().count(), 200);
+        assert!(!is_progress_narration(&long));
+    }
+
+    #[test]
+    fn measurement_veto_obeys_word_boundaries() {
+        for unit in [
+            "ms", "s", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days",
+            "%", "kb", "mb", "gb", "mib", "gib",
+        ] {
+            for separator in ["", " "] {
+                let text = format!("Checking 12.5{separator}{unit}.");
+                assert!(!is_progress_narration(&text), "{text}");
+            }
+        }
+        for text in [
+            "Checking x12ms",
+            "Checking 12ms_extra",
+            "Checking 12msec",
+            "Checking undecided",
+            "Checking becauseful",
+        ] {
+            assert!(is_progress_narration(text), "{text}");
+        }
+        for text in ["Checking_thing", "I'll2 check"] {
+            assert!(!is_progress_narration(text), "{text}");
+        }
+    }
+}

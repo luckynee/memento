@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use chrono::Duration;
 
 use crate::absence::is_absence_statement;
+use crate::narration::is_progress_narration;
 use crate::protocol::{Kind, SearchHit};
 use crate::segment::Segment;
 
@@ -21,6 +22,7 @@ pub struct RerankConfig {
     pub half_life: Duration,
     pub exact_match_bonus: f32,
     pub prose_command_factor: f32,
+    pub drop_progress_narration: bool,
 }
 
 impl Default for RerankConfig {
@@ -30,16 +32,23 @@ impl Default for RerankConfig {
             half_life: Duration::hours(24),
             exact_match_bonus: 0.5,
             prose_command_factor: 0.6,
+            drop_progress_narration: true,
         }
     }
 }
 
 pub fn rerank(
     query: &str,
-    candidates: Vec<Candidate>,
+    mut candidates: Vec<Candidate>,
     config: &RerankConfig,
     k: usize,
 ) -> Vec<SearchHit> {
+    if config.drop_progress_narration {
+        candidates.retain(|candidate| {
+            !matches!(candidate.segment.kind, Kind::AssistantNote | Kind::Task)
+                || !is_progress_narration(&candidate.segment.text)
+        });
+    }
     let identifiers: Vec<&str> = query
         .split_whitespace()
         .map(|token| token.trim_matches(|ch: char| !ch.is_alphanumeric()))
@@ -258,6 +267,61 @@ mod tests {
             },
             fused_score: score,
         }
+    }
+
+    #[test]
+    fn progress_narration_is_filtered_before_normalization_and_recency() {
+        let mut candidates = Vec::new();
+        for (index, kind) in [
+            Kind::AssistantNote,
+            Kind::Task,
+            Kind::UserRequest,
+            Kind::Decision,
+            Kind::Constraint,
+            Kind::Command,
+            Kind::FileRef,
+            Kind::FileChange,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut item = candidate(&format!("kind-{index}"), 0, 1.0);
+            item.segment.kind = kind;
+            item.segment.text = "I'll check the logs.".into();
+            if matches!(kind, Kind::AssistantNote | Kind::Task) {
+                item.segment.ts += Duration::hours(24);
+                item.fused_score = 10.0;
+            }
+            candidates.push(item);
+        }
+        let mut note = candidate("note", 0, 1.0);
+        note.segment.kind = Kind::AssistantNote;
+        note.segment.text = "The logs are clean.".into();
+        candidates.push(note);
+
+        let hits = rerank("logs", candidates.clone(), &RerankConfig::default(), 20);
+        assert_eq!(hits.len(), 7);
+        assert!(!hits.iter().any(|hit| {
+            matches!(hit.kind, Kind::AssistantNote | Kind::Task)
+                && hit.text == "I'll check the logs."
+        }));
+        assert!(hits.iter().any(|hit| hit.kind == Kind::UserRequest));
+        assert!(hits.iter().any(|hit| hit.text == "The logs are clean."));
+        assert!(hits.iter().all(|hit| (hit.score - 1.15).abs() < 0.00001
+            || hit.kind == Kind::Command && (hit.score - 0.75).abs() < 0.00001));
+        let mut reversed = candidates.clone();
+        reversed.reverse();
+        assert_eq!(hits, rerank("logs", reversed, &RerankConfig::default(), 20));
+
+        let config = RerankConfig {
+            drop_progress_narration: false,
+            ..RerankConfig::default()
+        };
+        assert_eq!(rerank("logs", candidates, &config, 20).len(), 9);
+        let mut dropped = candidate("dropped", 0, 1.0);
+        dropped.segment.kind = Kind::Task;
+        dropped.segment.text = "Checking logs".into();
+        assert!(rerank("logs", vec![dropped], &RerankConfig::default(), 1).is_empty());
     }
 
     #[test]
