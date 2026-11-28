@@ -3,6 +3,7 @@ import { createActivityLog, recordActivity } from "./activity-log";
 import { MementoClient } from "./client";
 import { createContinueCommand, createHandoffCommand } from "./commands";
 import { createIngestor } from "./ingest";
+import { injectMemoryHint } from "./memory-hint";
 import { resolveOptions } from "./options";
 import { createProjectPrimerController } from "./project-primer";
 import { createResumeController } from "./resume";
@@ -219,6 +220,9 @@ export default Plugin.define({
             await projectPrimer.onContext(event);
             if (continuation) {
                 injectContinuation(event, continuation);
+            }
+            if (options.memoryHint) {
+                injectMemoryHint(event);
             }
         });
         const compactionRegistration = await ctx.session.hook("compaction", async (event) => {

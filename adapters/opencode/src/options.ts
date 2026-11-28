@@ -50,6 +50,7 @@ export function resolveOptions(raw: Record<string, unknown>) {
         compaction: raw.compaction === "memento" ? "memento" as const : "native" as const,
         resume,
         projectPrimer,
+        memoryHint: raw.memoryHint === true,
         subagentMemory: isSubagentMemoryMode(raw.subagentMemory) ? raw.subagentMemory : "digest" as const,
         subagentMemoryAgents,
         subagentDigestBudget,

@@ -58,3 +58,10 @@ test("project primer is opt-in and validates thresholds", () => {
             .toEqual({ budget: 4000, maxAgeHours: 72 });
     }
 });
+
+test("memory hint is enabled only by true", () => {
+    for (const memoryHint of [undefined, false, null, [], "true", 1, {}]) {
+        expect(resolveOptions({ memoryHint }).memoryHint).toBe(false);
+    }
+    expect(resolveOptions({ memoryHint: true }).memoryHint).toBe(true);
+});

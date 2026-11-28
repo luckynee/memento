@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { frameContinuation } from "../src/commands";
 import plugin, { projectKey } from "../src/index";
+import { MEMORY_HINT } from "../src/memory-hint";
 
 test("uses the canonical project path when available", () => {
     expect(projectKey({ id: "id", canonical: "/checkout" }, "/location")).toBe("/checkout");
@@ -109,6 +110,8 @@ test("context claims inject once, preserve existing continuation, and coexist wi
         const unclaimed = { ...first, sessionID: "unclaimed", messages: [user] };
         await hooks.get("context")!(unclaimed);
         expect(unclaimed.messages[0]).toBe(user);
+        expect(unclaimed.messages).toEqual([user]);
+        expect(unclaimed.system).toEqual([]);
         const existingSystem = { ...first, sessionID: "existing-system", system: [{ type: "text", text: continuation }], messages: [user] };
         await hooks.get("context")!(existingSystem);
         expect(existingSystem.messages[0]).toBe(user);
@@ -136,6 +139,86 @@ test("context claims inject once, preserve existing continuation, and coexist wi
         await cleanup?.();
         globalThis.fetch = originalFetch;
         console.warn = originalWarn;
+    }
+});
+
+test("memory hint survives switch rewriting and coexists with a continuation", async () => {
+    const values = new Map<string, unknown>();
+    const hooks = new Map<string, (event: any) => Promise<void>>();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (url) => {
+        const path = new URL(String(url)).pathname;
+        if (path === "/v1/continuations/claim") {
+            return Response.json({ claimed: true, parent_harness: "codex", parent: "parent", digest: "parent digest" });
+        }
+        if (path === "/v1/digest") {
+            return Response.json({ text: "switch digest", segments: 1 });
+        }
+        return Response.json({});
+    }) as typeof fetch;
+    const registration = () => ({ async dispose() {} });
+    const ctx = {
+        options: { reconcile: false, activityLog: false, memoryHint: true, subagentMemory: "off", tailUserTurns: 1 },
+        location: { project: { id: "p" } },
+        storage: {
+            async get(key: string) { return values.get(key); },
+            async set(key: string, value: unknown) { values.set(key, value); },
+        },
+        session: {
+            async get({ sessionID }: { sessionID: string }) {
+                return { projectID: "p", ...(sessionID === "child" ? { parentID: "parent" } : {}), time: { created: 0 } };
+            },
+            async context({ sessionID }: { sessionID: string }) {
+                return sessionID === "switched" ? [{ type: "assistant", model: { providerID: "p", id: "old" } }] : [];
+            },
+            async hook(name: string, handler: (event: any) => Promise<void>) { hooks.set(name, handler); return registration(); },
+            instructions: { entry: { async put() {} } },
+        },
+        tool: { async transform() { return registration(); } },
+        command: { async transform() { return registration(); } },
+        event: {
+            async *subscribe(input: { signal: AbortSignal }) {
+                if (!input.signal.aborted) {
+                    await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true }));
+                }
+            },
+        },
+    } as unknown as Plugin.Context;
+    let cleanup: void | (() => void | Promise<void>) = undefined;
+    try {
+        cleanup = await plugin.setup(ctx);
+        const user = { id: "u", role: "user", content: [{ type: "text", text: "hello" }] };
+        const event = (sessionID: string) => ({ sessionID, model: { providerID: "p", id: "new" }, system: [] as { type: string; text: string }[], messages: [user] });
+        const first = event("first");
+        await hooks.get("context")!(first);
+        const continuation = frameContinuation("codex", "parent", "parent digest");
+        expect(first.messages[0].content).toEqual([{ type: "text", text: MEMORY_HINT }, { type: "text", text: continuation }, ...user.content]);
+        await hooks.get("context")!(first);
+        expect(first.messages[0].content).toEqual([{ type: "text", text: MEMORY_HINT }, { type: "text", text: continuation }, ...user.content]);
+        const next = event("first");
+        next.messages.push({ ...user, id: "next" });
+        await hooks.get("context")!(next);
+        expect(next.messages[0].content[0].text).toBe(MEMORY_HINT);
+        const child = event("child");
+        await hooks.get("context")!(child);
+        expect(child.messages).toEqual([user]);
+        expect(child.system).toEqual([]);
+        const noUser = { ...event("no-user"), messages: [] };
+        await hooks.get("context")!(noUser);
+        expect(noUser.system).toEqual([{ type: "text", text: continuation }, { type: "text", text: MEMORY_HINT }]);
+        const switched = event("switched");
+        switched.messages = [{ ...user, id: "oldest" }, { ...user, id: "recent" }, { ...user, id: "current" }];
+        await hooks.get("context")!(switched);
+        expect(switched.messages.map((message) => message.id)).toEqual(["recent", "current"]);
+        expect(switched.messages[0].content.map((part) => part.text)).toEqual([
+            MEMORY_HINT,
+            continuation,
+            expect.stringContaining("switch digest"),
+            "hello",
+        ]);
+    } finally {
+        await cleanup?.();
+        globalThis.fetch = originalFetch;
     }
 });
 
@@ -209,7 +292,7 @@ test("project primer survives a model-selected event before the first context", 
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { reconcile: false, activityLog: false, projectPrimer: true },
+        options: { reconcile: false, activityLog: false, projectPrimer: true, memoryHint: true },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -241,8 +324,11 @@ test("project primer survives a model-selected event before the first context", 
         const second = event();
         await hooks.get("context")!(first);
         await hooks.get("context")!(second);
-        expect(first.messages[0].content[0].text).toContain("earlier fact");
-        expect(second.messages[0].content[0].text).toBe(first.messages[0].content[0].text);
+        expect(first.messages[0].content[0].text).toBe(MEMORY_HINT);
+        expect(first.messages[0].content[1].text).toContain("earlier fact");
+        expect(second.messages[0].content).toEqual(first.messages[0].content);
+        await hooks.get("context")!(first);
+        expect(first.messages[0].content).toEqual(second.messages[0].content);
     } finally {
         await cleanup?.();
         globalThis.fetch = originalFetch;
