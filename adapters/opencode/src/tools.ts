@@ -8,7 +8,7 @@ export function createMemorySearchTool(deps: {
 }) {
     return {
         name: "memory_search",
-        description: "Search memento's stored memory of this project's sessions for facts, decisions and earlier work. Write a full natural-language question about one thing (for example \"What retry limit did we choose for the upload job?\"), not a keyword list. Search again for each further topic; only the 6 best hits are returned. Scope defaults to project; use session or lineage for this conversation, or global for all projects.",
+        description: "Search stored memory from earlier sessions in this project for facts, decisions, rationale, experiments, and prior work absent from files. Call this before guessing whenever the user references past work, asks why something was decided, or workspace files do not answer it. Pass one full natural-language question per call (for example \"What retry limit did we choose for the upload job?\"), not keywords; call again per topic (6 hits max). Scope defaults to project; use session or lineage for this conversation, or global for all projects.",
         input: {
             type: "object",
             properties: {
