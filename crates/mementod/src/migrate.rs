@@ -17,7 +17,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::{embed::Embedder, sqlite_store::SqliteStore, store::segment_from_payload};
 
 const COLLECTIONS: [&str; 3] = ["segments", "sessions", "continuations"];
-const SEGMENT_FIELDS: [&str; 11] = [
+const SEGMENT_FIELDS: [&str; 12] = [
     "harness",
     "project",
     "session",
@@ -29,6 +29,7 @@ const SEGMENT_FIELDS: [&str; 11] = [
     "tool",
     "path",
     "paths",
+    "vector_model",
 ];
 
 #[derive(Debug)]

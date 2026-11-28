@@ -15,7 +15,7 @@ use rusqlite::{Connection, params, params_from_iter, types::Value};
 use uuid::Uuid;
 
 use crate::{
-    embed::Embedder,
+    embed::{Embedder, LEGACY_EMBEDDING_MODEL},
     store::{
         CONTINUATION_NAMESPACE, SESSION_NAMESPACE, ScopeFilter, kind_name, prose_kind, role_name,
         shingle_jaccard,
@@ -25,6 +25,7 @@ use crate::{
 pub struct SqliteStore {
     connection: Arc<Mutex<SqliteConnection>>,
     embedder: Arc<dyn Embedder>,
+    path: PathBuf,
 }
 
 struct SqliteConnection {
@@ -71,6 +72,7 @@ impl SqliteStore {
             embedder.dimensions() == 384,
             "embedding dimensions must be 384"
         );
+        let database_path = path.clone();
         let connection = tokio::task::spawn_blocking(move || -> Result<Connection> {
             if path == std::path::Path::new(":memory:") {
                 return Connection::open_in_memory().context("opening in-memory SQLite database");
@@ -115,6 +117,7 @@ impl SqliteStore {
                 data_version: 0,
             })),
             embedder,
+            path: database_path,
         })
     }
 
@@ -142,23 +145,153 @@ impl SqliteStore {
         .await
     }
 
+    pub fn model_id(&self) -> &str {
+        self.embedder.model_id()
+    }
+
+    pub async fn reembed_pending(&self) -> Result<u64> {
+        let model_id = self.model_id().to_owned();
+        self.run(move |connection| {
+            let count: i64 = connection
+                .query_row(
+                    "SELECT count(*) FROM segments WHERE vector_model != ?1",
+                    [model_id],
+                    |row| row.get(0),
+                )
+                .context("counting pending SQLite embeddings")?;
+            u64::try_from(count).context("invalid pending SQLite embedding count")
+        })
+        .await
+    }
+
+    pub async fn reembed_batch(&self, batch_size: usize) -> Result<usize> {
+        ensure!(batch_size > 0, "re-embedding batch size must be positive");
+        let batch_size = i64::try_from(batch_size).context("invalid re-embedding batch size")?;
+        let model_id = self.model_id().to_owned();
+        let query_model = model_id.clone();
+        let rows = self.run(move |connection| {
+            let mut statement = connection.prepare(
+                "SELECT id,text FROM segments WHERE vector_model != ?1 ORDER BY ts_seconds DESC,ts_nanos DESC,id LIMIT ?2",
+            )?;
+            let rows = statement
+                .query_map(params![query_model, batch_size], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        }).await?;
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let vectors = self
+            .embedder
+            .embed_documents(rows.iter().map(|(_, text)| text.clone()).collect())
+            .await
+            .context("embedding pending SQLite segments")?;
+        ensure!(
+            vectors.len() == rows.len(),
+            "embedder returned incorrect vector count"
+        );
+        self.run(move |connection| {
+            let transaction = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let data_version: i64 = transaction.pragma_query_value(None, "data_version", |row| row.get(0))?;
+            let mut changed = Vec::new();
+            for ((id, text), vector) in rows.iter().zip(vectors) {
+                ensure!(vector.len() == 384, "embedder returned incorrect vector dimensions");
+                let bytes: Vec<u8> = vector.iter().flat_map(|value| value.to_le_bytes()).collect();
+                if transaction.execute(
+                    "UPDATE segments SET vector=?1,vector_model=?2 WHERE id=?3 AND text=?4 AND vector_model!=?2",
+                    params![bytes, model_id, id, text],
+                )? > 0 {
+                    changed.push((Uuid::parse_str(id)?, vector));
+                }
+            }
+            transaction.commit().context("committing SQLite re-embedding")?;
+            if connection.data_version != data_version {
+                connection.invalidate_dense_cache();
+            } else if let Some(cache) = connection.dense_cache.as_mut() {
+                for (id, vector) in &changed {
+                    if let Some(entry) = cache.iter_mut().find(|entry| entry.segment.id == *id) {
+                        entry.vector.clone_from(vector);
+                        entry.vector_model.clone_from(&model_id);
+                    } else {
+                        connection.invalidate_dense_cache();
+                        break;
+                    }
+                }
+            }
+            Ok(changed.len())
+        }).await
+    }
+
     pub async fn ensure_schema(&self) -> Result<()> {
-        self.run(|connection| {
+        let path = self.path.clone();
+        self.run(move |connection| {
             let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            ensure!(version <= 1, "unsupported SQLite schema version {version}");
+            ensure!(version <= 2, "unsupported SQLite schema version {version}");
+            if version == 1 {
+                if path != std::path::Path::new(":memory:") {
+                    let mut backup = path.as_os_str().to_os_string();
+                    backup.push(".v1-backup");
+                    let backup = PathBuf::from(backup);
+                    if !backup.exists() {
+                        let mut temporary = backup.as_os_str().to_os_string();
+                        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+                        temporary.push(format!(".{}.{nonce}.tmp", std::process::id()));
+                        let temporary = PathBuf::from(temporary);
+                        let result = (|| -> Result<()> {
+                            let mut options = std::fs::OpenOptions::new();
+                            options.write(true).create_new(true);
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::OpenOptionsExt;
+                                options.mode(0o600);
+                            }
+                            options.open(&temporary)
+                                .with_context(|| format!("creating SQLite backup {}", temporary.display()))?;
+                            connection.execute("VACUUM INTO ?1", [temporary.to_string_lossy().as_ref()])
+                                .with_context(|| format!("backing up SQLite database to {}", temporary.display()))?;
+                            match std::fs::hard_link(&temporary, &backup) {
+                                Ok(()) => {}
+                                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                                Err(error) => return Err(error).with_context(|| format!("installing SQLite backup {}", backup.display())),
+                            }
+                            Ok(())
+                        })();
+                        let _ = std::fs::remove_file(temporary);
+                        result?;
+                    }
+                }
+                let transaction = connection.transaction().context("starting SQLite schema upgrade")?;
+                transaction.execute_batch(&format!(
+                    "ALTER TABLE segments ADD COLUMN vector_model TEXT NOT NULL DEFAULT '{LEGACY_EMBEDDING_MODEL}';
+                    CREATE INDEX segments_vector_model ON segments(vector_model);
+                    DROP TRIGGER IF EXISTS segments_update;
+                    CREATE TRIGGER segments_update AFTER UPDATE OF text ON segments BEGIN
+                        INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+                        INSERT INTO segments_fts(rowid, text) VALUES (new.rowid, new.text);
+                    END;
+                    PRAGMA user_version = 2;"
+                )).context("upgrading SQLite schema")?;
+                transaction.commit().context("committing SQLite schema upgrade")?;
+                return Ok(());
+            }
+            if version == 2 {
+                return Ok(());
+            }
             connection.execute_batch(
                 "BEGIN;
                 CREATE TABLE IF NOT EXISTS segments (
                     id TEXT PRIMARY KEY, harness TEXT NOT NULL, project TEXT NOT NULL, session TEXT NOT NULL,
                     kind TEXT NOT NULL, text TEXT NOT NULL, source_id TEXT NOT NULL, chunk_index INTEGER NOT NULL,
                     ts TEXT NOT NULL, ts_seconds INTEGER NOT NULL, ts_nanos INTEGER NOT NULL,
-                    tool TEXT, path TEXT, paths TEXT NOT NULL, source_role TEXT, provenance TEXT, vector BLOB NOT NULL
+                    tool TEXT, path TEXT, paths TEXT NOT NULL, source_role TEXT, provenance TEXT, vector BLOB NOT NULL,
+                    vector_model TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS segments_project ON segments(project);
                 CREATE INDEX IF NOT EXISTS segments_session ON segments(harness, session);
                 CREATE INDEX IF NOT EXISTS segments_kind ON segments(kind);
                 CREATE INDEX IF NOT EXISTS segments_source ON segments(source_id);
                 CREATE INDEX IF NOT EXISTS segments_ts ON segments(ts_seconds, ts_nanos);
+                CREATE INDEX IF NOT EXISTS segments_vector_model ON segments(vector_model);
                 CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(text, content='segments', content_rowid='rowid', tokenize='porter unicode61');
                 CREATE TRIGGER IF NOT EXISTS segments_insert AFTER INSERT ON segments BEGIN
                     INSERT INTO segments_fts(rowid, text) VALUES (new.rowid, new.text);
@@ -166,7 +299,7 @@ impl SqliteStore {
                 CREATE TRIGGER IF NOT EXISTS segments_delete AFTER DELETE ON segments BEGIN
                     INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
                 END;
-                CREATE TRIGGER IF NOT EXISTS segments_update AFTER UPDATE ON segments BEGIN
+                CREATE TRIGGER IF NOT EXISTS segments_update AFTER UPDATE OF text ON segments BEGIN
                     INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
                     INSERT INTO segments_fts(rowid, text) VALUES (new.rowid, new.text);
                 END;
@@ -175,7 +308,7 @@ impl SqliteStore {
                 CREATE INDEX IF NOT EXISTS sessions_key ON sessions(harness, session);
                 CREATE TABLE IF NOT EXISTS continuations (id TEXT PRIMARY KEY, project TEXT NOT NULL, payload TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS continuations_project ON continuations(project);
-                PRAGMA user_version = 1;
+                PRAGMA user_version = 2;
                 COMMIT;"
             ).context("creating SQLite schema")
         }).await
@@ -193,11 +326,12 @@ impl SqliteStore {
                 "embedder returned incorrect vector count"
             );
             let batch = batch.to_vec();
+            let model_id = self.embedder.model_id().to_owned();
             self.run(move |connection| {
                 connection.invalidate_dense_cache();
                 let transaction = connection.transaction()?;
                 for (segment, vector) in batch.iter().zip(vectors) {
-                    write_segment(&transaction, segment, &vector, None)?;
+                    write_segment(&transaction, segment, &vector, None, &model_id)?;
                 }
                 transaction
                     .commit()
@@ -226,11 +360,12 @@ impl SqliteStore {
             vectors.len() == segments.len(),
             "embedder returned incorrect vector count"
         );
+        let model_id = self.embedder.model_id().to_owned();
         self.run(move |connection| {
             connection.invalidate_dense_cache();
             let transaction = connection.transaction()?;
             for ((segment, role, provenance), vector) in segments.iter().zip(vectors) {
-                write_segment(&transaction, segment, &vector, role.as_deref())?;
+                write_segment(&transaction, segment, &vector, role.as_deref(), &model_id)?;
                 transaction.execute(
                     "UPDATE segments SET provenance = ?1 WHERE id = ?2",
                     params![provenance, segment.id.to_string()],
@@ -332,6 +467,7 @@ impl SqliteStore {
             let batch = batch.to_vec();
             let roles = roles.clone();
             let filter = filter.clone();
+            let model_id = self.embedder.model_id().to_owned();
             let result = self
                 .run(move |connection| {
                     connection.invalidate_dense_cache();
@@ -356,6 +492,7 @@ impl SqliteStore {
                                 .iter()
                                 .filter(|candidate| {
                                     candidate.segment.project == segment.project
+                                        && candidate.vector_model == model_id
                                         && candidate.segment.kind == segment.kind
                                         && candidate.source_role.as_deref() == Some(role_name(role))
                                         && candidate.provenance.as_deref()
@@ -390,7 +527,13 @@ impl SqliteStore {
                             }
                             counts.1 += 1;
                         } else {
-                            write_segment(&transaction, segment, &vector, Some(role_name(role)))?;
+                            write_segment(
+                                &transaction,
+                                segment,
+                                &vector,
+                                Some(role_name(role)),
+                                &model_id,
+                            )?;
                             if let Some(candidates) = loaded.as_mut() {
                                 candidates.retain(|candidate| candidate.segment.id != segment.id);
                                 candidates.push(StoredSegment {
@@ -398,6 +541,7 @@ impl SqliteStore {
                                     vector: vector.clone(),
                                     source_role: Some(role_name(role).to_owned()),
                                     provenance: Some(segment.tool.clone().unwrap_or_default()),
+                                    vector_model: model_id.clone(),
                                 });
                             }
                             counts.0 += 1;
@@ -448,11 +592,12 @@ impl SqliteStore {
         );
         let filter = filter.clone();
         let lexical_query = fts_query(query);
+        let model_id = self.embedder.model_id().to_owned();
         self.run(move |connection| {
             connection.ensure_dense_cache()?;
             let candidates = connection.dense_cache.as_deref().unwrap_or_default();
             let candidates: Vec<_> = candidates.iter().filter(|candidate| matches_filter(&candidate.segment, &filter)).collect();
-            let mut dense: Vec<_> = candidates.iter().map(|candidate| (*candidate, cosine(&vector, &candidate.vector))).collect();
+            let mut dense: Vec<_> = candidates.iter().filter(|candidate| candidate.vector_model == model_id).map(|candidate| (*candidate, cosine(&vector, &candidate.vector))).collect();
             dense.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.segment.id.cmp(&b.0.segment.id)));
             let mut scores = HashMap::<Uuid, (Segment, f32)>::new();
             for (rank, (candidate, _)) in dense.into_iter().take(50).enumerate() {
@@ -805,6 +950,7 @@ struct StoredSegment {
     vector: Vec<f32>,
     source_role: Option<String>,
     provenance: Option<String>,
+    vector_model: String,
 }
 
 fn write_segment(
@@ -812,6 +958,7 @@ fn write_segment(
     segment: &Segment,
     vector: &[f32],
     role: Option<&str>,
+    model_id: &str,
 ) -> Result<()> {
     ensure!(
         vector.len() == 384,
@@ -824,10 +971,10 @@ fn write_segment(
     let paths = serde_json::to_string(&segment.paths)?;
     let provenance = role.map(|_| segment.tool.as_deref().unwrap_or_default());
     connection.execute(
-        "INSERT INTO segments(id,harness,project,session,kind,text,source_id,chunk_index,ts,ts_seconds,ts_nanos,tool,path,paths,source_role,provenance,vector)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
-        ON CONFLICT(id) DO UPDATE SET harness=excluded.harness,project=excluded.project,session=excluded.session,kind=excluded.kind,text=excluded.text,source_id=excluded.source_id,chunk_index=excluded.chunk_index,ts=excluded.ts,ts_seconds=excluded.ts_seconds,ts_nanos=excluded.ts_nanos,tool=excluded.tool,path=excluded.path,paths=excluded.paths,source_role=excluded.source_role,provenance=excluded.provenance,vector=excluded.vector",
-        params![segment.id.to_string(), segment.harness, segment.project, segment.session, kind_name(&segment.kind)?, segment.text, segment.source_id, segment.chunk_index, segment.ts.to_rfc3339(), segment.ts.timestamp(), segment.ts.timestamp_subsec_nanos(), segment.tool, segment.path, paths, role, provenance, vector],
+        "INSERT INTO segments(id,harness,project,session,kind,text,source_id,chunk_index,ts,ts_seconds,ts_nanos,tool,path,paths,source_role,provenance,vector,vector_model)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
+        ON CONFLICT(id) DO UPDATE SET harness=excluded.harness,project=excluded.project,session=excluded.session,kind=excluded.kind,text=excluded.text,source_id=excluded.source_id,chunk_index=excluded.chunk_index,ts=excluded.ts,ts_seconds=excluded.ts_seconds,ts_nanos=excluded.ts_nanos,tool=excluded.tool,path=excluded.path,paths=excluded.paths,source_role=excluded.source_role,provenance=excluded.provenance,vector=excluded.vector,vector_model=excluded.vector_model",
+        params![segment.id.to_string(), segment.harness, segment.project, segment.session, kind_name(&segment.kind)?, segment.text, segment.source_id, segment.chunk_index, segment.ts.to_rfc3339(), segment.ts.timestamp(), segment.ts.timestamp_subsec_nanos(), segment.tool, segment.path, paths, role, provenance, vector, model_id],
     ).context("upserting SQLite segment")?;
     Ok(())
 }
@@ -835,7 +982,7 @@ fn write_segment(
 fn load_segments(connection: &Connection, filter: &ScopeFilter) -> Result<Vec<StoredSegment>> {
     let (condition, values) = sql_filter(filter)?;
     let sql = format!(
-        "SELECT id,harness,project,session,kind,text,source_id,chunk_index,ts,tool,path,paths,source_role,provenance,vector FROM segments WHERE {condition} ORDER BY id"
+        "SELECT id,harness,project,session,kind,text,source_id,chunk_index,ts,tool,path,paths,source_role,provenance,vector,vector_model FROM segments WHERE {condition} ORDER BY id"
     );
     let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map(params_from_iter(values), |row| {
@@ -855,6 +1002,7 @@ fn load_segments(connection: &Connection, filter: &ScopeFilter) -> Result<Vec<St
             row.get::<_, Option<String>>(12)?,
             row.get::<_, Option<String>>(13)?,
             row.get::<_, Vec<u8>>(14)?,
+            row.get::<_, String>(15)?,
         ))
     })?;
     rows.map(|row| {
@@ -874,6 +1022,7 @@ fn load_segments(connection: &Connection, filter: &ScopeFilter) -> Result<Vec<St
             source_role,
             provenance,
             vector,
+            vector_model,
         ) = row?;
         ensure!(vector.len() == 384 * 4, "invalid SQLite vector length");
         Ok(StoredSegment {
@@ -899,6 +1048,7 @@ fn load_segments(connection: &Connection, filter: &ScopeFilter) -> Result<Vec<St
                 .collect(),
             source_role,
             provenance,
+            vector_model,
         })
     })
     .collect()
@@ -1175,6 +1325,70 @@ mod tests {
         );
         drop(first);
         drop(second);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn reembedding_updates_current_cache_and_invalidates_stale_cache() {
+        let path = std::env::temp_dir().join(format!(
+            "memento-reembed-cache-{}.db",
+            Uuid::new_v5(
+                &Uuid::NAMESPACE_OID,
+                format!("{:?}", std::time::SystemTime::now()).as_bytes()
+            )
+        ));
+        let store = SqliteStore::open(path.clone(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let segment = Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, b"reembed-cache"),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind: Kind::FileRef,
+            text: "cached alpha".into(),
+            source_id: "source".into(),
+            chunk_index: 0,
+            ts: "2026-01-01T00:00:00Z".parse().unwrap(),
+            tool: None,
+            path: None,
+            paths: vec![],
+        };
+        store.upsert_segments(&[segment]).await.unwrap();
+        store
+            .run(|connection| {
+                connection.execute("UPDATE segments SET vector_model='legacy'", [])?;
+                connection.ensure_dense_cache()
+            })
+            .await
+            .unwrap();
+        assert_eq!(store.reembed_batch(1).await.unwrap(), 1);
+        store
+            .run(|connection| {
+                let cache = connection.dense_cache.as_ref().unwrap();
+                assert_eq!(cache[0].vector_model, FakeEmbedder.model_id());
+                connection.execute("UPDATE segments SET vector_model='legacy'", [])?;
+                connection.ensure_dense_cache()?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let external = Connection::open(&path).unwrap();
+        external
+            .execute("UPDATE segments SET text='external beta'", [])
+            .unwrap();
+        assert_eq!(store.reembed_batch(1).await.unwrap(), 1);
+        store
+            .run(|connection| {
+                assert!(connection.dense_cache.is_none());
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_cached_search_matches_reload(&store, &[ScopeFilter::default()]).await;
+        drop(external);
+        drop(store);
         std::fs::remove_file(path).unwrap();
     }
 }

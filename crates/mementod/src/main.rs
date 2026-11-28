@@ -32,6 +32,7 @@ struct Cli {
 enum Command {
     Serve,
     Warmup,
+    Reembed,
     Migrate {
         #[arg(long)]
         to: Option<PathBuf>,
@@ -90,10 +91,13 @@ async fn run() -> Result<()> {
         .init();
     let cli = Cli::parse();
     let config = Config::from_env()?;
-    let _lock = if matches!(cli.command, Command::Serve) {
+    let _lock = if matches!(cli.command, Command::Serve | Command::Reembed) {
         match config.lock_path.as_deref().map(acquire_lock).transpose()? {
             Some(Some(lock)) => Some(lock),
             Some(None) => {
+                if matches!(cli.command, Command::Reembed) {
+                    anyhow::bail!("daemon already running; stop it before re-embedding");
+                }
                 tracing::info!("already running");
                 return Ok(());
             }
@@ -137,7 +141,7 @@ async fn run() -> Result<()> {
             }
             return Ok(());
         }
-        Command::Serve => {}
+        Command::Serve | Command::Reembed => {}
     }
     let store = if config.store == "sqlite" {
         Store::sqlite(config.sqlite_path.clone(), embedder).await?
@@ -151,11 +155,34 @@ async fn run() -> Result<()> {
         .ensure_schema()
         .await
         .context("ensuring store schema")?;
+    if matches!(cli.command, Command::Reembed) {
+        let started = Instant::now();
+        let initial = store.reembed_pending().await?;
+        let mut converted = 0usize;
+        loop {
+            let count = store.reembed_batch(64).await?;
+            converted += count;
+            let pending = store.reembed_pending().await?;
+            if pending == 0 {
+                break;
+            }
+            anyhow::ensure!(
+                count > 0,
+                "re-embedding made no progress with {pending} segments pending"
+            );
+        }
+        println!("pending at start: {initial}");
+        println!("re-embedded: {converted}");
+        println!("pending: {}", store.reembed_pending().await?);
+        println!("elapsed: {:.3}s", started.elapsed().as_secs_f64());
+        return Ok(());
+    }
     backfill_activity(&store, chrono::Utc::now())
         .await
         .context("backfilling session activity")?;
+    let store = Arc::new(store);
     let state = RouterState::new(AppState {
-        store: Arc::new(store),
+        store: store.clone(),
         config: config.clone(),
         policy: Default::default(),
         rerank: Default::default(),
@@ -174,6 +201,51 @@ async fn run() -> Result<()> {
         last_finished: Instant::now(),
         in_flight: 0,
     }));
+    let reembed_activity = activity.clone();
+    let reembed_handle = tokio::spawn(async move {
+        let initial_backoff = Duration::from_secs(5);
+        let maximum_backoff = Duration::from_secs(300);
+        let mut backoff = initial_backoff;
+        loop {
+            let busy = reembed_activity
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .in_flight
+                > 0;
+            if busy {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
+            match store.reembed_batch(4).await {
+                Ok(count) => match store.reembed_pending().await {
+                    Ok(pending) => {
+                        backoff = initial_backoff;
+                        tracing::info!(converted = count, pending, "background re-embedding");
+                        if pending == 0 {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    Err(_) => {
+                        tracing::error!(
+                            retry_seconds = backoff.as_secs(),
+                            "counting background re-embedding failed"
+                        );
+                        tokio::time::sleep(backoff).await;
+                        backoff = (backoff * 2).min(maximum_backoff);
+                    }
+                },
+                Err(_) => {
+                    tracing::error!(
+                        retry_seconds = backoff.as_secs(),
+                        "background re-embedding failed"
+                    );
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(maximum_backoff);
+                }
+            }
+        }
+    });
     let router = router_with_state(state.clone()).layer(middleware::from_fn_with_state(
         activity.clone(),
         track_activity,
@@ -192,6 +264,8 @@ async fn run() -> Result<()> {
         drop(sweep_shutdown);
     })
     .await;
+    reembed_handle.abort();
+    let _ = reembed_handle.await;
     if let Some(handle) = sweep_handle {
         handle.await.context("joining background stale sweep")?;
     }

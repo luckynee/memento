@@ -6,11 +6,25 @@ use memento_core::{
     segment::Segment,
 };
 use mementod::{
-    embed::FakeEmbedder,
+    embed::{Embedder, FakeEmbedder},
     store::{ScopeFilter, Store},
 };
 use qdrant_client::{Qdrant, qdrant::DeleteCollectionBuilder};
 use uuid::Uuid;
+
+fn test_id() -> Uuid {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    Uuid::new_v5(
+        &Uuid::NAMESPACE_OID,
+        format!(
+            "{:?}-{}",
+            std::time::SystemTime::now(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        )
+        .as_bytes(),
+    )
+}
 
 #[tokio::test]
 async fn qdrant_storage_round_trip() {
@@ -45,6 +59,84 @@ async fn qdrant_storage_round_trip() {
 }
 
 #[tokio::test]
+async fn qdrant_backfill_reembeds_legacy_points() {
+    use qdrant_client::qdrant::{DeletePayloadPointsBuilder, PointId, PointsIdsList};
+    let Ok(url) = std::env::var("MEMENTO_TEST_QDRANT_URL") else {
+        return;
+    };
+    let client = Qdrant::from_url(&url).build().unwrap();
+    let prefix = format!("memento_reembed_{}", test_id().simple());
+    let store = Store::new(client.clone(), &prefix, Arc::new(FakeEmbedder));
+    store.ensure_schema().await.unwrap();
+    let segment = Segment {
+        id: test_id(),
+        harness: "h".into(),
+        project: "p".into(),
+        session: "s".into(),
+        kind: Kind::FileRef,
+        text: "distinctive lexicalneedle".into(),
+        source_id: "source".into(),
+        chunk_index: 0,
+        ts: "2026-11-18T10:00:00Z".parse().unwrap(),
+        tool: None,
+        path: None,
+        paths: vec![],
+    };
+    store
+        .upsert_segments(std::slice::from_ref(&segment))
+        .await
+        .unwrap();
+    client
+        .delete_payload(
+            DeletePayloadPointsBuilder::new(
+                format!("{prefix}_segments"),
+                vec!["vector_model".into()],
+            )
+            .points_selector(PointsIdsList {
+                ids: vec![PointId::from(segment.id.to_string())],
+            })
+            .wait(true),
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.reembed_pending().await.unwrap(), 1);
+    assert!(
+        store
+            .hybrid_candidates("absenttoken", &ScopeFilter::default(), 50)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store
+            .hybrid_candidates("lexicalneedle", &ScopeFilter::default(), 50)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(store.reembed_batch(4).await.unwrap(), 1);
+    assert_eq!(store.reembed_pending().await.unwrap(), 0);
+    assert_eq!(store.reembed_batch(4).await.unwrap(), 0);
+    assert_eq!(
+        store
+            .hybrid_candidates("absenttoken", &ScopeFilter::default(), 50)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    for collection in ["segments", "sessions", "continuations"] {
+        client
+            .delete_collection(DeleteCollectionBuilder::new(format!(
+                "{prefix}_{collection}"
+            )))
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
 async fn sqlite_storage_round_trip() {
     let path = std::env::temp_dir().join(format!(
         "memento-store-{}.db",
@@ -66,6 +158,280 @@ async fn sqlite_storage_round_trip() {
         store.count_segments(&ScopeFilter::default()).await.unwrap(),
         1
     );
+    drop(store);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
+    let path = std::env::temp_dir().join(format!("memento-model-{}.db", test_id()));
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let segment = Segment {
+        id: test_id(),
+        harness: "h".into(),
+        project: "p".into(),
+        session: "s".into(),
+        kind: Kind::FileRef,
+        text: "unusual lexicalneedle".into(),
+        source_id: "source".into(),
+        chunk_index: 0,
+        ts: "2026-11-18T10:00:00Z".parse().unwrap(),
+        tool: None,
+        path: None,
+        paths: vec![],
+    };
+    store
+        .upsert_segments(std::slice::from_ref(&segment))
+        .await
+        .unwrap();
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP INDEX segments_vector_model;
+         ALTER TABLE segments DROP COLUMN vector_model;
+         PRAGMA user_version=1;",
+    )
+    .unwrap();
+    drop(db);
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".v1-backup");
+    let backup = std::path::PathBuf::from(backup);
+    assert!(backup.is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let backup_db = rusqlite::Connection::open(&backup).unwrap();
+    assert_eq!(
+        backup_db
+            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        backup_db
+            .query_row("SELECT count(*) FROM segments", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    drop(backup_db);
+    assert_eq!(store.reembed_pending().await.unwrap(), 1);
+    let filter = ScopeFilter::default();
+    assert!(
+        store
+            .hybrid_candidates("absenttoken", &filter, 50)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store
+            .hybrid_candidates("lexicalneedle", &filter, 50)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(store.reembed_batch(4).await.unwrap(), 1);
+    assert_eq!(store.reembed_pending().await.unwrap(), 0);
+    assert_eq!(store.reembed_batch(4).await.unwrap(), 0);
+    assert_eq!(
+        store
+            .hybrid_candidates("absenttoken", &filter, 50)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let backup_before = std::fs::read(&backup).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP INDEX segments_vector_model;
+         ALTER TABLE segments DROP COLUMN vector_model;
+         PRAGMA user_version=1;",
+    )
+    .unwrap();
+    drop(db);
+    drop(store);
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    assert_eq!(std::fs::read(&backup).unwrap(), backup_before);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let version: u32 = db
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+    let model: String = db
+        .query_row("SELECT vector_model FROM segments", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(model, mementod::embed::LEGACY_EMBEDDING_MODEL);
+    db.execute_batch("INSERT INTO segments_fts(segments_fts) VALUES('integrity-check')")
+        .unwrap();
+    drop(db);
+    store.ensure_schema().await.unwrap();
+    drop(store);
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(backup).unwrap();
+}
+
+struct BlockingEmbedder {
+    started: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl mementod::embed::Embedder for BlockingEmbedder {
+    fn model_id(&self) -> &str {
+        "memento/blocking-test"
+    }
+
+    fn dimensions(&self) -> usize {
+        mementod::embed::DIMENSIONS
+    }
+
+    async fn embed_documents(&self, texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
+        self.started.notify_one();
+        self.resume.notified().await;
+        FakeEmbedder.embed_documents(texts).await
+    }
+}
+
+#[tokio::test]
+async fn sqlite_backfill_skips_changed_and_deleted_rows() {
+    let path = std::env::temp_dir().join(format!("memento-guard-{}.db", test_id()));
+    let initial = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    initial.ensure_schema().await.unwrap();
+    let segment = |source: &str| Segment {
+        id: test_id(),
+        harness: "h".into(),
+        project: "p".into(),
+        session: "s".into(),
+        kind: Kind::FileRef,
+        text: source.into(),
+        source_id: source.into(),
+        chunk_index: 0,
+        ts: "2026-11-18T10:00:00Z".parse().unwrap(),
+        tool: None,
+        path: None,
+        paths: vec![],
+    };
+    let changed = segment("changed");
+    let deleted = segment("deleted");
+    initial
+        .upsert_segments(&[changed.clone(), deleted.clone()])
+        .await
+        .unwrap();
+    drop(initial);
+    let embedder = Arc::new(BlockingEmbedder {
+        started: tokio::sync::Notify::new(),
+        resume: tokio::sync::Notify::new(),
+    });
+    let store = Arc::new(Store::sqlite(path.clone(), embedder.clone()).await.unwrap());
+    let task = tokio::spawn({
+        let store = store.clone();
+        async move { store.reembed_batch(4).await }
+    });
+    embedder.started.notified().await;
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE segments SET text='updated' WHERE id=?1",
+        [changed.id.to_string()],
+    )
+    .unwrap();
+    db.execute("DELETE FROM segments WHERE id=?1", [deleted.id.to_string()])
+        .unwrap();
+    embedder.resume.notify_one();
+    assert_eq!(task.await.unwrap().unwrap(), 0);
+    let model: String = db
+        .query_row("SELECT vector_model FROM segments", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(model, FakeEmbedder.model_id());
+    assert_eq!(store.reembed_pending().await.unwrap(), 1);
+    drop(db);
+    drop(store);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn sqlite_dedup_only_uses_current_model() {
+    use memento_core::{lineage::Ancestor, protocol::Role};
+    let path = std::env::temp_dir().join(format!("memento-dedup-model-{}.db", test_id()));
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let segment = |source: &str| Segment {
+        id: test_id(),
+        harness: "h".into(),
+        project: "p".into(),
+        session: "s".into(),
+        kind: Kind::AssistantNote,
+        text: "identical matching text with enough words".into(),
+        source_id: source.into(),
+        chunk_index: 0,
+        ts: "2026-11-18T10:00:00Z".parse().unwrap(),
+        tool: None,
+        path: None,
+        paths: vec![],
+    };
+    let lineage = [Ancestor {
+        key: SessionKey {
+            harness: "h".into(),
+            session: "s".into(),
+        },
+        cutoff: None,
+    }];
+    let first = segment("first");
+    let second = segment("second");
+    let third = segment("third");
+    let roles = [
+        ("first".to_owned(), Role::Assistant),
+        ("second".to_owned(), Role::Assistant),
+        ("third".to_owned(), Role::Assistant),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        store
+            .ingest_segments(&[first], &roles, &lineage, 0.95, 0.8)
+            .await
+            .unwrap(),
+        (1, 0)
+    );
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("UPDATE segments SET vector_model='legacy'", [])
+        .unwrap();
+    assert_eq!(
+        store
+            .ingest_segments(&[second], &roles, &lineage, 0.95, 0.8)
+            .await
+            .unwrap(),
+        (1, 0)
+    );
+    assert_eq!(
+        store
+            .ingest_segments(&[third], &roles, &lineage, 0.95, 0.8)
+            .await
+            .unwrap(),
+        (0, 1)
+    );
+    drop(db);
     drop(store);
     std::fs::remove_file(path).unwrap();
 }
@@ -152,6 +518,10 @@ struct BatchSlowEmbedder;
 
 #[async_trait::async_trait]
 impl mementod::embed::Embedder for BatchSlowEmbedder {
+    fn model_id(&self) -> &str {
+        "memento/batch-slow-test"
+    }
+
     fn dimensions(&self) -> usize {
         mementod::embed::DIMENSIONS
     }

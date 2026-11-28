@@ -7,9 +7,13 @@ use fastembed::BertTextEmbedding;
 
 pub const DIMENSIONS: usize = 384;
 const INFERENCE_CHUNK: usize = 8;
+pub const EMBEDDING_MODEL: &str = "Snowflake/snowflake-arctic-embed-s";
+pub const LEGACY_EMBEDDING_MODEL: &str = "BAAI/bge-small-en-v1.5";
+const QUERY_PREFIX: &str = "Represent this sentence for searching relevant passages: ";
 
 #[async_trait]
 pub trait Embedder: Send + Sync {
+    fn model_id(&self) -> &str;
     fn dimensions(&self) -> usize;
     async fn embed_documents(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>>;
 
@@ -28,8 +32,8 @@ pub struct CandleEmbedder {
 impl CandleEmbedder {
     pub async fn new() -> Result<Self> {
         let model = tokio::task::spawn_blocking(|| {
-            BertTextEmbedding::from_hf("BAAI/bge-small-en-v1.5", &Device::Cpu, DType::F32, 512)
-                .context("initializing Candle BGE embedding model")
+            BertTextEmbedding::from_hf(EMBEDDING_MODEL, &Device::Cpu, DType::F32, 512)
+                .context("initializing Candle Arctic embedding model")
         })
         .await
         .context("joining Candle embedding initialization")??;
@@ -41,6 +45,10 @@ impl CandleEmbedder {
 
 #[async_trait]
 impl Embedder for CandleEmbedder {
+    fn model_id(&self) -> &str {
+        EMBEDDING_MODEL
+    }
+
     fn dimensions(&self) -> usize {
         DIMENSIONS
     }
@@ -63,6 +71,13 @@ impl Embedder for CandleEmbedder {
         }
         Ok(vectors)
     }
+
+    async fn embed_query(&self, text: String) -> Result<Vec<f32>> {
+        self.embed_documents(vec![format!("{QUERY_PREFIX}{text}")])
+            .await?
+            .pop()
+            .context("embedder returned no query vector")
+    }
 }
 
 #[derive(Default)]
@@ -70,6 +85,10 @@ pub struct FakeEmbedder;
 
 #[async_trait]
 impl Embedder for FakeEmbedder {
+    fn model_id(&self) -> &str {
+        "memento/fake-embedder-v1"
+    }
+
     fn dimensions(&self) -> usize {
         DIMENSIONS
     }

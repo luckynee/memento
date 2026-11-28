@@ -14,10 +14,10 @@ use qdrant_client::{
     qdrant::{
         Condition, CountPointsBuilder, CreateCollectionBuilder, CreateFieldIndexCollectionBuilder,
         DatetimeRange, DeletePointsBuilder, Distance, Document, DocumentBuilder, FieldType, Filter,
-        Fusion, KeywordIndexParamsBuilder, Modifier, PointId, PointStruct, PrefetchQueryBuilder,
-        Query, QueryPointsBuilder, Range, ScrollPointsBuilder, SparseVectorParamsBuilder,
-        SparseVectorsConfigBuilder, UpsertPointsBuilder, Vector, VectorParamsBuilder,
-        VectorsConfigBuilder, point_id::PointIdOptions,
+        Fusion, GetPointsBuilder, KeywordIndexParamsBuilder, Modifier, PointId, PointStruct,
+        PrefetchQueryBuilder, Query, QueryPointsBuilder, Range, ScrollPointsBuilder,
+        SparseVectorParamsBuilder, SparseVectorsConfigBuilder, UpsertPointsBuilder, Vector,
+        VectorParamsBuilder, VectorsConfigBuilder, point_id::PointIdOptions,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -142,6 +142,21 @@ impl Store {
         dispatch!(self, ensure_schema())
     }
 
+    pub fn model_id(&self) -> &str {
+        match self {
+            Self::Qdrant(store) => store.model_id(),
+            Self::Sqlite(store) => store.model_id(),
+        }
+    }
+
+    pub async fn reembed_pending(&self) -> Result<u64> {
+        dispatch!(self, reembed_pending())
+    }
+
+    pub async fn reembed_batch(&self, batch_size: usize) -> Result<usize> {
+        dispatch!(self, reembed_batch(batch_size))
+    }
+
     pub async fn upsert_segments(&self, segments: &[Segment]) -> Result<()> {
         dispatch!(self, upsert_segments(segments))
     }
@@ -256,6 +271,7 @@ pub struct QdrantStore {
     pub sessions_collection: String,
     pub continuations_collection: String,
     embedder: Arc<dyn Embedder>,
+    segment_write_gate: Box<tokio::sync::Mutex<()>>,
 }
 
 impl QdrantStore {
@@ -266,7 +282,127 @@ impl QdrantStore {
             sessions_collection: format!("{prefix}_sessions"),
             continuations_collection: format!("{prefix}_continuations"),
             embedder,
+            segment_write_gate: Box::new(tokio::sync::Mutex::new(())),
         }
+    }
+
+    pub fn model_id(&self) -> &str {
+        self.embedder.model_id()
+    }
+
+    fn pending_filter(&self) -> Filter {
+        Filter {
+            must_not: vec![Condition::matches(
+                "vector_model",
+                self.model_id().to_owned(),
+            )],
+            ..Default::default()
+        }
+    }
+
+    pub async fn reembed_pending(&self) -> Result<u64> {
+        Ok(self
+            .client
+            .count(
+                CountPointsBuilder::new(&self.segments_collection)
+                    .filter(self.pending_filter())
+                    .exact(true),
+            )
+            .await
+            .context("counting pending Qdrant embeddings")?
+            .result
+            .context("missing pending Qdrant count")?
+            .count)
+    }
+
+    pub async fn reembed_batch(&self, batch_size: usize) -> Result<usize> {
+        ensure!(batch_size > 0, "re-embedding batch size must be positive");
+        let batch_size = u32::try_from(batch_size).context("invalid re-embedding batch size")?;
+        let page = self
+            .client
+            .scroll(
+                ScrollPointsBuilder::new(&self.segments_collection)
+                    .filter(self.pending_filter())
+                    .limit(batch_size)
+                    .with_payload(true)
+                    .with_vectors(false),
+            )
+            .await
+            .context("scrolling pending Qdrant embeddings")?;
+        let mut rows = Vec::new();
+        for point in page.result {
+            let id = point.id.context("pending Qdrant point lacks id")?;
+            let json = serde_json::Value::from(Payload::from(point.payload));
+            let text = json
+                .get("text")
+                .and_then(|value| value.as_str())
+                .context("pending Qdrant point lacks text")?
+                .to_owned();
+            rows.push((id, text));
+        }
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let vectors = self
+            .embedder
+            .embed_documents(rows.iter().map(|(_, text)| text.clone()).collect())
+            .await
+            .context("embedding pending Qdrant segments")?;
+        ensure!(
+            vectors.len() == rows.len(),
+            "embedder returned incorrect vector count"
+        );
+        let _gate = self.segment_write_gate.lock().await;
+        let points = self
+            .client
+            .get_points(
+                GetPointsBuilder::new(
+                    &self.segments_collection,
+                    rows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
+                )
+                .with_payload(true)
+                .with_vectors(false),
+            )
+            .await
+            .context("fetching pending Qdrant points")?
+            .result;
+        let mut updates = Vec::new();
+        for ((id, text), vector) in rows.into_iter().zip(vectors) {
+            ensure!(
+                vector.len() == self.embedder.dimensions(),
+                "embedder returned incorrect vector dimensions"
+            );
+            let Some(point) = points.iter().find(|point| point.id.as_ref() == Some(&id)) else {
+                continue;
+            };
+            let json = serde_json::Value::from(Payload::from(point.payload.clone()));
+            if json.get("text").and_then(|value| value.as_str()) != Some(&text)
+                || json.get("vector_model").and_then(|value| value.as_str())
+                    == Some(self.model_id())
+            {
+                continue;
+            }
+            let mut payload = point.payload.clone();
+            payload.insert("vector_model".into(), self.model_id().to_owned().into());
+            let vectors: HashMap<String, Vector> = HashMap::from([
+                ("dense".into(), vector.into()),
+                (
+                    "bm25".into(),
+                    DocumentBuilder::new(&text, "qdrant/bm25").build().into(),
+                ),
+            ]);
+            updates.push(PointStruct::new(id, vectors, Payload::from(payload)));
+        }
+        let count = updates.len();
+        if count > 0 {
+            self.client
+                .upsert_points(
+                    UpsertPointsBuilder::new(&self.segments_collection, updates).wait(true),
+                )
+                .await
+                .context("upserting re-embedded Qdrant points")?;
+        }
+        Ok(count)
     }
 
     pub async fn ensure_schema(&self) -> Result<()> {
@@ -326,6 +462,7 @@ impl QdrantStore {
             "path",
             "paths",
             "source_id",
+            "vector_model",
         ] {
             let mut request = CreateFieldIndexCollectionBuilder::new(
                 &self.segments_collection,
@@ -404,12 +541,16 @@ impl QdrantStore {
                             .into(),
                     ),
                 ]);
+                let mut payload: HashMap<String, qdrant_client::qdrant::Value> =
+                    segment_payload(segment)?.into();
+                payload.insert("vector_model".into(), self.model_id().to_owned().into());
                 points.push(PointStruct::new(
                     segment.id.to_string(),
                     vectors,
-                    segment_payload(segment)?,
+                    Payload::from(payload),
                 ));
             }
+            let _gate = self.segment_write_gate.lock().await;
             self.client
                 .upsert_points(
                     UpsertPointsBuilder::new(&self.segments_collection, points).wait(true),
@@ -446,6 +587,7 @@ impl QdrantStore {
                 vectors.len() == batch.len(),
                 "embedder returned incorrect vector count"
             );
+            let _gate = self.segment_write_gate.lock().await;
             for (segment, vector) in batch.iter().zip(vectors) {
                 ensure!(
                     vector.len() == self.embedder.dimensions(),
@@ -483,14 +625,15 @@ impl QdrantStore {
                             .into(),
                     ),
                 ]);
-                let point = PointStruct::new(
-                    segment.id.to_string(),
-                    vectors,
+                let mut payload: HashMap<String, qdrant_client::qdrant::Value> =
                     segment_payload_with_role(
                         segment,
                         source_roles.get(&segment.source_id).copied(),
-                    )?,
-                );
+                    )?
+                    .into();
+                payload.insert("vector_model".into(), self.model_id().to_owned().into());
+                let point =
+                    PointStruct::new(segment.id.to_string(), vectors, Payload::from(payload));
                 self.client
                     .upsert_points(
                         UpsertPointsBuilder::new(&self.segments_collection, vec![point]).wait(true),
@@ -519,6 +662,7 @@ impl QdrantStore {
                 Condition::matches("source_role", role_name(source_role).to_owned()),
                 Condition::matches("provenance", segment.tool.clone().unwrap_or_default()),
                 Condition::from(lineage_filter.clone()),
+                Condition::matches("vector_model", self.model_id().to_owned()),
             ],
             must_not: vec![Condition::matches("source_id", segment.source_id.clone())],
             ..Default::default()
@@ -554,6 +698,7 @@ impl QdrantStore {
         count: u32,
     ) -> Result<()> {
         let filter = stale_chunks_filter(harness, session, source_id, count);
+        let _gate = self.segment_write_gate.lock().await;
         self.client
             .delete_points(
                 DeletePointsBuilder::new(&self.segments_collection)
@@ -572,6 +717,10 @@ impl QdrantStore {
         limit: u64,
     ) -> Result<Vec<(Segment, f32)>> {
         let filter = filter.to_filter()?;
+        let dense_filter = Filter::must([
+            Condition::from(filter.clone()),
+            Condition::matches("vector_model", self.model_id().to_owned()),
+        ]);
         let dense = self
             .embedder
             .embed_query(query.to_owned())
@@ -590,7 +739,7 @@ impl QdrantStore {
                         PrefetchQueryBuilder::default()
                             .query(Query::new_nearest(dense))
                             .using("dense")
-                            .filter(filter.clone())
+                            .filter(dense_filter)
                             .limit(50u64),
                     )
                     .add_prefetch(
@@ -677,6 +826,7 @@ impl QdrantStore {
     }
 
     pub async fn delete_segments(&self, filter: &ScopeFilter) -> Result<u64> {
+        let _gate = self.segment_write_gate.lock().await;
         let count = self.count_segments(filter).await?;
         self.client
             .delete_points(

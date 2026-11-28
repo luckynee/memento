@@ -21,7 +21,7 @@ use memento_core::{
     lineage::{self, Ancestor, SessionKey, SessionLink},
     protocol::{
         ClaimRequest, ClaimResponse, ContinuationRecord, ContinuationRequest, DigestResponse,
-        ErrorBody, ErrorDetail, ForgetRequest, ForgetResponse, ForgetScope, Health, IngestRequest,
+        ErrorBody, ErrorDetail, ForgetRequest, ForgetResponse, ForgetScope, IngestRequest,
         IngestResponse, ReleaseRequest, ReleaseResponse, Retention, Scope, SearchRequest,
         SearchResponse, SessionRecord, SweepRequest, SweepResponse,
     },
@@ -339,11 +339,22 @@ fn shutdown_peer_allowed(peer: Option<SocketAddr>) -> bool {
     peer.is_some_and(|address| address.ip().is_loopback())
 }
 
-async fn health(State(state): State<RouterState>) -> Json<Health> {
-    Json(Health {
+#[derive(Serialize)]
+struct DaemonHealth {
+    ok: bool,
+    qdrant: bool,
+    version: Option<String>,
+    embedding_model: String,
+    reembed_pending: Option<u64>,
+}
+
+async fn health(State(state): State<RouterState>) -> Json<DaemonHealth> {
+    Json(DaemonHealth {
         ok: true,
         qdrant: state.app.store.health().await.is_ok(),
         version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        embedding_model: state.app.store.model_id().to_owned(),
+        reembed_pending: state.app.store.reembed_pending().await.ok(),
     })
 }
 

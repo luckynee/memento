@@ -353,7 +353,10 @@ async fn run_workflow(address: &str, store: &Store) {
     let call = |method: &'static str, path: &'static str, body: Value| async move {
         request(address, method, path, Some("test-token"), &body.to_string()).await
     };
-    assert_eq!(request(address, "GET", "/health", None, "").await.0, 200);
+    let (status, health) = request(address, "GET", "/health", None, "").await;
+    assert_eq!(status, 200);
+    assert_eq!(health["embedding_model"], store.model_id());
+    assert_eq!(health["reembed_pending"], 0);
     let (status, body) = request(address, "GET", "/v1/stats?harness=h", None, "").await;
     assert_eq!(status, 401);
     assert_eq!(body["error"]["code"], "unauthorized");
