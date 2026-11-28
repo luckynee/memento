@@ -1,5 +1,17 @@
 # Benchmarks and caveats
 
+## Results at a glance
+
+- **Store and retrieve:** In one replay of 68 OpenCode sessions, all three releases stored the same 438 segments. On 60 questions, the v0.4 development build returned the target in the top six for 58 full questions versus 57 with v0.2.2 and 56 with v0.3.3. The small corpus was close to the ceiling, many sessions were earlier benchmark runs, and Jev was not invoked. See [release comparison end to end](#release-comparison-end-to-end-store-and-retrieve).
+- **Search and resources:** On a 2,639-segment corpus and an i9-13950HX, the v0.4 development build had 19.9 ms median and 35.4 ms p95 search latency for full questions, versus 11.3/16.9 ms for v0.2.2 and 15.2/20.9 ms for v0.3.3. Idle daemon RSS was 155 MB versus 221 MB and 152 MB, with another 234-300 MB for v0.2.2's Qdrant container. These were single runs. See [release speed, resources and dilution](#release-speed-resources-and-dilution).
+- **Memory size:** In the same comparison, the v0.4 development build returned the target in the top six for 111 of 130 full questions both at native size and with 25,000 public distractor segments. Those distractors were topically distant and likely understate dilution from same-project growth; 50,000 was not tested. See [release speed, resources and dilution](#release-speed-resources-and-dilution).
+- **Model switches:** In a non-randomized audit of two real OpenCode switches, first requests went from 301k to 57k and 76k to 32k tokens. See [real usage audit](#real-usage-audit).
+- **Compaction:** In that audit, two manual compactions went from 376k to 80k context tokens. A separate 349k-token history produced a 26.0k-token next request with the fixed adapter versus 44.4k for the earlier control, with correct recall in both; the exact number of comparison runs was not recorded. See [real usage audit](#real-usage-audit) and [manual compaction summary size](#manual-compaction-summary-size).
+- **Recall has limits:** In a small native-versus-plugin test, both switch runs recalled five conversation decisions but missed two details found only in file contents; the native switch recalled all seven. Digests do not retain full file contents. See [native versus plugin benchmark](#native-versus-plugin-benchmark).
+- **Agents may not search:** In a single-run-per-model test, models skipped memory search on 29 of 60 memory-dependent prompts even with the revised tool description. See [spontaneous memory_search use](#spontaneous-memory_search-use).
+
+The sections below are a detailed experiment log, grouped by topic rather than strictly by date. Each entry records its setup and caveats; comparisons and token totals should not be treated as guarantees or cost estimates.
+
 These measurements describe particular sessions and small experiments, not expected savings or recall guarantees. The underlying recorded observations are in [the code map](MAP.md#verified-runtime-facts). Input-token figures are request totals where recorded, not necessarily uncached tokens; the available notes do not consistently break out cache reads, model versions, or exact sample sizes. They should not be read as cost comparisons.
 
 ## Jev on versus off
