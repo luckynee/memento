@@ -130,9 +130,9 @@ For Candle, the daemon sets both `RAYON_NUM_THREADS` and `CANDLE_NUM_THREADS` be
 
 ### Embedding model migration
 
-Each vector is marked with its model; older unmarked vectors are treated as `BAAI/bge-small-en-v1.5`. Dense search and dense deduplication use only the current model, while lexical search covers all segments. SQLite upgrades a v1 database to schema v2 after creating `<db>.v1-backup` once with `VACUUM INTO`. On serve, a background task re-embeds older vectors in batches, newest first in SQLite, pauses while requests are in flight, and resumes after restart; guarded writes do not overwrite re-ingested or deleted segments. `mementod reembed` performs the conversion in the foreground and refuses to run while the daemon lock is held. Qdrant backfill uses a process-local write gate and full-point upserts, assuming the daemon is the sole writer of its collections. Qdrant-to-SQLite migration re-embeds and marks the resulting vectors with the current model.
+Each vector is marked with its model; older unmarked vectors are treated as `BAAI/bge-small-en-v1.5`. Dense search and dense deduplication use only the current model, while lexical search covers all segments. SQLite upgrades a v1 database to schema v2 after writing `<db>.v1-backup` (mode 0600) with `VACUUM INTO`; every upgrade of a v1 database atomically replaces an older backup, so a rollback followed by a later upgrade keeps the newest v1 data. On serve, a background task re-embeds older vectors in batches, newest first in SQLite, pauses while requests are in flight, and resumes after restart; guarded writes do not overwrite re-ingested or deleted segments. `mementod reembed` performs the conversion in the foreground and refuses to run while the daemon lock is held. Qdrant backfill uses a process-local write gate and full-point upserts, assuming the daemon is the sole writer of its collections. Qdrant-to-SQLite migration re-embeds and marks the resulting vectors with the current model.
 
-To roll back a SQLite upgrade, stop the daemon, restore `<db>.v1-backup`, and run the previous release.
+To roll back a SQLite upgrade, stop the daemon, restore `<db>.v1-backup`, and run the previous release. The backup is a snapshot taken at upgrade time, so memories stored after the upgrade are not in it.
 
 Qdrant collection `memento_segments`:
 

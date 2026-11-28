@@ -196,13 +196,14 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     )
     .unwrap();
     drop(db);
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".v1-backup");
+    let backup = std::path::PathBuf::from(backup);
+    std::fs::write(&backup, b"stale backup from an earlier upgrade").unwrap();
     let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
         .await
         .unwrap();
     store.ensure_schema().await.unwrap();
-    let mut backup = path.as_os_str().to_os_string();
-    backup.push(".v1-backup");
-    let backup = std::path::PathBuf::from(backup);
     assert!(backup.is_file());
     #[cfg(unix)]
     {
@@ -255,7 +256,15 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
             .len(),
         1
     );
-    let backup_before = std::fs::read(&backup).unwrap();
+    let later_segment = Segment {
+        id: test_id(),
+        source_id: "later source".into(),
+        ..segment.clone()
+    };
+    store
+        .upsert_segments(std::slice::from_ref(&later_segment))
+        .await
+        .unwrap();
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "DROP INDEX segments_vector_model;
@@ -269,7 +278,15 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
         .await
         .unwrap();
     store.ensure_schema().await.unwrap();
-    assert_eq!(std::fs::read(&backup).unwrap(), backup_before);
+    let refreshed_backup = rusqlite::Connection::open(&backup).unwrap();
+    assert_eq!(
+        refreshed_backup
+            .query_row("SELECT count(*) FROM segments", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    drop(refreshed_backup);
     let db = rusqlite::Connection::open(&path).unwrap();
     let version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))

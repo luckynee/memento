@@ -232,7 +232,7 @@ impl SqliteStore {
                     let mut backup = path.as_os_str().to_os_string();
                     backup.push(".v1-backup");
                     let backup = PathBuf::from(backup);
-                    if !backup.exists() {
+                    {
                         let mut temporary = backup.as_os_str().to_os_string();
                         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
                         temporary.push(format!(".{}.{nonce}.tmp", std::process::id()));
@@ -249,11 +249,8 @@ impl SqliteStore {
                                 .with_context(|| format!("creating SQLite backup {}", temporary.display()))?;
                             connection.execute("VACUUM INTO ?1", [temporary.to_string_lossy().as_ref()])
                                 .with_context(|| format!("backing up SQLite database to {}", temporary.display()))?;
-                            match std::fs::hard_link(&temporary, &backup) {
-                                Ok(()) => {}
-                                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                                Err(error) => return Err(error).with_context(|| format!("installing SQLite backup {}", backup.display())),
-                            }
+                            std::fs::rename(&temporary, &backup)
+                                .with_context(|| format!("installing SQLite backup {}", backup.display()))?;
                             Ok(())
                         })();
                         let _ = std::fs::remove_file(temporary);
