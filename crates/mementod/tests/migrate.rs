@@ -12,17 +12,10 @@ use mementod::{
 use qdrant_client::{Qdrant, qdrant::DeleteCollectionBuilder};
 use uuid::Uuid;
 
-fn temporary_path() -> PathBuf {
-    let name = Uuid::new_v5(
-        &Uuid::NAMESPACE_OID,
-        format!("{:?}-{}", std::time::SystemTime::now(), std::process::id()).as_bytes(),
-    );
-    std::env::temp_dir().join(format!("memento-migrate-test-{name}.db"))
-}
-
 #[tokio::test]
 async fn migration_refuses_existing_destinations_and_sidecars() {
-    let path = temporary_path();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("destination.db");
     std::fs::write(&path, b"unchanged").unwrap();
     let error = migrate(
         "http://127.0.0.1:1",
@@ -47,15 +40,12 @@ async fn migration_refuses_existing_destinations_and_sidecars() {
     .unwrap_err();
     assert!(error.to_string().contains("stop the daemon"));
     assert_eq!(std::fs::read(&path).unwrap(), b"unchanged");
-    std::fs::remove_file(sidecar).unwrap();
-    std::fs::remove_file(path).unwrap();
 }
 
 #[tokio::test]
 async fn migration_cleans_temporary_database_on_source_failure() {
-    let directory = temporary_path();
-    std::fs::create_dir(&directory).unwrap();
-    let path = directory.join("destination.db");
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("destination.db");
     let result = migrate(
         "http://127.0.0.1:1",
         "unused",
@@ -65,13 +55,13 @@ async fn migration_cleans_temporary_database_on_source_failure() {
     )
     .await;
     assert!(result.is_err());
-    assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
-    std::fs::remove_dir(directory).unwrap();
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
 }
 
 #[tokio::test]
 async fn migration_refuses_locked_destination() {
-    let path = temporary_path();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("destination.db");
     let connection = rusqlite::Connection::open(&path).unwrap();
     connection
         .execute_batch("CREATE TABLE active(value); BEGIN EXCLUSIVE")
@@ -88,7 +78,6 @@ async fn migration_refuses_locked_destination() {
     assert!(error.to_string().contains("stop the daemon"));
     connection.execute_batch("ROLLBACK").unwrap();
     drop(connection);
-    std::fs::remove_file(path).unwrap();
 }
 
 #[tokio::test]
@@ -97,7 +86,8 @@ async fn qdrant_migration_round_trip() -> anyhow::Result<()> {
         eprintln!("skipping Qdrant migration test: MEMENTO_TEST_QDRANT_URL is unset");
         return Ok(());
     };
-    let path = temporary_path();
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("destination.db");
     let prefix = format!(
         "memento_migration_{}",
         Uuid::new_v5(&Uuid::NAMESPACE_OID, path.to_string_lossy().as_bytes()).simple()
@@ -169,6 +159,5 @@ async fn qdrant_migration_round_trip() -> anyhow::Result<()> {
             )))
             .await?;
     }
-    std::fs::remove_file(path)?;
     Ok(())
 }

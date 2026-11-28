@@ -138,13 +138,8 @@ async fn qdrant_backfill_reembeds_legacy_points() {
 
 #[tokio::test]
 async fn sqlite_storage_round_trip() {
-    let path = std::env::temp_dir().join(format!(
-        "memento-store-{}.db",
-        Uuid::new_v5(
-            &Uuid::NAMESPACE_OID,
-            format!("{:?}", std::time::SystemTime::now()).as_bytes()
-        )
-    ));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("store.db");
     let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
         .await
         .unwrap();
@@ -159,12 +154,12 @@ async fn sqlite_storage_round_trip() {
         1
     );
     drop(store);
-    std::fs::remove_file(path).unwrap();
 }
 
 #[tokio::test]
 async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
-    let path = std::env::temp_dir().join(format!("memento-model-{}.db", test_id()));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("model.db");
     let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
         .await
         .unwrap();
@@ -301,8 +296,6 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     drop(db);
     store.ensure_schema().await.unwrap();
     drop(store);
-    std::fs::remove_file(path).unwrap();
-    std::fs::remove_file(backup).unwrap();
 }
 
 struct BlockingEmbedder {
@@ -329,7 +322,8 @@ impl mementod::embed::Embedder for BlockingEmbedder {
 
 #[tokio::test]
 async fn sqlite_backfill_skips_changed_and_deleted_rows() {
-    let path = std::env::temp_dir().join(format!("memento-guard-{}.db", test_id()));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("guard.db");
     let initial = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
         .await
         .unwrap();
@@ -382,13 +376,13 @@ async fn sqlite_backfill_skips_changed_and_deleted_rows() {
     assert_eq!(store.reembed_pending().await.unwrap(), 1);
     drop(db);
     drop(store);
-    std::fs::remove_file(path).unwrap();
 }
 
 #[tokio::test]
 async fn sqlite_dedup_only_uses_current_model() {
     use memento_core::{lineage::Ancestor, protocol::Role};
-    let path = std::env::temp_dir().join(format!("memento-dedup-model-{}.db", test_id()));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("dedup-model.db");
     let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
         .await
         .unwrap();
@@ -450,7 +444,6 @@ async fn sqlite_dedup_only_uses_current_model() {
     );
     drop(db);
     drop(store);
-    std::fs::remove_file(path).unwrap();
 }
 
 async fn run_test(store: &Store) -> anyhow::Result<()> {
@@ -554,8 +547,8 @@ impl mementod::embed::Embedder for BatchSlowEmbedder {
 #[tokio::test]
 async fn sqlite_search_completes_while_a_large_ingest_is_embedding() {
     use memento_core::{lineage::Ancestor, protocol::Role};
-    let path =
-        std::env::temp_dir().join(format!("memento-ingest-search-{}.db", std::process::id()));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ingest-search.db");
     let store = Arc::new(
         Store::sqlite(path.clone(), Arc::new(BatchSlowEmbedder))
             .await
@@ -629,5 +622,4 @@ async fn sqlite_search_completes_while_a_large_ingest_is_embedding() {
         "search blocked for {slowest:?} during ingest"
     );
     drop(store);
-    let _ = std::fs::remove_file(path);
 }

@@ -1273,13 +1273,8 @@ mod tests {
 
     #[tokio::test]
     async fn dense_cache_refreshes_after_external_commit() {
-        let path = std::env::temp_dir().join(format!(
-            "memento-cache-{}.db",
-            Uuid::new_v5(
-                &Uuid::NAMESPACE_OID,
-                format!("{:?}", std::time::SystemTime::now()).as_bytes()
-            )
-        ));
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.db");
         let first = SqliteStore::open(path.clone(), Arc::new(FakeEmbedder))
             .await
             .unwrap();
@@ -1322,18 +1317,12 @@ mod tests {
         );
         drop(first);
         drop(second);
-        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]
     async fn reembedding_updates_current_cache_and_invalidates_stale_cache() {
-        let path = std::env::temp_dir().join(format!(
-            "memento-reembed-cache-{}.db",
-            Uuid::new_v5(
-                &Uuid::NAMESPACE_OID,
-                format!("{:?}", std::time::SystemTime::now()).as_bytes()
-            )
-        ));
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("reembed-cache.db");
         let store = SqliteStore::open(path.clone(), Arc::new(FakeEmbedder))
             .await
             .unwrap();
@@ -1386,6 +1375,5 @@ mod tests {
         assert_cached_search_matches_reload(&store, &[ScopeFilter::default()]).await;
         drop(external);
         drop(store);
-        std::fs::remove_file(path).unwrap();
     }
 }

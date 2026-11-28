@@ -379,7 +379,8 @@ mod tests {
 
     #[test]
     fn lock_contention_does_not_overwrite_owner() {
-        let path = std::env::temp_dir().join(format!("mementod-lock-test-{}", std::process::id()));
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("mementod.lock");
         let lock = acquire_lock(&path).unwrap().unwrap();
         assert!(acquire_lock(&path).unwrap().is_none());
         assert_eq!(
@@ -388,7 +389,6 @@ mod tests {
         );
         drop(lock);
         assert!(acquire_lock(&path).unwrap().is_some());
-        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]

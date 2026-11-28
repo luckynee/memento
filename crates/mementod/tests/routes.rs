@@ -230,13 +230,8 @@ async fn digest_and_scroll_match_sqlite_and_qdrant() {
 
 #[tokio::test]
 async fn sqlite_route_workflow() {
-    let path = std::env::temp_dir().join(format!(
-        "memento-routes-{}.db",
-        Uuid::new_v5(
-            &Uuid::NAMESPACE_OID,
-            format!("{:?}", std::time::SystemTime::now()).as_bytes()
-        )
-    ));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("routes.db");
     let store = Arc::new(
         Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
             .await
@@ -269,20 +264,15 @@ async fn sqlite_route_workflow() {
     let test_store = Arc::clone(&store);
     let result = tokio::spawn(async move { run_workflow(&address, &test_store).await }).await;
     server.abort();
+    let _ = server.await;
     result.unwrap();
     drop(store);
-    std::fs::remove_file(path).unwrap();
 }
 
 #[tokio::test]
 async fn shutdown_endpoint_requires_token_and_loopback() {
-    let path = std::env::temp_dir().join(format!(
-        "memento-shutdown-{}.db",
-        Uuid::new_v5(
-            &Uuid::NAMESPACE_OID,
-            format!("{:?}", std::time::SystemTime::now()).as_bytes()
-        )
-    ));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("shutdown.db");
     let store = Arc::new(
         Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
             .await
@@ -345,8 +335,9 @@ async fn shutdown_endpoint_requires_token_and_loopback() {
     .await
     .unwrap();
     server.abort();
+    let _ = server.await;
+    drop(state);
     drop(store);
-    std::fs::remove_file(path).unwrap();
 }
 
 async fn run_workflow(address: &str, store: &Store) {
