@@ -154,6 +154,21 @@ memento daemon migrate
 
 Migration stops only the Docker `mementod`, re-embeds every memory in a one-off container on the Compose network (no ports opened), switches to native mode, verifies the segment count, then stops the Docker stack. The Qdrant volume is kept as a backup; delete it with `memento daemon prune-docker`, which refuses while the saved mode is `docker` (the volume would be your live memory) and never touches native data. Do not use `memento remove --purge` for this: it deletes your native memories too. Any failure restarts Docker and leaves your saved mode unchanged. `--yes` skips the prompt, `--keep-docker-running` leaves Qdrant running, and `--force` first moves an existing native database to `memento.db.bak-<timestamp>` (restored on failure).
 
+## Upgrading to v0.4
+
+v0.4 switches the embedding model to Snowflake/snowflake-arctic-embed-s, removes Jev classification, and improves search ranking. Update as usual (v0.2 users first follow the section above):
+
+```sh
+memento update
+```
+
+Existing memories are converted in place; nothing needs reinstalling or re-ingesting.
+
+- Native mode: on first start the daemon saves a snapshot of your database as `memento.db.v1-backup` (owner-only), upgrades its format, and re-embeds older memories in the background, newest first. Keyword search covers every memory immediately; meaning-based search covers each memory once it is converted. Conversion runs at about 6-7 memories per second (roughly 7 minutes per 2,500 memories), pauses while requests are served, and resumes after a restart. `memento doctor` shows `background re-embedding in progress pending=N` until it finishes.
+- Docker mode: the daemon re-embeds the Qdrant collection in place in the same way. There is no automatic backup, so back up the Qdrant volume first if you may want to roll back.
+- Rollback (native): stop the daemon, copy `memento.db.v1-backup` over `memento.db`, and reinstall the previous release with the installer and `MEMENTO_VERSION=0.3.3 MEMENTO_NO_SETUP=1`. The snapshot is taken at upgrade time, so memories stored afterwards are not in it.
+- Jev plugin options are ignored with a warning, and a leftover `jev.json` is unused; you can remove both.
+
 ## Everyday use
 
 - Keep working: configured adapters ingest session activity automatically.
