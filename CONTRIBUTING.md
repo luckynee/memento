@@ -1,0 +1,58 @@
+# Contributing
+
+## Development setup
+
+Install the Rust toolchain and Bun for the OpenCode adapter. From a checkout:
+
+```sh
+cargo build
+cd adapters/opencode && bun install
+```
+
+Run `memento setup` from the checkout. Override embedded assets with `--opencode-plugin /path/to/memento/adapters/opencode` and `--skills-source /path/to/memento/skills`, or with `MEMENTO_OPENCODE_PLUGIN` and `MEMENTO_SKILLS_DIR`. Setup preserves supported JSONC comments and trailing commas; if it cannot safely parse a config, it leaves the file unchanged and prints a snippet for manual insertion. See the [deployment guide](deploy/README.md) for a source-built Docker setup.
+
+## Checks
+
+Run the relevant checks before submitting:
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cd adapters/opencode && bun test && bun run typecheck
+scripts/sync-adapter-skills.sh --check
+```
+
+Run the commands from the repository root, except the adapter command. Live Qdrant tests require a throwaway container:
+
+```sh
+docker run -d --rm --name memento-test-qdrant -p 16334:6334 qdrant/qdrant:v1.20.2
+MEMENTO_TEST_QDRANT_URL=http://127.0.0.1:16334 cargo test -p mementod
+docker stop memento-test-qdrant
+```
+
+## Test safely
+
+- Never point tests, benchmarks, or experiments at a developer's managed daemon (`127.0.0.1:7377`, containers `memento-mementod-1` and `memento-qdrant-1`) or its data.
+- Digest and session-scoped reads can update session activity. Benchmark only copies or throwaway daemons.
+- For setup or harness tests, use scratch `XDG_CONFIG_HOME` and `XDG_STATE_HOME` directories and non-default ports. For private OpenCode servers, isolate only `XDG_CONFIG_HOME` so stored provider credentials still work; never read or print credentials.
+
+## Conventions
+
+- Use four spaces for indentation, not tabs. Do not add code comments; choose descriptive names and put explanations in commit messages.
+- Use Conventional Commits, with one logical change per commit.
+- Edit canonical skills in `skills/`, then run `scripts/sync-adapter-skills.sh` to update adapter copies.
+- Keep protocol changes backward compatible and digest output stable for identical stored data. Never change `POINT_NAMESPACE` in `crates/memento-core/src/ids.rs`.
+- Do not commit secrets, model caches, Qdrant storage, or `.opencode/`.
+
+## Reporting bugs
+
+Use the bug report template and include your memento and harness versions, OS, installation mode, reproduction steps, and `memento doctor` output. Review the output and remove private information before posting it.
+
+## Releasing
+
+1. Bump `[workspace.package] version` in `Cargo.toml` and run `cargo update -w`.
+2. Bump `version` in `adapters/agy/plugin.json`, `adapters/codex/plugin.json`, and `adapters/claude-code/.claude-plugin/plugin.json`.
+3. Commit as `chore: release vX.Y.Z`, tag `vX.Y.Z`, and push `main` and the tag.
+
+`.github/workflows/release.yml` publishes release tarballs, `install.sh`, and the multi-architecture GHCR daemon image.

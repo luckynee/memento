@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a problem with memento
+body:
+    - type: input
+      id: version
+      attributes:
+          label: memento version
+      validations:
+          required: true
+    - type: input
+      id: harness
+      attributes:
+          label: Harness and version
+      validations:
+          required: true
+    - type: input
+      id: os
+      attributes:
+          label: Operating system
+      validations:
+          required: true
+    - type: dropdown
+      id: mode
+      attributes:
+          label: Install mode
+          options:
+              - Native
+              - Docker
+              - External
+      validations:
+          required: true
+    - type: textarea
+      id: doctor
+      attributes:
+          label: memento doctor output
+          description: Review and remove private information before posting.
+          render: text
+      validations:
+          required: true
+    - type: textarea
+      id: steps
+      attributes:
+          label: Steps to reproduce
+          description: Include what you expected and what happened.
+      validations:
+          required: true
