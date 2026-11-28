@@ -90,7 +90,7 @@ The installer may run setup automatically on a terminal. Setup can start the man
 ## How it works
 
 1. A harness adapter ingests session activity and filters it into searchable segments.
-2. `mementod` stores segments in Qdrant in Docker mode, or SQLite in native mode. Both use fastembed BGE-small dense vectors on the Candle CPU backend and lexical search, fuse results with RRF, and rerank for recency.
+2. `mementod` stores segments in Qdrant in Docker mode, or SQLite in native mode. Both use fastembed Snowflake Arctic Embed S dense vectors on the Candle CPU backend and lexical search, fuse results with RRF, and rerank for recency.
 3. The adapter supplies a digest and recent context when continuing work; the agent can search memory for details it needs.
 
 The main components are:
