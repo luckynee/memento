@@ -62,6 +62,21 @@ fn daemon_health(cli: &Cli) -> Result<Option<Value>, CliError> {
     }
 }
 
+fn embedding_health_lines(health: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(model) = health.get("embedding_model").and_then(Value::as_str) {
+        lines.push(format!("ok: embedding model {model}"));
+    }
+    if let Some(pending) = health.get("reembed_pending").and_then(Value::as_u64)
+        && pending > 0
+    {
+        lines.push(format!(
+            "ok: background re-embedding in progress pending={pending}"
+        ));
+    }
+    lines
+}
+
 fn plugin_directory(setup: &Value) -> Result<Option<PathBuf>, CliError> {
     if let Some(path) = setup.get("opencode_plugin").and_then(Value::as_str) {
         return Ok(Some(PathBuf::from(path)));
@@ -730,6 +745,9 @@ pub(super) fn run(cli: &Cli, args: &DoctorArgs) -> Result<(), CliError> {
                 "ok: daemon health version={}",
                 daemon_version.unwrap_or("-")
             );
+            for line in embedding_health_lines(&health) {
+                println!("{line}");
+            }
             if daemon_version.is_some_and(|version| version != env!("CARGO_PKG_VERSION")) {
                 println!(
                     "warn: daemon version {} differs from CLI {}",
@@ -768,6 +786,40 @@ pub(super) fn run(cli: &Cli, args: &DoctorArgs) -> Result<(), CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedding_health_reports_model_and_positive_pending_count() {
+        let health = serde_json::json!({
+            "embedding_model": "Snowflake/snowflake-arctic-embed-s",
+            "reembed_pending": 42
+        });
+        assert_eq!(
+            embedding_health_lines(&health),
+            [
+                "ok: embedding model Snowflake/snowflake-arctic-embed-s",
+                "ok: background re-embedding in progress pending=42"
+            ]
+        );
+    }
+
+    #[test]
+    fn embedding_health_omits_missing_invalid_and_zero_fields() {
+        assert!(embedding_health_lines(&serde_json::json!({})).is_empty());
+        assert!(
+            embedding_health_lines(&serde_json::json!({
+                "embedding_model": null,
+                "reembed_pending": 0
+            }))
+            .is_empty()
+        );
+        assert!(
+            embedding_health_lines(&serde_json::json!({
+                "embedding_model": 7,
+                "reembed_pending": -1
+            }))
+            .is_empty()
+        );
+    }
 
     #[test]
     fn activity_counts_rotated_and_current_files_and_tolerates_malformed_lines() {
