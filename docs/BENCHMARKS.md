@@ -81,6 +81,13 @@ These measurements describe particular sessions and small experiments, not expec
 - **Decision:** B's when-to-call wording shipped in `memory_search` descriptions (with "facts" and the scope glosses restored from A, a minor wording difference from the tested text) because it doubled calls for Luna, the model that under-calls like the real-usage audit, at no token cost and with no false positives; Haiku's call rate was unchanged. The MCP and Claude Code descriptions received the same wording without a separate test.
 - **Caveats:** One repeat per model; single-turn sessions with a small tool set and no git history. Even with B, models skipped memory on 29 of 60 memory-dependent prompts.
 
+## Memory hint A/B
+
+- **Date and environment:** 2026-11-28; same harness and 45 prompts as "Spontaneous memory_search use", plugin and daemon built from `e94684e23ede` (current when-to-call description). Arms use one bundle and differ only in `memoryHint` (off versus on; on prepends a constant `<memento-memory-hint>` block to the first user message of every request). A smoke prompt confirmed both models see the block only when on, including `claude-agent`. Judge: Gemini 4 Hydrogen medium through `agy`, blind, a different family from both answerers; all 90 judgments parsed.
+- **Results (off / on), memory-dependent prompts (30):** GPT-6 Luna: runs calling `memory_search` 15 / 19, judge 38 / 39 of 60; Haiku 5.5: 14 / 22, judge 41 / 41 of 60. Files set: Luna 26 / 28, Haiku 29 / 29 of 30; pointless memory calls on file questions 0 / 0 (Luna) and 0 / 1 (Haiku). Paired over all 45 prompts, on better/worse/tied: Luna 7/6/32, Haiku 1/2/42. Cache-read share of input: Luna 49% / 41% (bare) and 54% / 46% (task); Haiku 66% / 71% and 74% / 73%.
+- **Decision:** `memoryHint` stays opt-in. It raises calls with negligible false positives, but answers did not improve here and Luna's cache-read share fell for an unexplained reason. A second opinion (`agy`, Gemini 4 Neon) agreed.
+- **Caveats:** One run per cell; single-turn sessions with few tools understate real under-calling. Not yet checked: whether the extra searches retrieved the target, and the cause of Luna's cache-read drop.
+
 ## Ranking experiments
 
 - **Date and environment:** 2026-11-27; `scripts/retrieval-bench.py` on SQLite builds of an export of `95b03a471497`, same 30 questions and 53 agent queries. Reference: question 24/26/0.545, agent 40/46/0.529, merged 25/27/0.600 (top 6 / top 12 / MRR).
