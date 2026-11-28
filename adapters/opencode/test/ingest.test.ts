@@ -787,6 +787,29 @@ describe("batched backlog ingestion", () => {
         const flags = [...new Map(fake.ingests.flatMap((call) => call.items).filter((item) => item.role === "assistant").map((item) => [item.text, item.recalled === true] as const))];
         expect(flags).toEqual([["before", false], ["after", true], ["step two answer", true], ["fresh answer", false]]);
     });
+    test("tool execution marks the current turn across code-mode replay without leaking into the next turn", async () => {
+        const fake = setup();
+        fake.contexts.set("s", [user("u1"), assistant("a1", "before recall")]);
+        await fake.ingestor.flush("s");
+        await fake.ingestor.noteRecall("s");
+        const codeMode = {
+            id: "a1", type: "assistant", time: { created: 0 },
+            content: [
+                { type: "text", text: "before recall" },
+                { type: "tool", id: "call", name: "execute", state: { status: "completed", input: { code: "await tools.memory_search({query:'x'})" }, content: [] } },
+                { type: "text", text: "answer" },
+            ],
+        };
+        fake.contexts.set("s", [user("u1"), codeMode]);
+        await fake.ingestor.flush("s");
+        await fake.ingestor.flush("s");
+        fake.contexts.set("s", [user("u1"), codeMode, user("u2"), assistant("a2", "fresh")]);
+        await fake.ingestor.flush("s");
+        const answer = fake.ingests.flatMap((call) => call.items).filter((item) => item.text === "answer");
+        expect(answer.length).toBeGreaterThan(0);
+        expect(answer.every((item) => item.recalled)).toBe(true);
+        expect(fake.ingests.flatMap((call) => call.items).find((item) => item.text === "fresh")?.recalled).toBeUndefined();
+    });
     test("flags only the first turn after a new injection and ignores repeated identical injections", async () => {
         const fake = setup();
         fake.ingestor.noteInjection("s", "h1");

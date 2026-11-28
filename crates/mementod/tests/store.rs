@@ -193,6 +193,10 @@ async fn sqlite_mark_recalled_updates_cached_search_idempotently() {
     );
     store.mark_recalled(&[segment.id]).await.unwrap();
     store.mark_recalled(&[segment.id]).await.unwrap();
+    store
+        .upsert_segments(std::slice::from_ref(&segment))
+        .await
+        .unwrap();
     assert!(store.scroll_segments(&filter).await.unwrap()[0].recalled);
     assert!(
         store

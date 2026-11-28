@@ -170,7 +170,7 @@ export default Plugin.define({
             activity,
             log,
         });
-        const tool = createMemorySearchTool({ client, harness: options.harness, project });
+        const tool = createMemorySearchTool({ client, harness: options.harness, project, noteRecall: ingestor.noteRecall });
         const command = createContinueCommand({
             client,
             putInstruction: (sessionID, key, value) => ctx.session.instructions.entry.put({ sessionID, key, value }),

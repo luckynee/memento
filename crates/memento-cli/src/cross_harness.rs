@@ -622,6 +622,14 @@ fn codex_exec(script: &str) -> (String, Value) {
     if let Some(call) = calls.iter().find(|call| is_recall_tool(call.name)) {
         return (call.name.to_string(), json!({}));
     }
+    if let Some(call) = calls.iter().find(|call| {
+        call.name == "exec_command"
+            && js_command(script, call.arguments_start)
+                .is_some_and(|command| is_recall_command(&command))
+    }) {
+        let command = js_command(script, call.arguments_start).unwrap_or_else(fallback);
+        return ("bash".to_string(), json!({"command": command}));
+    }
     if let Some(call) = calls.iter().find(|call| call.name == "exec_command") {
         let command = js_command(script, call.arguments_start).unwrap_or_else(fallback);
         return ("bash".to_string(), json!({"command": command}));
@@ -1148,6 +1156,65 @@ fn is_recall_tool(name: &str) -> bool {
         })
 }
 
+fn is_recall_command(command: &str) -> bool {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut escaped = false;
+    for character in command.chars() {
+        if escaped {
+            word.push(character);
+            escaped = false;
+        } else if character == '\\' && quote != Some('\'') {
+            escaped = true;
+        } else if let Some(delimiter) = quote {
+            if character == delimiter {
+                quote = None;
+            } else {
+                word.push(character);
+            }
+        } else if matches!(character, '\'' | '"') {
+            quote = Some(character);
+        } else if character.is_whitespace() || matches!(character, ';' | '&' | '|') {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            if matches!(character, ';' | '&' | '|' | '\n') {
+                words.push(";".to_owned());
+            }
+        } else {
+            word.push(character);
+        }
+    }
+    if quote.is_some() || escaped {
+        return false;
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words.windows(2).enumerate().any(|(index, pair)| {
+        let executable = &pair[0];
+        let is_memento = executable == "memento"
+            || executable.starts_with('/') && executable.ends_with("/memento");
+        let command_boundary = index == 0 || words[index - 1] == ";";
+        is_memento
+            && command_boundary
+            && ["search", "digest", "continue"].contains(&pair[1].as_str())
+    })
+}
+
+fn is_recall_call(tool: &ToolCall) -> bool {
+    is_recall_tool(&tool.name)
+        || matches!(
+            tool.name.as_str(),
+            "bash" | "shell" | "exec_command" | "local_shell"
+        ) && tool
+            .input
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(is_recall_command)
+}
+
 fn turn_end(items: &[IngestItem], start: usize) -> usize {
     items[start + 1..]
         .iter()
@@ -1168,9 +1235,7 @@ fn mark_recalled_items(items: &mut [IngestItem]) {
     while start < items.len() {
         let end = turn_end(items, start);
         let recalled = items[start..end].iter().any(|item| {
-            item.tool
-                .as_ref()
-                .is_some_and(|tool| is_recall_tool(&tool.name))
+            item.tool.as_ref().is_some_and(is_recall_call)
                 || item.text.to_ascii_lowercase().contains("<memento-digest")
                 || item
                     .text
@@ -5000,6 +5065,86 @@ mod tests {
         for name in ["bash", "memory_searching", "xmemory_search", "memory_note"] {
             assert!(!is_recall_tool(name), "{name}");
         }
+    }
+
+    #[test]
+    fn shell_recall_commands_match_executables_not_arguments() {
+        for command in [
+            "memento search 'past decision'",
+            "/usr/local/bin/memento digest",
+            "memento continue old-session",
+            "echo ready && memento search question",
+        ] {
+            assert!(is_recall_command(command), "{command}");
+        }
+        for command in [
+            "echo memento search",
+            "other-memento search",
+            "relative/memento search",
+            "memento note search",
+            "memento searcher",
+            "echo 'memento search'",
+        ] {
+            assert!(!is_recall_command(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn shell_recall_is_detected_in_agy_claude_and_codex_transcripts() {
+        let ts = "2026-01-01T00:00:00Z";
+        let mut agy = Transcript::default();
+        agy.agy(&json!({"type":"USER_INPUT","step_index":0,"created_at":ts,"content":"question"}));
+        agy.agy(&json!({"type":"PLANNER_RESPONSE","step_index":1,"created_at":ts,"tool_calls":[{"name":"run_command","args":{"CommandLine":"memento search question"}}]}));
+        agy.agy(
+            &json!({"type":"PLANNER_RESPONSE","step_index":2,"created_at":ts,"content":"answer"}),
+        );
+        mark_recalled_items(&mut agy.items);
+        assert!(
+            agy.items
+                .iter()
+                .any(|item| item.role == Role::Assistant && item.recalled)
+        );
+
+        let mut claude = Transcript::default();
+        claude.claude(
+            &json!({"type":"user","uuid":"u","timestamp":ts,"message":{"content":"question"}}),
+            0,
+        );
+        claude.claude(&json!({"type":"assistant","uuid":"a","timestamp":ts,"message":{"content":[{"type":"tool_use","id":"c","name":"Bash","input":{"command":"/usr/bin/memento digest"}}]}}), 1);
+        claude.claude(&json!({"type":"user","uuid":"r","timestamp":ts,"message":{"content":[{"type":"tool_result","tool_use_id":"c","content":"ok"}]}}), 2);
+        claude.claude(
+            &json!({"type":"assistant","uuid":"b","timestamp":ts,"message":{"content":"answer"}}),
+            3,
+        );
+        mark_recalled_items(&mut claude.items);
+        assert!(
+            claude
+                .items
+                .iter()
+                .any(|item| item.role == Role::Assistant && item.recalled)
+        );
+
+        let mut codex = Transcript::default();
+        codex.codex(&json!({"type":"response_item","timestamp":ts,"payload":{"type":"message","role":"user","content":"question"}}), 0);
+        codex.codex(&json!({"type":"response_item","timestamp":ts,"payload":{"type":"custom_tool_call","name":"exec","call_id":"c","input":"await tools.exec_command({cmd: 'memento continue old'});"}}), 1);
+        codex.codex(&json!({"type":"response_item","timestamp":ts,"payload":{"type":"custom_tool_call_output","call_id":"c","output":"ok"}}), 2);
+        codex.codex(&json!({"type":"response_item","timestamp":ts,"payload":{"type":"message","role":"assistant","content":"answer"}}), 3);
+        mark_recalled_items(&mut codex.items);
+        assert!(
+            codex
+                .items
+                .iter()
+                .any(|item| item.role == Role::Assistant && item.recalled)
+        );
+        let (name, input) = codex_exec(
+            "await tools.exec_command({cmd: 'pwd'}); await tools.exec_command({cmd: 'memento search question'});",
+        );
+        assert!(is_recall_call(&ToolCall {
+            name,
+            input,
+            output: None,
+            ok: true,
+        }));
     }
 
     #[test]

@@ -103,6 +103,7 @@ export function createIngestor(deps: {
 }) {
     const chains = new Map<string, Promise<void>>();
     const retries = new Map<string, Promise<void>>();
+    const recalledTurns = new Map<string, Set<string>>();
     const sessions = new Map<string, {
         registered: boolean;
         retryClaim: boolean;
@@ -248,6 +249,33 @@ export function createIngestor(deps: {
         const selection = selectNewMessages(forkContext, cursor);
         const batches = batchMessages(selection.messages);
         const recallState = applyRecall(sessionState(sessionID), batches);
+        const recalled = recalledTurns.get(sessionID);
+        if (recalled?.size) {
+            const recalledMessages = new Set<string>();
+            let currentUser: string | undefined;
+            for (const message of forkContext) {
+                if (!message || typeof message !== "object" || !("id" in message) || typeof message.id !== "string" || !("type" in message)) {
+                    continue;
+                }
+                if (message.type === "user") {
+                    currentUser = message.id;
+                } else if (message.type === "assistant" && currentUser && recalled.has(currentUser)) {
+                    recalledMessages.add(message.id);
+                }
+            }
+            for (const turn of recalled) {
+                if (turn !== currentUser) {
+                    recalled.delete(turn);
+                }
+            }
+            for (const batch of batches) {
+                for (const item of batch.items) {
+                    if (item.role === "assistant" && recalledMessages.has(messageKey(item))) {
+                        item.recalled = true;
+                    }
+                }
+            }
+        }
         const totalItems = batches.reduce((sum, batch) => sum + batch.items.length, 0);
         if (totalItems) {
             const hash = createHash("sha256").update(JSON.stringify(batches.flatMap((batch) => batch.items))).digest("hex");
@@ -337,6 +365,20 @@ export function createIngestor(deps: {
             await chains.get(sessionID);
         }
         sessions.delete(sessionID);
+        recalledTurns.delete(sessionID);
+    }
+
+    async function noteRecall(sessionID: string): Promise<void> {
+        const context = await deps.loadContext(sessionID);
+        for (const message of [...context].reverse()) {
+            if (message && typeof message === "object" && "type" in message && message.type === "user" && "id" in message && typeof message.id === "string") {
+                recalledTurns.set(sessionID, new Set([message.id]));
+                if (recalledTurns.size > 64) {
+                    recalledTurns.delete(recalledTurns.keys().next().value!);
+                }
+                return;
+            }
+        }
     }
 
     function noteInjection(sessionID: string, injectionHash: string): void {
@@ -347,5 +389,5 @@ export function createIngestor(deps: {
         }
     }
 
-    return { handleExecutionSucceeded, flush, idle, forget, markRegistered, ensureRegistered, noteInjection };
+    return { handleExecutionSucceeded, flush, idle, forget, markRegistered, ensureRegistered, noteInjection, noteRecall };
 }

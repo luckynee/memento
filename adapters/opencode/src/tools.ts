@@ -5,6 +5,7 @@ export function createMemorySearchTool(deps: {
     client: Pick<MementoClient, "search">;
     harness: string;
     project: string;
+    noteRecall?(sessionID: string): Promise<void>;
 }) {
     return {
         name: "memory_search",
@@ -34,6 +35,7 @@ export function createMemorySearchTool(deps: {
             }
             const query = value.query;
             const scope = (value.scope as SearchScope | undefined) ?? "project";
+            await deps.noteRecall?.(context.sessionID);
             try {
                 const result = await deps.client.search({
                     harness: deps.harness,

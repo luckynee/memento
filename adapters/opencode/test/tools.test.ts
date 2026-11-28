@@ -24,6 +24,18 @@ function setup() {
 }
 
 describe("memory search", () => {
+    test("records a valid tool invocation for its session before searching", async () => {
+        const events: string[] = [];
+        const tool = createMemorySearchTool({
+            client: { async search() { events.push("search"); return { hits: [] }; } },
+            harness: "h", project: "p",
+            async noteRecall(sessionID) { events.push(sessionID); },
+        });
+        await tool.execute({}, context);
+        expect(events).toEqual([]);
+        await tool.execute({ query: "q" }, context);
+        expect(events).toEqual(["s", "search"]);
+    });
     test("describes natural-language questions instead of keyword examples", () => {
         const { tool } = setup();
         expect(tool.description).toContain("full natural-language question");
