@@ -1,6 +1,21 @@
 {
     "$schema": "https://antigravity.google/schemas/v1/plugin.json",
     "name": "memento",
+    "displayName": "memento",
     "version": "0.4.0",
-    "description": "Cross-session and cross-harness memory for agy."
+    "description": "Local session memory shared with OpenCode, Claude Code and Codex: search earlier decisions and continue work from another agent's session.",
+    "logo": "assets/logo.svg",
+    "suggestedPrompts": [
+        "What did we decide earlier about this project?",
+        "Search memory for the last failing test command",
+        "Continue from my latest OpenCode session in this project"
+    ],
+    "author": {
+        "name": "luckynee",
+        "url": "https://github.com/luckynee"
+    },
+    "homepage": "https://github.com/luckynee/memento",
+    "repository": "https://github.com/luckynee/memento",
+    "license": "MIT",
+    "keywords": ["memory", "session-memory", "context", "handoff", "mcp", "coding-agents"]
 }
