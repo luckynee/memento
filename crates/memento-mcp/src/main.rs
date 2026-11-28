@@ -285,6 +285,7 @@ impl Server {
             role: Role::Assistant,
             text: args.text,
             injected: false,
+            recalled: false,
             kind_hint: match args.kind {
                 NoteKind::Decision => Some(Kind::Decision),
                 NoteKind::Constraint => Some(Kind::Constraint),

@@ -79,6 +79,7 @@ async fn qdrant_backfill_reembeds_legacy_points() {
         chunk_index: 0,
         ts: "2026-11-18T10:00:00Z".parse().unwrap(),
         tool: None,
+        recalled: false,
         path: None,
         paths: vec![],
     };
@@ -175,6 +176,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
         chunk_index: 0,
         ts: "2026-11-18T10:00:00Z".parse().unwrap(),
         tool: None,
+        recalled: false,
         path: None,
         paths: vec![],
     };
@@ -187,6 +189,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     db.execute_batch(
         "DROP INDEX segments_vector_model;
          ALTER TABLE segments DROP COLUMN vector_model;
+         ALTER TABLE segments DROP COLUMN recalled;
          PRAGMA user_version=1;",
     )
     .unwrap();
@@ -264,6 +267,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     db.execute_batch(
         "DROP INDEX segments_vector_model;
          ALTER TABLE segments DROP COLUMN vector_model;
+         ALTER TABLE segments DROP COLUMN recalled;
          PRAGMA user_version=1;",
     )
     .unwrap();
@@ -286,7 +290,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     let version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     let model: String = db
         .query_row("SELECT vector_model FROM segments", [], |row| row.get(0))
         .unwrap();
@@ -339,6 +343,7 @@ async fn sqlite_backfill_skips_changed_and_deleted_rows() {
         chunk_index: 0,
         ts: "2026-11-18T10:00:00Z".parse().unwrap(),
         tool: None,
+        recalled: false,
         path: None,
         paths: vec![],
     };
@@ -398,6 +403,7 @@ async fn sqlite_dedup_only_uses_current_model() {
         chunk_index: 0,
         ts: "2026-11-18T10:00:00Z".parse().unwrap(),
         tool: None,
+        recalled: false,
         path: None,
         paths: vec![],
     };
@@ -460,6 +466,7 @@ async fn run_test(store: &Store) -> anyhow::Result<()> {
         chunk_index: 0,
         ts: "2026-11-18T10:00:00Z".parse().unwrap(),
         tool: Some("read".into()),
+        recalled: false,
         path: None,
         paths: Vec::new(),
     };
@@ -570,6 +577,7 @@ async fn sqlite_search_completes_while_a_large_ingest_is_embedding() {
             chunk_index: 0,
             ts: "2026-11-18T10:00:00Z".parse().unwrap(),
             tool: None,
+            recalled: false,
             path: None,
             paths: Vec::new(),
         })
@@ -622,4 +630,90 @@ async fn sqlite_search_completes_while_a_large_ingest_is_embedding() {
         "search blocked for {slowest:?} during ingest"
     );
     drop(store);
+}
+
+#[tokio::test]
+async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("memento.db");
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let mut flagged = Segment {
+        id: test_id(),
+        harness: "h".into(),
+        project: "p".into(),
+        session: "s".into(),
+        kind: Kind::AssistantNote,
+        text: "restated answer".into(),
+        source_id: "flagged".into(),
+        chunk_index: 0,
+        ts: "2026-11-18T10:00:00Z".parse().unwrap(),
+        tool: None,
+        recalled: true,
+        path: None,
+        paths: vec![],
+    };
+    let plain = Segment {
+        id: uuid::Uuid::from_u128(77),
+        source_id: "plain".into(),
+        recalled: false,
+        ..flagged.clone()
+    };
+    flagged.recalled = true;
+    store
+        .upsert_segments(&[flagged.clone(), plain.clone()])
+        .await
+        .unwrap();
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "ALTER TABLE segments DROP COLUMN recalled;
+         PRAGMA user_version=2;",
+    )
+    .unwrap();
+    drop(db);
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".v2-backup");
+    let backup_db = rusqlite::Connection::open(std::path::PathBuf::from(backup)).unwrap();
+    assert_eq!(
+        backup_db
+            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        2
+    );
+    drop(backup_db);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        3
+    );
+    assert_eq!(
+        db.query_row("SELECT sum(recalled) FROM segments", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    drop(db);
+    store
+        .upsert_segments(std::slice::from_ref(&flagged))
+        .await
+        .unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT recalled FROM segments WHERE source_id='flagged'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    store.ensure_schema().await.unwrap();
 }

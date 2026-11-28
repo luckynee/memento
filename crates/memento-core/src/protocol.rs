@@ -22,6 +22,8 @@ pub struct IngestItem {
     pub text: String,
     #[serde(default)]
     pub injected: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recalled: bool,
     pub kind_hint: Option<Kind>,
     pub tool: Option<ToolCall>,
 }
@@ -347,5 +349,28 @@ mod tests {
         assert_eq!(serde_json::to_value(Scope::Global).unwrap(), "global");
         assert_eq!(serde_json::to_value(Retention::Keep).unwrap(), "keep");
         assert!(serde_json::from_str::<Role>("\"reasoning\"").is_err());
+    }
+
+    #[test]
+    fn recalled_field_is_optional_and_omitted_when_false() {
+        let without = json!({
+            "source_id": "m", "ts": "2026-11-18T10:00:00Z", "role": "assistant",
+            "text": "t", "kind_hint": null, "tool": null
+        });
+        let parsed: IngestItem = serde_json::from_value(without).unwrap();
+        assert!(!parsed.recalled);
+        assert!(
+            serde_json::to_value(&parsed)
+                .unwrap()
+                .get("recalled")
+                .is_none()
+        );
+        let with = json!({
+            "source_id": "m", "ts": "2026-11-18T10:00:00Z", "role": "assistant",
+            "text": "t", "recalled": true, "kind_hint": null, "tool": null
+        });
+        let parsed: IngestItem = serde_json::from_value(with).unwrap();
+        assert!(parsed.recalled);
+        assert_eq!(serde_json::to_value(&parsed).unwrap()["recalled"], true);
     }
 }

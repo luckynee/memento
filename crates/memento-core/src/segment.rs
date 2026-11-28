@@ -373,6 +373,7 @@ pub struct Segment {
     pub chunk_index: u32,
     pub ts: DateTime<Utc>,
     pub tool: Option<String>,
+    pub recalled: bool,
     pub path: Option<String>,
     pub paths: Vec<String>,
 }
@@ -425,6 +426,7 @@ pub fn segment_items(request: &IngestRequest, policy: &SegmentPolicy) -> Segment
                 chunk_index,
                 ts: item.ts,
                 tool: rendered.tool.clone(),
+                recalled: item.role == Role::Assistant && item.recalled,
                 path: rendered.path.clone(),
                 paths: rendered.paths.clone(),
             });
@@ -672,6 +674,7 @@ mod tests {
             role,
             text: text.into(),
             injected: false,
+            recalled: false,
             kind_hint: None,
             tool: None,
         }
@@ -1357,5 +1360,23 @@ mod tests {
         assert_eq!(outcome.segments.len(), 2);
         assert_eq!(outcome.segments[0].text, "<subagent>unclosed");
         assert_eq!(outcome.segments[1].text, "memento-other");
+    }
+
+    #[test]
+    fn recalled_flag_is_kept_for_assistant_segments_only() {
+        let mut assistant = item(Role::Assistant, "restated memory answer");
+        assistant.recalled = true;
+        let mut user = item(Role::User, "a user request");
+        user.recalled = true;
+        let outcome = run(vec![user, assistant], &SegmentPolicy::default());
+        let flags: Vec<(Kind, bool)> = outcome
+            .segments
+            .iter()
+            .map(|segment| (segment.kind, segment.recalled))
+            .collect();
+        assert_eq!(
+            flags,
+            vec![(Kind::UserRequest, false), (Kind::AssistantNote, true)]
+        );
     }
 }

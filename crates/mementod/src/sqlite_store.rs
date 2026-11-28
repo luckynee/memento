@@ -226,7 +226,7 @@ impl SqliteStore {
         let path = self.path.clone();
         self.run(move |connection| {
             let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            ensure!(version <= 2, "unsupported SQLite schema version {version}");
+            ensure!(version <= 3, "unsupported SQLite schema version {version}");
             if version == 1 {
                 if path != std::path::Path::new(":memory:") {
                     let mut backup = path.as_os_str().to_os_string();
@@ -269,9 +269,41 @@ impl SqliteStore {
                     PRAGMA user_version = 2;"
                 )).context("upgrading SQLite schema")?;
                 transaction.commit().context("committing SQLite schema upgrade")?;
+            }
+            if version == 1 || version == 2 {
+                if version == 2 && path != std::path::Path::new(":memory:") {
+                    let mut backup = path.as_os_str().to_os_string();
+                    backup.push(".v2-backup");
+                    let backup = PathBuf::from(backup);
+                    let mut temporary = backup.as_os_str().to_os_string();
+                    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+                    temporary.push(format!(".{}.{nonce}.tmp", std::process::id()));
+                    let temporary = PathBuf::from(temporary);
+                    let result = (|| -> Result<()> {
+                        let mut options = std::fs::OpenOptions::new();
+                        options.write(true).create_new(true);
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::OpenOptionsExt;
+                            options.mode(0o600);
+                        }
+                        options.open(&temporary).with_context(|| format!("creating SQLite backup {}", temporary.display()))?;
+                        connection.execute("VACUUM INTO ?1", [temporary.to_string_lossy().as_ref()])
+                            .with_context(|| format!("backing up SQLite database to {}", temporary.display()))?;
+                        std::fs::rename(&temporary, &backup).with_context(|| format!("installing SQLite backup {}", backup.display()))?;
+                        Ok(())
+                    })();
+                    let _ = std::fs::remove_file(temporary);
+                    result?;
+                }
+                let transaction = connection.transaction().context("starting SQLite v3 upgrade")?;
+                transaction
+                    .execute_batch("ALTER TABLE segments ADD COLUMN recalled INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 3;")
+                    .context("upgrading SQLite schema to v3")?;
+                transaction.commit().context("committing SQLite v3 upgrade")?;
                 return Ok(());
             }
-            if version == 2 {
+            if version == 3 {
                 return Ok(());
             }
             connection.execute_batch(
@@ -281,7 +313,7 @@ impl SqliteStore {
                     kind TEXT NOT NULL, text TEXT NOT NULL, source_id TEXT NOT NULL, chunk_index INTEGER NOT NULL,
                     ts TEXT NOT NULL, ts_seconds INTEGER NOT NULL, ts_nanos INTEGER NOT NULL,
                     tool TEXT, path TEXT, paths TEXT NOT NULL, source_role TEXT, provenance TEXT, vector BLOB NOT NULL,
-                    vector_model TEXT NOT NULL
+                    vector_model TEXT NOT NULL, recalled INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS segments_project ON segments(project);
                 CREATE INDEX IF NOT EXISTS segments_session ON segments(harness, session);
@@ -305,7 +337,7 @@ impl SqliteStore {
                 CREATE INDEX IF NOT EXISTS sessions_key ON sessions(harness, session);
                 CREATE TABLE IF NOT EXISTS continuations (id TEXT PRIMARY KEY, project TEXT NOT NULL, payload TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS continuations_project ON continuations(project);
-                PRAGMA user_version = 2;
+                PRAGMA user_version = 3;
                 COMMIT;"
             ).context("creating SQLite schema")
         }).await
@@ -968,10 +1000,10 @@ fn write_segment(
     let paths = serde_json::to_string(&segment.paths)?;
     let provenance = role.map(|_| segment.tool.as_deref().unwrap_or_default());
     connection.execute(
-        "INSERT INTO segments(id,harness,project,session,kind,text,source_id,chunk_index,ts,ts_seconds,ts_nanos,tool,path,paths,source_role,provenance,vector,vector_model)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
-        ON CONFLICT(id) DO UPDATE SET harness=excluded.harness,project=excluded.project,session=excluded.session,kind=excluded.kind,text=excluded.text,source_id=excluded.source_id,chunk_index=excluded.chunk_index,ts=excluded.ts,ts_seconds=excluded.ts_seconds,ts_nanos=excluded.ts_nanos,tool=excluded.tool,path=excluded.path,paths=excluded.paths,source_role=excluded.source_role,provenance=excluded.provenance,vector=excluded.vector,vector_model=excluded.vector_model",
-        params![segment.id.to_string(), segment.harness, segment.project, segment.session, kind_name(&segment.kind)?, segment.text, segment.source_id, segment.chunk_index, segment.ts.to_rfc3339(), segment.ts.timestamp(), segment.ts.timestamp_subsec_nanos(), segment.tool, segment.path, paths, role, provenance, vector, model_id],
+        "INSERT INTO segments(id,harness,project,session,kind,text,source_id,chunk_index,ts,ts_seconds,ts_nanos,tool,path,paths,source_role,provenance,vector,vector_model,recalled)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
+        ON CONFLICT(id) DO UPDATE SET harness=excluded.harness,project=excluded.project,session=excluded.session,kind=excluded.kind,text=excluded.text,source_id=excluded.source_id,chunk_index=excluded.chunk_index,ts=excluded.ts,ts_seconds=excluded.ts_seconds,ts_nanos=excluded.ts_nanos,tool=excluded.tool,path=excluded.path,paths=excluded.paths,source_role=excluded.source_role,provenance=excluded.provenance,vector=excluded.vector,vector_model=excluded.vector_model,recalled=excluded.recalled",
+        params![segment.id.to_string(), segment.harness, segment.project, segment.session, kind_name(&segment.kind)?, segment.text, segment.source_id, segment.chunk_index, segment.ts.to_rfc3339(), segment.ts.timestamp(), segment.ts.timestamp_subsec_nanos(), segment.tool, segment.path, paths, role, provenance, vector, model_id, segment.recalled],
     ).context("upserting SQLite segment")?;
     Ok(())
 }
@@ -979,7 +1011,7 @@ fn write_segment(
 fn load_segments(connection: &Connection, filter: &ScopeFilter) -> Result<Vec<StoredSegment>> {
     let (condition, values) = sql_filter(filter)?;
     let sql = format!(
-        "SELECT id,harness,project,session,kind,text,source_id,chunk_index,ts,tool,path,paths,source_role,provenance,vector,vector_model FROM segments WHERE {condition} ORDER BY id"
+        "SELECT id,harness,project,session,kind,text,source_id,chunk_index,ts,tool,path,paths,source_role,provenance,vector,vector_model,recalled FROM segments WHERE {condition} ORDER BY id"
     );
     let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map(params_from_iter(values), |row| {
@@ -1000,6 +1032,7 @@ fn load_segments(connection: &Connection, filter: &ScopeFilter) -> Result<Vec<St
             row.get::<_, Option<String>>(13)?,
             row.get::<_, Vec<u8>>(14)?,
             row.get::<_, String>(15)?,
+            row.get::<_, bool>(16)?,
         ))
     })?;
     rows.map(|row| {
@@ -1020,6 +1053,7 @@ fn load_segments(connection: &Connection, filter: &ScopeFilter) -> Result<Vec<St
             provenance,
             vector,
             vector_model,
+            recalled,
         ) = row?;
         ensure!(vector.len() == 384 * 4, "invalid SQLite vector length");
         Ok(StoredSegment {
@@ -1034,6 +1068,7 @@ fn load_segments(connection: &Connection, filter: &ScopeFilter) -> Result<Vec<St
                 chunk_index,
                 ts: ts.parse()?,
                 tool,
+                recalled,
                 path,
                 paths: serde_json::from_str(&paths)?,
             },
@@ -1120,6 +1155,7 @@ mod tests {
             chunk_index: 0,
             ts: timestamp.parse().unwrap(),
             tool: None,
+            recalled: false,
             path: None,
             paths: vec![],
         };
@@ -1202,6 +1238,7 @@ mod tests {
             chunk_index: chunk,
             ts: format!("2026-01-01T00:00:0{chunk}.500Z").parse().unwrap(),
             tool: None,
+            recalled: false,
             path: None,
             paths: vec![],
         };
@@ -1293,6 +1330,7 @@ mod tests {
             chunk_index: 0,
             ts: "2026-01-01T00:00:00Z".parse().unwrap(),
             tool: None,
+            recalled: false,
             path: None,
             paths: vec![],
         };
@@ -1338,6 +1376,7 @@ mod tests {
             chunk_index: 0,
             ts: "2026-01-01T00:00:00Z".parse().unwrap(),
             tool: None,
+            recalled: false,
             path: None,
             paths: vec![],
         };

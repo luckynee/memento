@@ -327,6 +327,7 @@ fn item(id: String, ts: DateTime<Utc>, role: Role, text: String, injected: bool)
         role,
         text,
         injected,
+        recalled: false,
         kind_hint: None,
         tool: None,
     }
@@ -618,6 +619,9 @@ fn js_command(source: &str, start: usize) -> Option<String> {
 fn codex_exec(script: &str) -> (String, Value) {
     let calls = js_tool_calls(script);
     let fallback = || format!("exec {}", script.chars().take(1000).collect::<String>());
+    if let Some(call) = calls.iter().find(|call| is_recall_tool(call.name)) {
+        return (call.name.to_string(), json!({}));
+    }
     if let Some(call) = calls.iter().find(|call| call.name == "exec_command") {
         let command = js_command(script, call.arguments_start).unwrap_or_else(fallback);
         return ("bash".to_string(), json!({"command": command}));
@@ -1128,7 +1132,87 @@ fn parse_transcript(path: &Path, harness: Harness, offset: u64) -> Result<Transc
         .map(|call| call.offset)
         .min()
         .unwrap_or(position);
+    mark_recalled_items(&mut parsed.items);
     Ok(parsed)
+}
+
+fn is_recall_tool(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["memory_search", "memory_digest", "memory_continue"]
+        .iter()
+        .any(|suffix| {
+            name == *suffix
+                || name.strip_suffix(suffix).is_some_and(|prefix| {
+                    prefix.ends_with("__") || prefix.ends_with('/') || prefix.ends_with('.')
+                })
+        })
+}
+
+fn turn_end(items: &[IngestItem], start: usize) -> usize {
+    items[start + 1..]
+        .iter()
+        .position(|item| item.role == Role::User && !item.injected)
+        .map_or(items.len(), |index| start + 1 + index)
+}
+
+fn mark_assistant_recalled(items: &mut [IngestItem]) {
+    for item in items {
+        if item.role == Role::Assistant {
+            item.recalled = true;
+        }
+    }
+}
+
+fn mark_recalled_items(items: &mut [IngestItem]) {
+    let mut start = 0;
+    while start < items.len() {
+        let end = turn_end(items, start);
+        let recalled = items[start..end].iter().any(|item| {
+            item.tool
+                .as_ref()
+                .is_some_and(|tool| is_recall_tool(&tool.name))
+                || item.text.to_ascii_lowercase().contains("<memento-digest")
+                || item
+                    .text
+                    .to_ascii_lowercase()
+                    .contains("<memento-continuation")
+        });
+        if recalled {
+            mark_assistant_recalled(&mut items[start..end]);
+        }
+        start = end;
+    }
+}
+
+fn injection_marker(state: &Path, harness: &str, session: &str) -> PathBuf {
+    let pending = pending_marker(state, harness, session);
+    state
+        .join("injected")
+        .join(pending.file_name().unwrap_or_default())
+}
+
+fn record_injection(state: &Path, harness: &str, session: &str) {
+    let marker = injection_marker(state, harness, session);
+    if let Some(parent) = marker.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&marker, b"");
+}
+
+fn apply_injection_marker(state: &Path, harness: &str, session: &str, items: &mut [IngestItem]) {
+    let marker = injection_marker(state, harness, session);
+    if !marker.exists() {
+        return;
+    }
+    let Some(first) = items
+        .iter()
+        .position(|item| item.role == Role::User && !item.injected)
+    else {
+        return;
+    };
+    let end = turn_end(items, first);
+    mark_assistant_recalled(&mut items[first..end]);
+    let _ = fs::remove_file(marker);
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1972,14 +2056,17 @@ fn import(
     {
         link_codex_fork(cli, client, &project, &session, fork);
     }
+    let identity_harness = args
+        .identity_harness
+        .clone()
+        .unwrap_or_else(|| args.harness.name().to_string());
+    let mut items = parsed.items;
+    apply_injection_marker(state, &identity_harness, &session, &mut items);
     let request = IngestRequest {
-        harness: args
-            .identity_harness
-            .clone()
-            .unwrap_or_else(|| args.harness.name().to_string()),
+        harness: identity_harness,
         project,
         session: session.clone(),
-        items: parsed.items,
+        items,
     };
     let response: IngestResponse = if request.items.is_empty() {
         IngestResponse {
@@ -2289,6 +2376,7 @@ fn handle_hook(
                     .as_deref()
                     .ok_or_else(|| CliError::other("claimed continuation has no digest"))?;
                 let output = continuation_output(parent_harness, &project, parent, digest);
+                record_injection(state, harness.name(), &input.session_id);
                 if matches!(harness, Harness::Agy) {
                     return Ok(Some(
                         json!({"injectSteps":[{"systemMessage":{"systemMessage":output["hookSpecificOutput"]["additionalContext"]}}]}),
@@ -2333,6 +2421,7 @@ fn handle_hook(
                         ],
                     )?;
                     let digest: DigestResponse = parse_response(&body)?;
+                    record_injection(state, harness.name(), &input.session_id);
                     return Ok(Some(continuation_output(
                         &parent.harness,
                         &project,
@@ -4879,5 +4968,101 @@ mod tests {
             fs::metadata(new).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+    fn recall_item(
+        id: &str,
+        role: Role,
+        text: &str,
+        injected: bool,
+        tool: Option<&str>,
+    ) -> IngestItem {
+        let mut built = item(id.into(), Utc::now(), role, text.into(), injected);
+        built.tool = tool.map(|name| ToolCall {
+            name: name.into(),
+            input: json!({}),
+            output: Some("ok".into()),
+            ok: true,
+        });
+        built
+    }
+
+    #[test]
+    fn recall_tool_names_match_across_harness_prefixes() {
+        for name in [
+            "memory_search",
+            "mcp__memento__memory_search",
+            "memento_memento/memory_digest",
+            "memento.memory_continue",
+            "Memory_Search",
+        ] {
+            assert!(is_recall_tool(name), "{name}");
+        }
+        for name in ["bash", "memory_searching", "xmemory_search", "memory_note"] {
+            assert!(!is_recall_tool(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn recalled_turn_marks_only_that_turns_assistant_items() {
+        let mut items = vec![
+            recall_item("u1", Role::User, "question", false, None),
+            recall_item(
+                "t1",
+                Role::Tool,
+                "",
+                false,
+                Some("mcp__memento__memory_search"),
+            ),
+            recall_item("a1", Role::Assistant, "answer from memory", false, None),
+            recall_item("u2", Role::User, "other", false, None),
+            recall_item("a2", Role::Assistant, "plain answer", false, None),
+        ];
+        mark_recalled_items(&mut items);
+        let flags: Vec<bool> = items.iter().map(|item| item.recalled).collect();
+        assert_eq!(flags, [false, false, true, false, false]);
+    }
+
+    #[test]
+    fn codex_exec_keeps_inner_recall_tool_name() {
+        let (name, _) =
+            codex_exec("const r = await tools.mcp__memento__memory_search({query: 'x'});");
+        assert_eq!(name, "mcp__memento__memory_search");
+        assert!(is_recall_tool(&name));
+        let (name, _) = codex_exec("await tools.mcp__other__thing({});");
+        assert_eq!(name, "exec");
+    }
+
+    #[test]
+    fn agy_recall_tool_marks_turn_assistant_items() {
+        let mut items = vec![
+            recall_item("u1", Role::User, "q", false, None),
+            recall_item("t1", Role::Tool, "", false, Some("memento.memory_digest")),
+            recall_item("a1", Role::Assistant, "restated", false, None),
+        ];
+        mark_recalled_items(&mut items);
+        assert!(items[2].recalled);
+        assert!(!items[0].recalled);
+    }
+
+    #[test]
+    fn injection_marker_flags_first_turn_once() {
+        let state = tempfile::tempdir().unwrap();
+        record_injection(state.path(), "claude-code", "s1");
+        let mut items = vec![
+            recall_item("m", Role::User, "meta", true, None),
+            recall_item("u1", Role::User, "first", false, None),
+            recall_item("a1", Role::Assistant, "echo", false, None),
+            recall_item("u2", Role::User, "second", false, None),
+            recall_item("a2", Role::Assistant, "fresh", false, None),
+        ];
+        apply_injection_marker(state.path(), "claude-code", "s1", &mut items);
+        let flags: Vec<bool> = items.iter().map(|item| item.recalled).collect();
+        assert_eq!(flags, [false, false, true, false, false]);
+        let mut later = vec![
+            recall_item("u3", Role::User, "third", false, None),
+            recall_item("a3", Role::Assistant, "fresh", false, None),
+        ];
+        apply_injection_marker(state.path(), "claude-code", "s1", &mut later);
+        assert!(later.iter().all(|item| !item.recalled));
     }
 }

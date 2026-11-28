@@ -1097,6 +1097,8 @@ struct SegmentPayload {
     chunk_index: u32,
     ts: chrono::DateTime<chrono::Utc>,
     tool: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    recalled: bool,
     path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     paths: Option<Vec<String>>,
@@ -1113,6 +1115,7 @@ fn segment_payload(segment: &Segment) -> Result<Payload> {
         chunk_index: segment.chunk_index,
         ts: segment.ts,
         tool: segment.tool.clone(),
+        recalled: segment.recalled,
         path: segment.path.clone(),
         paths: Some(segment.paths.clone()),
     };
@@ -1158,6 +1161,7 @@ pub(crate) fn segment_from_payload(
         chunk_index: payload.chunk_index,
         ts: payload.ts,
         tool: payload.tool,
+        recalled: payload.recalled,
         path: payload.path,
         paths,
     })
@@ -1180,6 +1184,7 @@ mod tests {
             chunk_index: 2,
             ts: "2026-11-18T10:00:00Z".parse().unwrap(),
             tool: Some("edit".into()),
+            recalled: false,
             path: Some("segment.rs".into()),
             paths: vec!["segment.rs".into(), "other.rs".into()],
         };

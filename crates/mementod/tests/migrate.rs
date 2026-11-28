@@ -106,6 +106,7 @@ async fn qdrant_migration_round_trip() -> anyhow::Result<()> {
         chunk_index: 0,
         ts: "2026-11-18T10:00:00Z".parse()?,
         tool: Some("read".into()),
+        recalled: false,
         path: Some("src/segment.rs".into()),
         paths: vec!["src/segment.rs".into()],
     };

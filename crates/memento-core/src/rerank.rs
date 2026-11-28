@@ -132,9 +132,15 @@ pub fn rerank(
             )
         })
         .collect();
+    let demote_recalled = scored.iter().any(|(_, segment)| {
+        !segment.recalled
+            && (!matches!(segment.kind, Kind::AssistantNote | Kind::Task)
+                || !is_progress_narration(&segment.text))
+    });
     scored.sort_by(|(left_score, left), (right_score, right)| {
-        right_score
-            .total_cmp(left_score)
+        (demote_recalled && left.recalled)
+            .cmp(&(demote_recalled && right.recalled))
+            .then_with(|| right_score.total_cmp(left_score))
             .then_with(|| right.ts.cmp(&left.ts))
             .then_with(|| left.source_id.cmp(&right.source_id))
             .then_with(|| left.chunk_index.cmp(&right.chunk_index))
@@ -262,6 +268,7 @@ mod tests {
                     .unwrap()
                     + Duration::hours(hours),
                 tool: None,
+                recalled: false,
                 path: None,
                 paths: Vec::new(),
             },
@@ -696,5 +703,66 @@ mod tests {
         ] {
             assert!(is_identifier(token), "{token}");
         }
+    }
+
+    fn note(source: &str, text: &str, recalled: bool, score: f32) -> Candidate {
+        let mut item = candidate(source, 0, score);
+        item.segment.kind = Kind::AssistantNote;
+        item.segment.text = text.into();
+        item.segment.recalled = recalled;
+        item
+    }
+
+    #[test]
+    fn recalled_notes_rank_below_unflagged_candidates_but_are_kept() {
+        let candidates = vec![
+            note(
+                "echo",
+                "webhook idempotency keys decision restated",
+                true,
+                1.0,
+            ),
+            note("original", "we chose webhook idempotency keys", false, 0.4),
+            candidate("seed", 0, 0.2),
+        ];
+        let hits = rerank("webhook decision", candidates, &RerankConfig::default(), 6);
+        let order: Vec<&str> = hits.iter().map(|hit| hit.text.as_str()).collect();
+        assert_eq!(order.len(), 3);
+        assert_eq!(order[2], "webhook idempotency keys decision restated");
+    }
+
+    #[test]
+    fn recalled_notes_keep_normal_order_when_nothing_else_is_ranked() {
+        let candidates = vec![
+            note("echo-a", "answer restated a", true, 1.0),
+            note("echo-b", "answer restated b", true, 0.5),
+        ];
+        let hits = rerank("answer", candidates, &RerankConfig::default(), 6);
+        assert_eq!(hits[0].text, "answer restated a");
+        assert_eq!(hits.len(), 2);
+    }
+
+    #[test]
+    fn order_is_unchanged_by_the_recalled_field_when_nothing_is_flagged() {
+        let build = || {
+            vec![
+                note("a", "alpha note", false, 0.9),
+                candidate("b", 3, 0.7),
+                note("c", "gamma note", false, 0.5),
+            ]
+        };
+        let first: Vec<_> = rerank("alpha", build(), &RerankConfig::default(), 6)
+            .into_iter()
+            .map(|hit| hit.id)
+            .collect();
+        let mut flagged_all = build();
+        for item in &mut flagged_all {
+            item.segment.recalled = true;
+        }
+        let second: Vec<_> = rerank("alpha", flagged_all, &RerankConfig::default(), 6)
+            .into_iter()
+            .map(|hit| hit.id)
+            .collect();
+        assert_eq!(first, second);
     }
 }

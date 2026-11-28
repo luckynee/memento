@@ -1058,6 +1058,7 @@ fn run_note(client: &Client, cli: &Cli, args: &NoteArgs) -> Result<(), CliError>
             role: Role::Assistant,
             text: args.text.clone(),
             injected: false,
+            recalled: false,
             kind_hint: match args.kind {
                 NoteKind::Decision => Some(Kind::Decision),
                 NoteKind::Constraint => Some(Kind::Constraint),

@@ -539,6 +539,7 @@ mod tests {
             ts: "2026-01-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap()
                 + Duration::seconds(seconds),
             tool: None,
+            recalled: false,
             path: None,
             paths: Vec::new(),
         }
