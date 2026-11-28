@@ -176,6 +176,19 @@ pub(crate) fn command_exit_header(line: &str) -> Option<&str> {
     value.trim().parse::<i64>().ok().map(|_| line)
 }
 
+fn reports_nonzero_exit(output: &str) -> bool {
+    output.lines().any(|line| {
+        command_exit_header(line).is_some_and(|header| {
+            header == "Exit status: failed"
+                || header
+                    .rsplit(|character: char| character == ':' || character.is_whitespace())
+                    .next()
+                    .and_then(|code| code.trim().parse::<i64>().ok())
+                    .is_some_and(|code| code != 0)
+        })
+    })
+}
+
 fn shell_file_paths(command: &str) -> Option<Vec<String>> {
     if command.chars().any(|character| {
         matches!(
@@ -489,18 +502,19 @@ fn render_tool(tool: &ToolCall, policy: &SegmentPolicy) -> Option<RenderedItem> 
                 paths,
             });
         }
-        let output_limit = if tool.ok {
+        let original_output = tool.output.as_deref().unwrap_or_default();
+        let succeeded = tool.ok && !reports_nonzero_exit(original_output);
+        let output_limit = if succeeded {
             policy.successful_output_max_chars
         } else {
             policy.failed_output_max_chars
         };
-        let original_output = tool.output.as_deref().unwrap_or_default();
         let mut output = tool
             .output
             .as_deref()
             .map(|output| truncate_suffix(output, output_limit))
             .unwrap_or_default();
-        if !tool.ok
+        if !succeeded
             && !output
                 .lines()
                 .any(|line| command_exit_header(line).is_some())
@@ -799,6 +813,45 @@ mod tests {
                 assert_eq!(outcome.segments[0].text, "run");
             }
         }
+    }
+
+    #[test]
+    fn completed_commands_reporting_nonzero_exit_use_failure_rendering() {
+        let policy = SegmentPolicy {
+            failed_output_max_chars: 40,
+            successful_output_max_chars: 4,
+            ..SegmentPolicy::default()
+        };
+        let reported_failure = run(
+            vec![tool_item(
+                "bash",
+                json!({"command": "run"}),
+                Some("error: missing file\nExit code: 2"),
+                true,
+            )],
+            &policy,
+        );
+        assert_eq!(
+            reported_failure.segments[0].text,
+            "run\nerror: missing file\nExit code: 2"
+        );
+        let reported_success = run(
+            vec![tool_item(
+                "bash",
+                json!({"command": "run"}),
+                Some("all good\nExit code: 0"),
+                true,
+            )],
+            &policy,
+        );
+        assert_eq!(
+            reported_success.segments[0].text,
+            "run\ne: 0...[truncated 17 chars]"
+        );
+        assert!(reports_nonzero_exit("Process exited with code 1"));
+        assert!(reports_nonzero_exit("Exit status: failed"));
+        assert!(!reports_nonzero_exit("exit code: 0\nok"));
+        assert!(!reports_nonzero_exit("no exit line"));
     }
 
     #[test]
