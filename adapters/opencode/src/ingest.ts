@@ -37,6 +37,59 @@ export function batchMessages(messages: unknown[], maxItems = INGEST_BATCH_MAX_I
     return batches;
 }
 
+const RECALL_TOOL_PATTERN = /(?:^|__|[/.])memory_(?:search|digest|continue)$/i;
+
+export function isRecallTool(name: string | undefined): boolean {
+    return RECALL_TOOL_PATTERN.test(name ?? "");
+}
+
+type RecallFlags = { turnRecalled: boolean; injectionPending: boolean };
+
+export type RecallState = {
+    turnRecalled?: boolean;
+    injectionPending?: boolean;
+    lastMessageKey?: string;
+    beforeLastMessage?: RecallFlags;
+};
+
+function messageKey(item: IngestItem): string {
+    return item.source_id.replace(/:(?:text|tool):.*$/, "");
+}
+
+export function applyRecall(
+    state: RecallState,
+    batches: { items: IngestItem[] }[],
+): RecallState & RecallFlags {
+    let current: RecallFlags = { turnRecalled: state.turnRecalled ?? false, injectionPending: state.injectionPending ?? false };
+    let lastMessageKey = state.lastMessageKey;
+    let beforeLastMessage: RecallFlags = state.beforeLastMessage ?? { ...current };
+    let first = true;
+    for (const batch of batches) {
+        for (const item of batch.items) {
+            const key = messageKey(item);
+            if (first && key === state.lastMessageKey) {
+                current = { turnRecalled: beforeLastMessage.turnRecalled, injectionPending: current.injectionPending };
+            }
+            first = false;
+            if (key !== lastMessageKey) {
+                beforeLastMessage = { ...current };
+                lastMessageKey = key;
+            }
+            if (item.role === "user") {
+                current.turnRecalled = current.injectionPending;
+                current.injectionPending = false;
+            } else if (item.role === "tool") {
+                if (isRecallTool(item.tool?.name)) {
+                    current.turnRecalled = true;
+                }
+            } else if (item.role === "assistant" && current.turnRecalled) {
+                item.recalled = true;
+            }
+        }
+    }
+    return { ...current, lastMessageKey, beforeLastMessage };
+}
+
 export function createIngestor(deps: {
     client: Pick<MementoClient, "putSession" | "ingest" | "claimContinuation">;
     storage: Storage;
@@ -54,7 +107,8 @@ export function createIngestor(deps: {
         registered: boolean;
         retryClaim: boolean;
         lastIngestHash?: string;
-    }>();
+        lastInjectionHash?: string;
+    } & RecallState>();
 
     function sessionState(sessionID: string) {
         const state = sessions.get(sessionID) ?? { registered: false, retryClaim: false };
@@ -193,6 +247,7 @@ export function createIngestor(deps: {
         });
         const selection = selectNewMessages(forkContext, cursor);
         const batches = batchMessages(selection.messages);
+        const recallState = applyRecall(sessionState(sessionID), batches);
         const totalItems = batches.reduce((sum, batch) => sum + batch.items.length, 0);
         if (totalItems) {
             const hash = createHash("sha256").update(JSON.stringify(batches.flatMap((batch) => batch.items))).digest("hex");
@@ -211,6 +266,13 @@ export function createIngestor(deps: {
                 }
             }
             sessionState(sessionID).lastIngestHash = hash;
+        }
+        const committed = sessionState(sessionID);
+        committed.turnRecalled = recallState.turnRecalled;
+        committed.lastMessageKey = recallState.lastMessageKey;
+        committed.beforeLastMessage = recallState.beforeLastMessage;
+        if (!recallState.injectionPending) {
+            committed.injectionPending = false;
         }
         if (selection.nextCursor !== undefined) {
             await deps.storage.set(`memento/ingest/${sessionID}`, selection.nextCursor);
@@ -277,5 +339,13 @@ export function createIngestor(deps: {
         sessions.delete(sessionID);
     }
 
-    return { handleExecutionSucceeded, flush, idle, forget, markRegistered, ensureRegistered };
+    function noteInjection(sessionID: string, injectionHash: string): void {
+        const state = sessionState(sessionID);
+        if (state.lastInjectionHash !== injectionHash) {
+            state.lastInjectionHash = injectionHash;
+            state.injectionPending = true;
+        }
+    }
+
+    return { handleExecutionSucceeded, flush, idle, forget, markRegistered, ensureRegistered, noteInjection };
 }

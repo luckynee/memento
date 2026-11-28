@@ -10,6 +10,7 @@ export type IngestItem = {
     kind_hint: string | null;
     tool: { name: string; input: unknown; output: string; ok: boolean } | null;
     injected?: boolean;
+    recalled?: boolean;
 };
 
 export type SessionIdentity = {

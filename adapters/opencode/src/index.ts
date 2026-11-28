@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Plugin } from "@opencode/plugin";
 import { createActivityLog, recordActivity } from "./activity-log";
 import { MementoClient } from "./client";
@@ -61,6 +62,20 @@ function injectContinuation<M extends ConversationMessage, S extends SystemText>
     const original = event.messages[userIndex];
     event.messages = [...event.messages];
     event.messages[userIndex] = cloneMessage(original, [part, ...original.content]);
+}
+
+const INJECTED_MEMORY_PATTERN = /<memento-(?:digest|continuation|parent-memory|project-primer)\b/i;
+
+export function injectedMemoryHash(event: { system: readonly unknown[]; messages: readonly { content: readonly unknown[] }[] }): string | undefined {
+    const texts: string[] = [];
+    const collect = (part: unknown) => {
+        if (part && typeof part === "object" && "text" in part && typeof part.text === "string" && INJECTED_MEMORY_PATTERN.test(part.text)) {
+            texts.push(part.text);
+        }
+    };
+    event.system.forEach(collect);
+    event.messages.forEach((message) => message.content.forEach(collect));
+    return texts.length ? createHash("sha256").update(texts.join("\n")).digest("hex") : undefined;
 }
 
 export default Plugin.define({
@@ -220,6 +235,10 @@ export default Plugin.define({
             await projectPrimer.onContext(event);
             if (continuation) {
                 injectContinuation(event, continuation);
+            }
+            const injectionHash = injectedMemoryHash(event);
+            if (injectionHash) {
+                ingestor.noteInjection(event.sessionID, injectionHash);
             }
             if (options.memoryHint) {
                 injectMemoryHint(event);

@@ -767,4 +767,44 @@ describe("batched backlog ingestion", () => {
         const batches = batchMessages([user("a"), user("b"), user("c")], 64, 1);
         expect(batches.map((batch) => batch.items.length)).toEqual([1, 1, 1]);
     });
+
+    test("flags assistant items after a recall tool across ingest steps and resets on the next user message", async () => {
+        const fake = setup();
+        const toolMessage = (id: string, name: string) => ({
+            id, type: "assistant", time: { created: 0 },
+            content: [
+                { type: "text", text: "before" },
+                { type: "tool", id: `${id}-call`, name, state: { status: "completed", input: {}, content: [{ type: "text", text: "found" }] } },
+                { type: "text", text: "after" },
+            ],
+        });
+        fake.contexts.set("s", [user("u1"), toolMessage("a1", "memento_memento/memory_search")]);
+        await fake.ingestor.flush("s");
+        fake.contexts.set("s", [user("u1"), toolMessage("a1", "memento_memento/memory_search"), assistant("a2", "step two answer")]);
+        await fake.ingestor.flush("s");
+        fake.contexts.set("s", [user("u1"), toolMessage("a1", "memento_memento/memory_search"), assistant("a2", "step two answer"), user("u2"), assistant("a3", "fresh answer")]);
+        await fake.ingestor.flush("s");
+        const flags = [...new Map(fake.ingests.flatMap((call) => call.items).filter((item) => item.role === "assistant").map((item) => [item.text, item.recalled === true] as const))];
+        expect(flags).toEqual([["before", false], ["after", true], ["step two answer", true], ["fresh answer", false]]);
+    });
+    test("flags only the first turn after a new injection and ignores repeated identical injections", async () => {
+        const fake = setup();
+        fake.ingestor.noteInjection("s", "h1");
+        fake.contexts.set("s", [user("u1"), assistant("a1", "echo")]);
+        await fake.ingestor.flush("s");
+        fake.ingestor.noteInjection("s", "h1");
+        fake.contexts.set("s", [user("u1"), assistant("a1", "echo"), user("u2"), assistant("a2", "fresh")]);
+        await fake.ingestor.flush("s");
+        fake.ingestor.noteInjection("s", "h2");
+        fake.contexts.set("s", [user("u1"), assistant("a1", "echo"), user("u2"), assistant("a2", "fresh"), user("u3"), assistant("a3", "after switch")]);
+        await fake.ingestor.flush("s");
+        const flags = [...new Map(fake.ingests.flatMap((call) => call.items).filter((item) => item.role === "assistant").map((item) => [item.text, item.recalled === true] as const))];
+        expect(flags).toEqual([["echo", true], ["fresh", false], ["after switch", true]]);
+    });
+    test("does not set the flag when no recall happened", async () => {
+        const fake = setup();
+        fake.contexts.set("s", [user("u1"), assistant("a1", "plain")]);
+        await fake.ingestor.flush("s");
+        expect(JSON.stringify(fake.ingests)).not.toContain("recalled");
+    });
 });
