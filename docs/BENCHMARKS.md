@@ -95,6 +95,13 @@ These measurements describe particular sessions and small experiments, not expec
 - **Index-time context (preceding user request, at most 300 characters, prepended for FTS and embedding only; display text unchanged):** P1 prose kinds: tuning question 22/25/.548, held-out 28/35/.505; P2 all kinds except requests: 22/25/.549, 29/33/.492; P3 P1 plus the previous assistant note: 22/23/.424, 29/36/.487. Held-out question ranks worsened for 12-17 of 40 questions; q12 and q14 stayed outside the top 50. Not adopted.
 - **Caveats:** Deletions simulate filters only approximately (whole command segments, not output-only trimming). Context used one deterministic rule set; LLM-written context (as in Anthropic's contextual retrieval) was not tested.
 
+## Cross-encoder rerank simulation (interim)
+
+- **Date and environment:** 2026-11-28; Python simulation (onnxruntime, ONNX exports) over the daemon's top-K hits from a HEAD export on the same memory copy; Intel Core i9-13950HX. Modes: `pure` (cross-encoder order within top K) and `blend` (RRF k = 60 of daemon and cross-encoder ranks). Baseline reproduced exactly (tuning question 24/26/.545, agent 40/46/.529; held-out question 32/36/.567, keyword 32/35/.617).
+- **Results (top 6 / top 12 / MRR):** `cross-encoder/ms-marco-MiniLM-L-12-v2`, K = 20, pure: tuning question 25/28/.661, agent 41/47/.598; held-out question 31/35/.622, keyword 32/33/.669. Same model, blend: tuning 26/27/.584 (no top-6 losses), held-out 32/35/.600. `ms-marco-MiniLM-L-6-v2`, K = 30, blend: tuning 25/28/.566, held-out 33/36/.613. Every configuration displaced at least two held-out targets from the top 6 (h32 and h38 in all of them; pure modes also h19 and h37), so top-6 counts stayed within -1 to +2 while MRR rose.
+- **Pending:** `BAAI/bge-reranker-base` (XLM-RoBERTa, 278M) scoring and CPU latency for all models were still running. Full tables: scratch `rerank-sim/report-interim.md`.
+- **Caveats:** MS MARCO rerankers are trained on web search, not coding-session notes; 30 + 40 single-target questions.
+
 ## Ranking experiments
 
 - **Date and environment:** 2026-11-27; `scripts/retrieval-bench.py` on SQLite builds of an export of `95b03a471497`, same 30 questions and 53 agent queries. Reference: question 24/26/0.545, agent 40/46/0.529, merged 25/27/0.600 (top 6 / top 12 / MRR).
