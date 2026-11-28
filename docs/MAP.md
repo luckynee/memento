@@ -3,6 +3,8 @@
 | Path | Purpose |
 | --- | --- |
 | `AGENTS.md` | Agent conventions |
+| `docs/GUIDE.md` | Installation, upgrades, harness setup and everyday use |
+| `CONTRIBUTING.md` | Development checks, test safety and release process |
 | `docs/DESIGN.md` | Architecture, pinned versions, HTTP API, segmentation policy, adapter contracts |
 | `crates/memento-core/src/protocol.rs` | Wire types shared by daemon, CLI, and adapters |
 | `crates/memento-core/src/segment.rs` | `SegmentPolicy` (tool sets, truncation and chunk limits) and `segment_items` |

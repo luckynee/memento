@@ -24,3 +24,6 @@ embedder, downloads the model during setup, and starts on demand for CLI, MCP,
 and OpenCode plugin requests. It exits after 30 minutes without requests by
 default. Its data is separate from the Docker Qdrant volume; run
 `memento daemon migrate` to copy Docker memories into it, then `memento daemon prune-docker` to delete the old Docker backup (not `memento remove --purge`, which also deletes native memories).
+
+When launching `mementod` directly rather than through native setup, the store
+defaults to Qdrant. Set `MEMENTO_STORE=sqlite` to use SQLite.
