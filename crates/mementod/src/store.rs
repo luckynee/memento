@@ -16,8 +16,9 @@ use qdrant_client::{
         DatetimeRange, DeletePointsBuilder, Distance, Document, DocumentBuilder, FieldType, Filter,
         Fusion, GetPointsBuilder, KeywordIndexParamsBuilder, Modifier, PointId, PointStruct,
         PrefetchQueryBuilder, Query, QueryPointsBuilder, Range, ScrollPointsBuilder,
-        SparseVectorParamsBuilder, SparseVectorsConfigBuilder, UpsertPointsBuilder, Vector,
-        VectorParamsBuilder, VectorsConfigBuilder, point_id::PointIdOptions,
+        SetPayloadPointsBuilder, SparseVectorParamsBuilder, SparseVectorsConfigBuilder,
+        UpsertPointsBuilder, Vector, VectorParamsBuilder, VectorsConfigBuilder,
+        point_id::PointIdOptions,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -159,6 +160,10 @@ impl Store {
 
     pub async fn upsert_segments(&self, segments: &[Segment]) -> Result<()> {
         dispatch!(self, upsert_segments(segments))
+    }
+
+    pub async fn mark_recalled(&self, ids: &[Uuid]) -> Result<()> {
+        dispatch!(self, mark_recalled(ids))
     }
 
     pub async fn ingest_segments(
@@ -688,6 +693,27 @@ impl QdrantStore {
             }
         }
         Ok(false)
+    }
+
+    pub async fn mark_recalled(&self, ids: &[Uuid]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let _gate = self.segment_write_gate.lock().await;
+        let payload = Payload::from(HashMap::from([(
+            "recalled".to_owned(),
+            qdrant_client::qdrant::Value::from(true),
+        )]));
+        let points: Vec<PointId> = ids.iter().map(|id| PointId::from(id.to_string())).collect();
+        self.client
+            .set_payload(
+                SetPayloadPointsBuilder::new(&self.segments_collection, payload)
+                    .points_selector(points)
+                    .wait(true),
+            )
+            .await
+            .context("marking Qdrant segments recalled")?;
+        Ok(())
     }
 
     pub async fn delete_stale_chunks(

@@ -22,11 +22,11 @@ use memento_core::{
     protocol::{
         ClaimRequest, ClaimResponse, ContinuationRecord, ContinuationRequest, DigestResponse,
         ErrorBody, ErrorDetail, ForgetRequest, ForgetResponse, ForgetScope, IngestRequest,
-        IngestResponse, ReleaseRequest, ReleaseResponse, Retention, Scope, SearchRequest,
-        SearchResponse, SessionRecord, SweepRequest, SweepResponse,
+        IngestResponse, Kind, ReleaseRequest, ReleaseResponse, Retention, Role, Scope,
+        SearchRequest, SearchResponse, SessionRecord, SweepRequest, SweepResponse,
     },
     rerank::{Candidate, RerankConfig, rerank},
-    segment::{SegmentPolicy, segment_items},
+    segment::{Segment, SegmentPolicy, segment_items},
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, oneshot};
@@ -1135,6 +1135,33 @@ async fn session_lineage(
     }))
 }
 
+fn recalled_question_ids(segments: &[Segment], recalled_at: DateTime<Utc>) -> Vec<uuid::Uuid> {
+    let earliest = recalled_at - Duration::minutes(30);
+    let latest = segments
+        .iter()
+        .filter(|segment| {
+            segment.kind == Kind::UserRequest && segment.ts >= earliest && segment.ts <= recalled_at
+        })
+        .max_by(|left, right| {
+            left.ts
+                .cmp(&right.ts)
+                .then(left.source_id.cmp(&right.source_id))
+        });
+    let Some(latest) = latest else {
+        return Vec::new();
+    };
+    let chunks: Vec<_> = segments
+        .iter()
+        .filter(|segment| {
+            segment.kind == Kind::UserRequest && segment.source_id == latest.source_id
+        })
+        .collect();
+    if !chunks.iter().any(|segment| segment.text.contains('?')) {
+        return Vec::new();
+    }
+    chunks.iter().map(|segment| segment.id).collect()
+}
+
 async fn ingest(
     State(state): State<RouterState>,
     body: Result<Json<IngestRequest>, JsonRejection>,
@@ -1240,6 +1267,27 @@ async fn ingest(
             .store
             .delete_stale_chunks(&request.harness, &request.session, source_id, count)
             .await;
+        store_result(&state, result).await?;
+    }
+    if let Some(item) = request
+        .items
+        .iter()
+        .find(|item| item.role == Role::Assistant && item.recalled)
+    {
+        let result = state
+            .app
+            .store
+            .scroll_segments(&ScopeFilter {
+                harness: Some(request.harness.clone()),
+                project: Some(request.project.clone()),
+                session: Some(request.session.clone()),
+                kinds: Some(vec![Kind::UserRequest]),
+                ..Default::default()
+            })
+            .await;
+        let stored = store_result(&state, result).await?;
+        let ids = recalled_question_ids(&stored, item.ts);
+        let result = state.app.store.mark_recalled(&ids).await;
         store_result(&state, result).await?;
     }
     Ok(Json(IngestResponse {
@@ -1597,6 +1645,42 @@ async fn stats(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recalled_question_selection_uses_window_kind_and_question_mark() {
+        let recalled_at: DateTime<Utc> = "2026-01-01T00:30:00Z".parse().unwrap();
+        let segment = Segment {
+            id: uuid::Uuid::from_u128(1),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind: Kind::UserRequest,
+            text: "What happened?".into(),
+            source_id: "q".into(),
+            chunk_index: 0,
+            ts: recalled_at - Duration::minutes(30),
+            tool: None,
+            recalled: false,
+            path: None,
+            paths: vec![],
+        };
+        assert_eq!(
+            recalled_question_ids(std::slice::from_ref(&segment), recalled_at),
+            vec![segment.id]
+        );
+        let mut non_question = segment.clone();
+        non_question.text = "A plain instruction".into();
+        assert!(recalled_question_ids(&[non_question], recalled_at).is_empty());
+        let mut old = segment.clone();
+        old.ts -= Duration::nanoseconds(1);
+        assert!(recalled_question_ids(&[old], recalled_at).is_empty());
+        let mut decision = segment.clone();
+        decision.kind = Kind::Decision;
+        assert!(recalled_question_ids(&[decision], recalled_at).is_empty());
+        let mut future = segment;
+        future.ts = recalled_at + Duration::nanoseconds(1);
+        assert!(recalled_question_ids(&[future], recalled_at).is_empty());
+    }
 
     #[tokio::test]
     async fn stale_sweep_stops_after_cancellation() {

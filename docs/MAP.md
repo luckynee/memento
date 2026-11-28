@@ -17,7 +17,7 @@
 | `crates/mementod/src/routes.rs` | HTTP routes, bearer auth, loopback-only admin shutdown, error mapping; `RouterState` (shared locks) and `run_stale_sweep`, started and joined by `main.rs` |
 | `crates/mementod/src/main.rs` | Serve lifecycle, optional exclusive lock, request activity tracking, background model backfill and foreground `reembed`, idle and graceful shutdown |
 | `crates/mementod/src/store.rs` | `Store` backend dispatch and `QdrantStore`: schema, model-marked vectors and guarded backfill, hybrid RRF, session registry and continuation slots (`list_continuations` keeps legacy project-only ids) |
-| `crates/mementod/src/sqlite_store.rs` | `SqliteStore`: versioned WAL schema (v2) with a 0600 `<db>.v1-backup` and model-marked vectors, guarded backfill (4-row background batches update a current dense cache in place, otherwise invalidate), FTS5, lazily cached dense vectors and exact cosine/RRF, scope filters, session and continuation storage |
+| `crates/mementod/src/sqlite_store.rs` | `SqliteStore`: versioned WAL schema (v3) with upgrade backups and model-marked vectors, guarded backfill (4-row background batches update a current dense cache in place, otherwise invalidate), FTS5, lazily cached dense vectors and exact cosine/RRF, scope filters, session and continuation storage |
 | `crates/mementod/src/config.rs` | Environment configuration, SQLite path and model cache defaults |
 | `crates/mementod/src/embed.rs` | `Embedder` trait, Snowflake/snowflake-arctic-embed-s Candle backend with query prefix, `FakeEmbedder` for tests |
 | `crates/mementod/src/migrate.rs` | Read-only Qdrant scroll, batched re-embedding, count verification and guarded SQLite installation |
@@ -56,7 +56,7 @@
 
 ## Memory echo flag
 
-- `IngestItem.recalled` -> `Segment.recalled` (assistant segments only) -> SQLite column `segments.recalled` (schema v3, `.v2-backup`) and Qdrant payload `recalled`. Rerank (`crates/memento-core/src/rerank.rs`) sorts recalled segments after non-recalled ones when any non-recalled, non-narration candidate exists. Details and limits in `docs/DESIGN.md` (Recalled flag).
+- `IngestItem.recalled` -> `Segment.recalled` on assistant segments; `routes.rs::recalled_question_ids` also flags the latest recent question source when a recalled assistant item arrives. `Store::mark_recalled` updates SQLite column `segments.recalled` (schema v3, `.v2-backup`) or Qdrant payload `recalled`. Rerank (`crates/memento-core/src/rerank.rs`) sorts recalled segments after non-recalled ones when any non-recalled, non-narration candidate exists. Details and heuristic limits in `docs/DESIGN.md` (Recalled flag).
 - OpenCode detection: `applyRecall` and `noteInjection` in `adapters/opencode/src/ingest.ts`, `injectedMemoryHash` in `src/index.ts`. Other harnesses: `mark_recalled_items`, `record_injection`, `apply_injection_marker` in `crates/memento-cli/src/cross_harness.rs`; injection markers live in `<state>/injected/`.
 - Verified 2026-11-29: ranking identical to HEAD on 120 queries over a 1,550-segment corpus copy when no segment is flagged (`docs/BENCHMARKS.md`). The OpenCode ingest cursor re-sends the last assistant message each step, so per-turn state must rewind to a snapshot taken before that message.
 

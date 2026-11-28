@@ -588,6 +588,32 @@ impl SqliteStore {
         Ok(counts)
     }
 
+    pub async fn mark_recalled(&self, ids: &[Uuid]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let ids = ids.to_vec();
+        self.run(move |connection| {
+            connection.invalidate_dense_cache();
+            let transaction = connection
+                .transaction()
+                .context("starting SQLite recalled update")?;
+            for id in ids {
+                transaction
+                    .execute(
+                        "UPDATE segments SET recalled=1 WHERE id=?1 AND recalled=0",
+                        [id.to_string()],
+                    )
+                    .context("marking SQLite segment recalled")?;
+            }
+            transaction
+                .commit()
+                .context("committing SQLite recalled update")?;
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn delete_stale_chunks(
         &self,
         harness: &str,

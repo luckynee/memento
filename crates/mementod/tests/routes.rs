@@ -270,6 +270,131 @@ async fn sqlite_route_workflow() {
 }
 
 #[tokio::test]
+async fn recalled_assistant_demotes_latest_question_in_window() {
+    let store = Arc::new(
+        Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let app = router(AppState {
+        store: store.clone(),
+        config: Config {
+            bind: listener.local_addr().unwrap(),
+            store: "sqlite".into(),
+            sqlite_path: Default::default(),
+            qdrant_url: String::new(),
+            token: None,
+            collection_prefix: String::new(),
+            cache_dir: None,
+            duplicate_cosine_threshold: 1.1,
+            duplicate_jaccard_threshold: 1.1,
+            stale_secs: 0,
+            stale_sweep_secs: 3600,
+            idle_exit_secs: 0,
+            lock_path: None,
+        },
+        policy: Default::default(),
+        rerank: Default::default(),
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let cases = [
+        (
+            "split",
+            json!([
+                {"source_id":"question","ts":"2026-01-01T00:00:00Z","role":"user","text":format!("{} What happened?", "detail ".repeat(200))},
+                {"source_id":"decision","ts":"2026-01-01T00:00:10Z","role":"user","kind_hint":"decision","text":"Keep this decision?"}
+            ]),
+            json!([
+                {"source_id":"answer","ts":"2026-01-01T00:01:00Z","role":"assistant","text":"answer","recalled":true}
+            ]),
+        ),
+        (
+            "plain",
+            json!([
+                {"source_id":"older","ts":"2026-01-01T00:00:00Z","role":"user","text":"An older question?"},
+                {"source_id":"plain","ts":"2026-01-01T00:01:00Z","role":"user","text":"Do the work <system-reminder>hidden?</system-reminder>"}
+            ]),
+            json!([
+                {"source_id":"answer","ts":"2026-01-01T00:02:00Z","role":"assistant","text":"answer","recalled":true}
+            ]),
+        ),
+        (
+            "same",
+            json!([
+                {"source_id":"same-question","ts":"2026-01-01T00:00:00Z","role":"user","text":"What was chosen?"},
+                {"source_id":"answer","ts":"2026-01-01T00:01:00Z","role":"assistant","text":"answer","recalled":true}
+            ]),
+            json!([]),
+        ),
+        (
+            "unflagged",
+            json!([
+                {"source_id":"unflagged-question","ts":"2026-01-01T00:00:00Z","role":"user","text":"No recall happened?"},
+                {"source_id":"answer","ts":"2026-01-01T00:01:00Z","role":"assistant","text":"answer"}
+            ]),
+            json!([]),
+        ),
+        (
+            "expired",
+            json!([
+                {"source_id":"expired-question","ts":"2026-01-01T00:00:00Z","role":"user","text":"Too old?"}
+            ]),
+            json!([
+                {"source_id":"answer","ts":"2026-01-01T00:30:01Z","role":"assistant","text":"answer","recalled":true}
+            ]),
+        ),
+    ];
+    for (session, first, second) in cases {
+        for items in [first, second] {
+            if items.as_array().unwrap().is_empty() {
+                continue;
+            }
+            let body = json!({"harness":"h","project":"p","session":session,"items":items});
+            assert_eq!(
+                request(&address, "POST", "/v1/ingest", None, &body.to_string())
+                    .await
+                    .0,
+                200
+            );
+        }
+    }
+    let segments = store.scroll_segments(&Default::default()).await.unwrap();
+    let question: Vec<_> = segments
+        .iter()
+        .filter(|s| s.source_id == "question")
+        .collect();
+    assert!(question.len() > 1);
+    assert!(question.iter().all(|s| s.recalled));
+    assert!(
+        segments
+            .iter()
+            .find(|s| s.source_id == "same-question")
+            .unwrap()
+            .recalled
+    );
+    for source in [
+        "decision",
+        "older",
+        "plain",
+        "unflagged-question",
+        "expired-question",
+    ] {
+        assert!(
+            !segments
+                .iter()
+                .find(|s| s.source_id == source)
+                .unwrap()
+                .recalled,
+            "{source}"
+        );
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn shutdown_endpoint_requires_token_and_loopback() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("shutdown.db");

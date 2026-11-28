@@ -232,3 +232,18 @@ These measurements describe particular sessions and small experiments, not expec
 
 - **Caveats:** Four queries on one scratch project with hand-set flags; no retrieval-quality benchmark was rerun. Demotion removed the echoes from the top 6 in all four queries, but for the first two queries the freed slots went to later question `user_request` rows that contain no facts, not to the original statement (only its acknowledgement note surfaced). Demotion does not fix that separate ranking weakness. Existing data is not backfilled, so old echoes remain until re-ingested.
 
+## Recall-question demotion follow-up
+
+- **Date and setup:** 2026-11-29; the same four queries and 78-segment scratch corpus above, comparing the committed assistant-echo fix with the question-flag build on separate SQLite copies. Both copies retain the six hand-flagged assistant notes from the previous evaluation; only the new copy adds question flags. The committed control is a release build and the new daemon is a debug build; ranking uses the same model and algorithm.
+- **Question flags:** `e20ff151` (R0vzPe, latest question before `bf5b50`), `ad80eff6` (rqo4kW, latest question before both `61d27e` and `a97e5e`), `78ab3335` (xK1lG5, before `b6d5e9`), `d86f4286` (B5aS3o, before `b656c1`), and `34ce1556` (agy 461e49, before `fe79cd`). Each is the latest stored user request in the same harness and session, contains `?`, and precedes the corresponding assistant note by less than 30 minutes. The two rqo4kW assistant notes share one selected question.
+- **No flags:** On separate copies of the 1,550-segment corpus, the same seeded 120 project-scope queries as the previous check returned identical ID lists for 120/120 searches; none was empty.
+- **Results:** Ranks of the seed original user request `28b06f24` and its acknowledgement `ef5a02b5`, committed fix -> question flags, using the same query order as the table above:
+
+| Query | Original request rank | Acknowledgement rank |
+|---|---|---|
+| 1 | 7 -> 2 | 6 -> 1 |
+| 2 | 7 -> 2 | 6 -> 1 |
+| 3 | 2 -> 1 | 7 -> 2 |
+| 4 | 2 -> 1 | 7 -> 2 |
+
+- **Caveats:** Four queries on one tiny corpus, flags set by hand, not an end-to-end adapter or ingest evaluation; route tests separately exercise automatic flagging. Existing data is not backfilled. The heuristic can flag an older question when the actual opening message was skipped or deduplicated and can treat a code question mark as a question. It only demotes search results, never deletes them.

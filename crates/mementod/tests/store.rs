@@ -158,6 +158,53 @@ async fn sqlite_storage_round_trip() {
 }
 
 #[tokio::test]
+async fn sqlite_mark_recalled_updates_cached_search_idempotently() {
+    let store = Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let segment = Segment {
+        id: test_id(),
+        harness: "h".into(),
+        project: "p".into(),
+        session: "s".into(),
+        kind: Kind::UserRequest,
+        text: "What was the answer?".into(),
+        source_id: "question".into(),
+        chunk_index: 0,
+        ts: "2026-11-18T10:00:00Z".parse().unwrap(),
+        tool: None,
+        recalled: false,
+        path: None,
+        paths: vec![],
+    };
+    store
+        .upsert_segments(std::slice::from_ref(&segment))
+        .await
+        .unwrap();
+    let filter = ScopeFilter::default();
+    assert!(
+        !store
+            .hybrid_candidates("answer", &filter, 50)
+            .await
+            .unwrap()[0]
+            .0
+            .recalled
+    );
+    store.mark_recalled(&[segment.id]).await.unwrap();
+    store.mark_recalled(&[segment.id]).await.unwrap();
+    assert!(store.scroll_segments(&filter).await.unwrap()[0].recalled);
+    assert!(
+        store
+            .hybrid_candidates("answer", &filter, 50)
+            .await
+            .unwrap()[0]
+            .0
+            .recalled
+    );
+}
+
+#[tokio::test]
 async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("model.db");
@@ -482,6 +529,15 @@ async fn run_test(store: &Store) -> anyhow::Result<()> {
     };
     let hits = store.hybrid_candidates("segment.rs", &all, 50).await?;
     assert!(hits.iter().any(|(segment, _)| segment.id == lexical.id));
+    store.mark_recalled(&[lexical.id]).await?;
+    store.mark_recalled(&[lexical.id]).await?;
+    assert!(
+        store
+            .scroll_segments(&all)
+            .await?
+            .iter()
+            .any(|segment| segment.id == lexical.id && segment.recalled)
+    );
     let hits = store
         .hybrid_candidates("semantic memory vector embedding", &all, 50)
         .await?;
