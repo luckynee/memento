@@ -88,6 +88,13 @@ These measurements describe particular sessions and small experiments, not expec
 - **Decision:** `memoryHint` stays opt-in. It raises calls with negligible false positives, but answers did not improve here and Luna's cache-read share fell for an unexplained reason. A second opinion (`agy`, Gemini 4 Neon) agreed.
 - **Caveats:** One run per cell; single-turn sessions with few tools understate real under-calling. Not yet checked: whether the extra searches retrieved the target, and the cause of Luna's cache-read drop.
 
+## Storage filters and index-time context
+
+- **Date and environment:** 2026-11-28; `scripts/retrieval-bench.py` on modified copies of the memory DB with daemons built from `bd27ff30ff40`-era HEAD exports; tuning (30 questions, 53 agent queries) and held-out (40 questions, 40 keyword queries) sets. Baseline: tuning question 24/26/.545, agent 40/46/.529; held-out question 32/36/.567, keyword 32/35/.617 (top 6 / top 12 / MRR). Targets were not protected.
+- **Storage filters (deleting what an ingest filter would drop):** successful commands (1,061 segments): tuning question MRR .509, held-out .590 and 33/40 top 6; all commands (1,082): same within .001; short progress narration (29 segments, all 29 manually confirmed narration): tuning .551, held-out .583, 33/40; duplicate commands by first line (243): unsafe, it merged different multi-line commands; file refs (187): tuning .531, held-out .576. No filter deleted a benchmark target; the held-out set excluded short narration targets by design.
+- **Index-time context (preceding user request, at most 300 characters, prepended for FTS and embedding only; display text unchanged):** P1 prose kinds: tuning question 22/25/.548, held-out 28/35/.505; P2 all kinds except requests: 22/25/.549, 29/33/.492; P3 P1 plus the previous assistant note: 22/23/.424, 29/36/.487. Held-out question ranks worsened for 12-17 of 40 questions; q12 and q14 stayed outside the top 50. Not adopted.
+- **Caveats:** Deletions simulate filters only approximately (whole command segments, not output-only trimming). Context used one deterministic rule set; LLM-written context (as in Anthropic's contextual retrieval) was not tested.
+
 ## Ranking experiments
 
 - **Date and environment:** 2026-11-27; `scripts/retrieval-bench.py` on SQLite builds of an export of `95b03a471497`, same 30 questions and 53 agent queries. Reference: question 24/26/0.545, agent 40/46/0.529, merged 25/27/0.600 (top 6 / top 12 / MRR).
