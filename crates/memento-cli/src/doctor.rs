@@ -62,6 +62,18 @@ fn daemon_health(cli: &Cli) -> Result<Option<Value>, CliError> {
     }
 }
 
+fn unavailable_daemon_health_line(
+    mode: crate::daemon::DaemonMode,
+    native_binary_present: bool,
+    native_stopped: bool,
+) -> &'static str {
+    if mode == crate::daemon::DaemonMode::Native && native_binary_present && native_stopped {
+        "ok: native daemon stopped; it starts on demand"
+    } else {
+        "warn: daemon unavailable or unhealthy"
+    }
+}
+
 fn embedding_health_lines(health: &Value) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(model) = health.get("embedding_model").and_then(Value::as_str) {
@@ -679,6 +691,7 @@ pub(super) fn run(cli: &Cli, args: &DoctorArgs) -> Result<(), CliError> {
     }
     let setup = receipt.get("setup").and_then(Value::as_object);
     let mode = crate::daemon::saved_mode(setup)?;
+    let mut native_binary_present = false;
     println!("ok: daemon mode {}", mode.name());
     if mode != crate::daemon::DaemonMode::Native {
         match crate::daemon::docker_memory_exists() {
@@ -694,7 +707,10 @@ pub(super) fn run(cli: &Cli, args: &DoctorArgs) -> Result<(), CliError> {
             );
         }
         match crate::daemon::native_binary() {
-            Ok(path) => println!("ok: native binary {}", path.display()),
+            Ok(path) => {
+                native_binary_present = true;
+                println!("ok: native binary {}", path.display());
+            }
             Err(error) => println!("warn: native binary: {}", error.message),
         }
         let state = crate::daemon::state_dir()?;
@@ -756,7 +772,16 @@ pub(super) fn run(cli: &Cli, args: &DoctorArgs) -> Result<(), CliError> {
                 );
             }
         }
-        Ok(_) => println!("warn: daemon unavailable or unhealthy"),
+        Ok(health) => {
+            let native_stopped = health.is_none()
+                && mode == crate::daemon::DaemonMode::Native
+                && crate::daemon::running_pid(&crate::daemon::state_dir()?.join("mementod.lock"))
+                    .is_ok_and(|pid| pid.is_none());
+            println!(
+                "{}",
+                unavailable_daemon_health_line(mode, native_binary_present, native_stopped)
+            );
+        }
         Err(error) => println!("warn: daemon health check failed: {}", error.message),
     }
     if let Some(setup) = receipt.get("setup") {
@@ -786,6 +811,36 @@ pub(super) fn run(cli: &Cli, args: &DoctorArgs) -> Result<(), CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_native_daemon_with_binary_and_no_lock_is_ok() {
+        assert_eq!(
+            unavailable_daemon_health_line(crate::daemon::DaemonMode::Native, true, true),
+            "ok: native daemon stopped; it starts on demand"
+        );
+    }
+
+    #[test]
+    fn unavailable_native_daemon_with_held_or_unknown_lock_warns() {
+        assert_eq!(
+            unavailable_daemon_health_line(crate::daemon::DaemonMode::Native, true, false),
+            "warn: daemon unavailable or unhealthy"
+        );
+    }
+
+    #[test]
+    fn unavailable_daemon_with_missing_binary_or_other_modes_warns() {
+        for (mode, binary_present) in [
+            (crate::daemon::DaemonMode::Native, false),
+            (crate::daemon::DaemonMode::Docker, true),
+            (crate::daemon::DaemonMode::External, true),
+        ] {
+            assert_eq!(
+                unavailable_daemon_health_line(mode, binary_present, true),
+                "warn: daemon unavailable or unhealthy"
+            );
+        }
+    }
 
     #[test]
     fn embedding_health_reports_model_and_positive_pending_count() {
