@@ -64,7 +64,7 @@
 
 | Path | Purpose |
 | --- | --- |
-| `crates/memento-cli/src/cross_harness.rs` | Claude Code / Codex / agy JSONL importers, cursor file, generic and native hooks, continuation, cleanup, hook and skill installation |
+| `crates/memento-cli/src/cross_harness.rs` | Claude Code / Codex / agy JSONL importers, `parse_transcript` turn-atomic cursors, `needs_claude_retry`, `wait_for_claude_turn` and `import_hook_transcript` for detached Stop imports, generic and native hooks, continuation, cleanup, hook and skill installation |
 | `crates/memento-cli/tests/fixtures/` | Synthetic Claude and Codex transcripts |
 | `crates/memento-mcp/src/main.rs` | stdio MCP server (`rmcp` 3.11): `memory_search`, `memory_digest`, `memory_continue`, `memory_note`; per-call project via `resolve_project_directory` (arg, `--project`/`MEMENTO_PROJECT_DIR`, roots, `codex_workspaces` meta, cwd) |
 | `skills/` | Harness-agnostic recall, handoff, cleanup, and harness connection skills (canonical) |

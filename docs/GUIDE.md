@@ -58,6 +58,8 @@ Use `--daemon docker` for a server or shared daemon that runs Qdrant in Docker.
 
 Native setup warms the embedding model and enables OpenCode plugin autostart. The daemon starts on demand for CLI, MCP, and configured OpenCode plugin requests and exits after 30 minutes without requests by default. To bring Docker memories over, see [Upgrading from v0.2](#upgrading-from-v02) and [deployment notes](../deploy/README.md).
 
+Native setup records its daemon URL. Automatic startup and `memento daemon up` only start the native daemon for that configured loopback HTTP origin; older receipts without a URL use `http://127.0.0.1:7377`. An unreachable different URL reports an error instead of opening the native store. Rerun setup with the intended URL to configure a custom native port.
+
 For OpenCode, setup also accepts:
 
 - `--resume on|off`: enable or disable resume compaction. By default, it triggers after more than 60 minutes idle when context is at least approximately 100,000 tokens, keeping the first post-idle request smaller.

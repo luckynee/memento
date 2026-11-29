@@ -53,6 +53,8 @@ pub struct ImportArgs {
     full: bool,
     #[arg(long, hide = true, help = "Override the ingest harness identifier")]
     identity_harness: Option<String>,
+    #[arg(skip)]
+    expected_answer: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -289,6 +291,9 @@ struct Transcript {
     items: Vec<IngestItem>,
     pending: HashMap<String, PendingCall>,
     complete_offset: u64,
+    turn_start: Option<u64>,
+    turn_has_answer: bool,
+    last_turn_answer: Option<String>,
 }
 
 struct CodexFork {
@@ -1126,10 +1131,49 @@ fn parse_transcript(path: &Path, harness: Harness, offset: u64) -> Result<Transc
                     Harness::Agy => {}
                 }
             } else {
+                let previous_len = parsed.items.len();
                 match harness {
                     Harness::ClaudeCode => parsed.claude(&record, start),
                     Harness::Codex => parsed.codex(&record, start),
                     Harness::Agy => parsed.agy(&record),
+                }
+                for item in &parsed.items[previous_len..] {
+                    if item.role == Role::User && !item.injected && !item.text.trim().is_empty() {
+                        parsed.turn_start = Some(start);
+                        parsed.turn_has_answer = false;
+                        parsed.last_turn_answer = None;
+                    } else if item.role == Role::Assistant
+                        && !item.injected
+                        && !item.text.trim().is_empty()
+                    {
+                        parsed.turn_has_answer = true;
+                        parsed.last_turn_answer = Some(item.text.clone());
+                    } else if item.role == Role::Tool {
+                        parsed.turn_has_answer = false;
+                        parsed.last_turn_answer = None;
+                    }
+                }
+                let has_tool_call = match harness {
+                    Harness::ClaudeCode => record
+                        .pointer("/message/content")
+                        .and_then(Value::as_array)
+                        .is_some_and(|blocks| {
+                            blocks.iter().any(|block| {
+                                block.get("type").and_then(Value::as_str) == Some("tool_use")
+                            })
+                        }),
+                    Harness::Codex => matches!(
+                        record.pointer("/payload/type").and_then(Value::as_str),
+                        Some("function_call" | "custom_tool_call")
+                    ),
+                    Harness::Agy => record
+                        .get("tool_calls")
+                        .and_then(Value::as_array)
+                        .is_some_and(|calls| !calls.is_empty()),
+                };
+                if has_tool_call {
+                    parsed.turn_has_answer = false;
+                    parsed.last_turn_answer = None;
                 }
             }
         }
@@ -1140,8 +1184,74 @@ fn parse_transcript(path: &Path, harness: Harness, offset: u64) -> Result<Transc
         .map(|call| call.offset)
         .min()
         .unwrap_or(position);
+    if !parsed.turn_has_answer
+        && let Some(turn_start) = parsed.turn_start
+    {
+        parsed.complete_offset = parsed.complete_offset.min(turn_start);
+    }
     mark_recalled_items(&mut parsed.items);
     Ok(parsed)
+}
+
+fn needs_claude_retry(parsed: &Transcript, expected_answer: Option<&str>) -> bool {
+    if parsed.turn_start.is_none() {
+        return expected_answer.is_some_and(|answer| !answer.trim().is_empty());
+    }
+    if !parsed.turn_has_answer {
+        return true;
+    }
+    let Some(expected) = expected_answer
+        .map(|answer| answer.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|answer| !answer.is_empty())
+    else {
+        return false;
+    };
+    let actual = parsed
+        .last_turn_answer
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    actual.is_empty() || !(actual.ends_with(&expected) || expected.ends_with(&actual))
+}
+
+fn wait_for_claude_turn(
+    args: &ImportArgs,
+    expected_answer: Option<&str>,
+    timeout: Duration,
+) -> Result<bool, CliError> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let parsed = parse_transcript(&args.transcript, Harness::ClaudeCode, 0)?;
+        if !needs_claude_retry(&parsed, expected_answer) {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(
+            Duration::from_millis(250).min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
+}
+
+fn import_hook_transcript(
+    cli: &Cli,
+    args: &ImportArgs,
+    client: &Client,
+    state: &Path,
+    expected_answer: Option<&str>,
+    timeout: Duration,
+) -> Result<IngestResponse, CliError> {
+    if matches!(args.harness, Harness::ClaudeCode)
+        && !wait_for_claude_turn(args, expected_answer, timeout)?
+    {
+        eprintln!(
+            "warning: timed out waiting for Claude Code transcript; importing available records"
+        );
+    }
+    import(cli, args, client, state)
 }
 
 fn is_recall_tool(name: &str) -> bool {
@@ -1982,6 +2092,11 @@ fn spawn_import_with_executable(
     if let Some(harness) = &args.identity_harness {
         command.arg("--identity-harness").arg(harness);
     }
+    if let Some(answer) = &args.expected_answer {
+        command.env("MEMENTO_EXPECTED_ASSISTANT_MESSAGE", answer);
+    } else {
+        command.env_remove("MEMENTO_EXPECTED_ASSISTANT_MESSAGE");
+    }
     if let Some(token) = &cli.token {
         command.env("MEMENTO_TOKEN", token);
     } else {
@@ -2126,7 +2241,9 @@ fn import(
         .clone()
         .unwrap_or_else(|| args.harness.name().to_string());
     let mut items = parsed.items;
-    apply_injection_marker(state, &identity_harness, &session, &mut items);
+    if parsed.turn_start.is_none() || parsed.turn_has_answer {
+        apply_injection_marker(state, &identity_harness, &session, &mut items);
+    }
     let request = IngestRequest {
         harness: identity_harness,
         project,
@@ -2189,6 +2306,7 @@ struct HookInput {
     source: Option<String>,
     #[serde(alias = "lastUserInput")]
     last_user_input: Option<String>,
+    last_assistant_message: Option<String>,
     agent_id: Option<String>,
     #[serde(default)]
     is_subagent: bool,
@@ -2352,6 +2470,7 @@ fn subagent_hook(
             project: input.cwd.clone(),
             full: false,
             identity_harness: None,
+            expected_answer: None,
         };
         import(cli, &args, client, state)?;
     }
@@ -2513,6 +2632,11 @@ fn handle_hook(
                 project: input.cwd.clone(),
                 full: false,
                 identity_harness: None,
+                expected_answer: if matches!(harness, Harness::ClaudeCode) {
+                    input.last_assistant_message.clone()
+                } else {
+                    None
+                },
             };
             #[cfg(unix)]
             {
@@ -3025,6 +3149,7 @@ fn generic_hook(
                     project: Some(input.cwd.clone()),
                     full: false,
                     identity_harness: Some(harness.into()),
+                    expected_answer: None,
                 };
                 let state = state_dir()?;
                 if env::var_os("MEMENTO_HOOK_SYNC").is_some_and(|value| value == "1") {
@@ -3299,7 +3424,17 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
         }
         crate::Command::HookImport(args) => {
             let state = state_dir()?;
-            let result = client(cli, false).and_then(|client| import(cli, args, &client, &state));
+            let result = (|| {
+                let expected = env::var("MEMENTO_EXPECTED_ASSISTANT_MESSAGE").ok();
+                import_hook_transcript(
+                    cli,
+                    args,
+                    &client(cli, false)?,
+                    &state,
+                    expected.as_deref(),
+                    Duration::from_secs(20),
+                )
+            })();
             if let Some(marker) = env::var_os("MEMENTO_PENDING_MARKER") {
                 let _ = fs::remove_file(marker);
             }
@@ -3574,12 +3709,7 @@ mod tests {
                 .unwrap()
                 .contains("private thought")
         );
-        assert!(
-            parse_transcript(&full, Harness::Agy, parsed.complete_offset)
-                .unwrap()
-                .items
-                .is_empty()
-        );
+        assert_eq!(parsed.complete_offset, 0);
     }
 
     #[test]
@@ -3938,6 +4068,7 @@ mod tests {
             project: Some(temp.path().to_path_buf()),
             full: false,
             identity_harness: None,
+            expected_answer: None,
         };
         import(&cli, &args, &client, temp.path()).unwrap();
         import(&cli, &args, &client, temp.path()).unwrap();
@@ -4289,7 +4420,7 @@ mod tests {
         assert_eq!(tool.output.as_deref(), Some("failed"));
         assert!(!tool.ok);
         assert_eq!(parsed.pending.len(), 1);
-        assert_eq!(parsed.complete_offset, parsed.pending["c2"].offset);
+        assert_eq!(parsed.complete_offset, parsed.turn_start.unwrap());
     }
 
     #[test]
@@ -4315,7 +4446,7 @@ mod tests {
         assert_eq!(tools[1].name, "apply_patch");
         assert_eq!(tools[1].input["input"], "*** Update File: a.rs");
         assert!(tools[1].ok);
-        assert_eq!(parsed.complete_offset, parsed.pending["c3"].offset);
+        assert_eq!(parsed.complete_offset, parsed.turn_start.unwrap());
     }
 
     #[test]
@@ -4482,10 +4613,10 @@ mod tests {
             writeln!(file, "{user}").unwrap();
             let after = parse_transcript(&path, harness, before.complete_offset).unwrap();
             assert!(after.pending.is_empty());
-            assert_eq!(after.complete_offset, fs::metadata(&path).unwrap().len());
-            assert_eq!(after.items.len(), 1);
+            assert_eq!(after.complete_offset, after.turn_start.unwrap());
+            assert_eq!(after.items.last().unwrap().text, "continue");
             let next = parse_transcript(&path, harness, after.complete_offset).unwrap();
-            assert!(next.items.is_empty());
+            assert_eq!(next.items.len(), 1);
         }
     }
 
@@ -4497,6 +4628,7 @@ mod tests {
         let state = temp.path().join("state");
         let (url, server) = mock(vec![
             r#"{"segments":3,"skipped":1}"#,
+            r#"{"segments":0,"skipped":4}"#,
             r#"{"segments":1,"skipped":0}"#,
         ]);
         let cli = cli(&url);
@@ -4507,6 +4639,7 @@ mod tests {
             project: Some(temp.path().to_path_buf()),
             full: false,
             identity_harness: None,
+            expected_answer: None,
         };
         let client = client(&cli, false).unwrap();
         let first = import(&cli, &args, &client, &state).unwrap();
@@ -4518,7 +4651,7 @@ mod tests {
         let result = r#"{"type":"user","timestamp":"2026-11-18T10:00:06Z","uuid":"u5","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c2","content":"ok"}]}}"#;
         write!(file, "{result}").unwrap();
         let interim = import(&cli, &args, &client, &state).unwrap();
-        assert_eq!((interim.segments, interim.skipped), (0, 0));
+        assert_eq!((interim.segments, interim.skipped), (0, 4));
         let cursor: BTreeMap<String, Cursor> =
             serde_json::from_slice(&fs::read(state.join("cursors.json")).unwrap()).unwrap();
         assert_eq!(cursor.values().next().unwrap().offset, first_offset);
@@ -4527,8 +4660,124 @@ mod tests {
         assert_eq!((last.segments, last.skipped), (1, 0));
         let requests = server.join().unwrap();
         assert_eq!(requests[0]["items"].as_array().unwrap().len(), 4);
-        assert_eq!(requests[1]["items"].as_array().unwrap().len(), 1);
-        assert_eq!(requests[1]["items"][0]["tool"]["output"], "ok");
+        assert_eq!(requests[1]["items"].as_array().unwrap().len(), 4);
+        assert_eq!(requests[2]["items"].as_array().unwrap().len(), 5);
+        assert_eq!(requests[2]["items"][4]["tool"]["output"], "ok");
+    }
+
+    #[test]
+    fn incomplete_turn_replays_recall_and_user_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("transcript.jsonl");
+        let user = json!({"type":"user","sessionId":"session","timestamp":"2026-11-18T10:00:00Z","uuid":"user","message":{"content":"What was decided?"}});
+        let call = json!({"type":"assistant","timestamp":"2026-11-18T10:00:01Z","uuid":"call","message":{"content":[{"type":"tool_use","id":"search","name":"memory_search","input":{}}]}});
+        let result = json!({"type":"user","timestamp":"2026-11-18T10:00:02Z","uuid":"result","message":{"content":[{"type":"tool_result","tool_use_id":"search","content":"memory"}]}});
+        fs::write(&path, format!("{user}\n{call}\n{result}\n")).unwrap();
+        let state = temp.path().join("state");
+        let (url, server) = mock(vec![
+            r#"{"segments":1,"skipped":1}"#,
+            r#"{"segments":1,"skipped":1,"duplicates":1}"#,
+        ]);
+        let cli = cli(&url);
+        let args = ImportArgs {
+            harness: Harness::ClaudeCode,
+            transcript: path.clone(),
+            session: None,
+            project: Some(temp.path().to_path_buf()),
+            full: false,
+            identity_harness: None,
+            expected_answer: None,
+        };
+        let client = client(&cli, false).unwrap();
+        import(&cli, &args, &client, &state).unwrap();
+        let cursors: BTreeMap<String, Cursor> =
+            serde_json::from_slice(&fs::read(state.join("cursors.json")).unwrap()).unwrap();
+        assert_eq!(cursors.values().next().unwrap().offset, 0);
+        let parsed = parse_transcript(&path, Harness::ClaudeCode, 0).unwrap();
+        assert!(needs_claude_retry(&parsed, Some("The decision was A.")));
+        let answer = json!({"type":"assistant","timestamp":"2026-11-18T10:00:03Z","uuid":"answer","message":{"content":[{"type":"text","text":"The decision was A."}]}});
+        writeln!(
+            OpenOptions::new().append(true).open(&path).unwrap(),
+            "{answer}"
+        )
+        .unwrap();
+        let parsed = parse_transcript(&path, Harness::ClaudeCode, 0).unwrap();
+        assert!(!needs_claude_retry(&parsed, Some("The decision was A.")));
+        assert!(needs_claude_retry(&parsed, Some("Different answer")));
+        import(&cli, &args, &client, &state).unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0]["items"][0]["source_id"], "user");
+        assert_eq!(requests[1]["items"][0]["source_id"], "user");
+        assert_eq!(requests[1]["items"][2]["source_id"], "answer");
+        assert_eq!(requests[1]["items"][2]["recalled"], true);
+    }
+
+    #[test]
+    fn claude_answer_matching_normalizes_whitespace_and_suffixes() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("transcript.jsonl");
+        let user = json!({"type":"user","timestamp":"2026-11-18T10:00:00Z","uuid":"user","message":{"content":"Question"}});
+        let answer = json!({"type":"assistant","timestamp":"2026-11-18T10:00:01Z","uuid":"answer","message":{"content":[{"type":"text","text":"Intro:  "},{"type":"text","text":"The decision\nwas A. "}]}});
+        fs::write(&path, format!("{user}\n{answer}\n")).unwrap();
+        let args = ImportArgs {
+            harness: Harness::ClaudeCode,
+            transcript: path,
+            session: Some("session".into()),
+            project: Some(temp.path().to_path_buf()),
+            full: false,
+            identity_harness: None,
+            expected_answer: None,
+        };
+        for expected in [
+            "  Intro: The decision was A.\n",
+            "The decision  was A.",
+            "Prefix Intro: The decision was A.",
+        ] {
+            assert!(
+                wait_for_claude_turn(&args, Some(expected), Duration::ZERO).unwrap(),
+                "expected immediate completion for {expected:?}"
+            );
+        }
+        assert!(!wait_for_claude_turn(&args, Some("different"), Duration::ZERO).unwrap());
+    }
+
+    #[test]
+    fn claude_timeout_imports_available_transcript() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("transcript.jsonl");
+        let user = json!({"type":"user","sessionId":"session","timestamp":"2026-11-18T10:00:00Z","uuid":"user","message":{"content":"Question"}});
+        let answer = json!({"type":"assistant","timestamp":"2026-11-18T10:00:01Z","uuid":"answer","message":{"content":[{"type":"text","text":"Available answer"}]}});
+        fs::write(&path, format!("{user}\n{answer}\n")).unwrap();
+        let (url, server) = mock(vec![r#"{"segments":2,"skipped":0}"#]);
+        let cli = cli(&url);
+        let args = ImportArgs {
+            harness: Harness::ClaudeCode,
+            transcript: path.clone(),
+            session: None,
+            project: Some(temp.path().to_path_buf()),
+            full: false,
+            identity_harness: None,
+            expected_answer: None,
+        };
+        let state = temp.path().join("state");
+        let response = import_hook_transcript(
+            &cli,
+            &args,
+            &client(&cli, false).unwrap(),
+            &state,
+            Some("different answer"),
+            Duration::from_millis(1),
+        )
+        .unwrap();
+        assert_eq!(response.segments, 2);
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0]["items"][1]["text"], "Available answer");
+        let cursors: BTreeMap<String, Cursor> =
+            serde_json::from_slice(&fs::read(state.join("cursors.json")).unwrap()).unwrap();
+        assert_eq!(
+            cursors.values().next().unwrap().offset,
+            fs::metadata(path).unwrap().len()
+        );
     }
 
     #[test]
@@ -4550,6 +4799,7 @@ mod tests {
             project: Some(temp.path().to_path_buf()),
             full: false,
             identity_harness: None,
+            expected_answer: None,
         };
         let client = client(&cli, false).unwrap();
         assert_eq!(import(&cli, &args, &client, &state).unwrap().segments, 5);
@@ -4559,9 +4809,9 @@ mod tests {
         args.full = true;
         assert_eq!(import(&cli, &args, &client, &state).unwrap().segments, 6);
         let requests = server.join().unwrap();
-        assert_eq!(requests[1]["items"][0]["tool"]["name"], "todowrite");
+        assert_eq!(requests[1]["items"][5]["tool"]["name"], "todowrite");
         assert_eq!(
-            requests[1]["items"][0]["tool"]["input"]["todos"],
+            requests[1]["items"][5]["tool"]["input"]["todos"],
             json!([{"content":"work","status":"in_progress"}])
         );
         assert_eq!(requests[2]["items"].as_array().unwrap().len(), 6);
@@ -4582,6 +4832,7 @@ mod tests {
             project: Some(temp.path().to_path_buf()),
             full: false,
             identity_harness: None,
+            expected_answer: None,
         };
         assert!(import(&cli, &args, &client(&cli, false).unwrap(), &state).is_err());
         server.join().unwrap();
@@ -4651,6 +4902,7 @@ mod tests {
             hook_event_name: "SessionStart".into(),
             source: None,
             last_user_input: None,
+            last_assistant_message: None,
             agent_id: None,
             is_subagent: false,
         };
@@ -4713,6 +4965,7 @@ mod tests {
             hook_event_name: "Stop".into(),
             source: None,
             last_user_input: None,
+            last_assistant_message: None,
             agent_id: None,
             is_subagent: false,
         };

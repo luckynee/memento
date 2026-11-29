@@ -112,6 +112,13 @@ fn detached_stop_returns_before_ingest_and_clears_marker() {
     let output = hook.wait_with_output().unwrap();
     assert!(output.status.success());
     assert_eq!(output.stdout, b"{}\n");
+    assert!(marker_exists(&marker));
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(&transcript)
+        .unwrap();
+    writeln!(file, r#"{{"type":"user","timestamp":"2026-11-18T10:00:06Z","uuid":"result","message":{{"content":[{{"type":"tool_result","tool_use_id":"c2","content":"ok"}}]}}}}"#).unwrap();
+    writeln!(file, r#"{{"type":"assistant","timestamp":"2026-11-18T10:00:07Z","uuid":"final","message":{{"content":[{{"type":"text","text":"Done."}}]}}}}"#).unwrap();
     let (marker_existed, body) = request_receiver
         .recv_timeout(Duration::from_secs(10))
         .unwrap();
