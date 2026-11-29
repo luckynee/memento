@@ -6,13 +6,16 @@
 - **Search and resources:** On a 2,639-segment corpus and an i9-13950HX, the v0.4 development build had 19.9 ms median and 35.4 ms p95 search latency for full questions, versus 11.3/16.9 ms for v0.2.2 and 15.2/20.9 ms for v0.3.3. Idle daemon RSS was 155 MB versus 221 MB and 152 MB, with another 234-300 MB for v0.2.2's Qdrant container. These were single runs. See [release speed, resources and dilution](#release-speed-resources-and-dilution).
 - **Memory size:** In the same comparison, the v0.4 development build returned the target in the top six for 111 of 130 full questions both at native size and with 25,000 public distractor segments. Those distractors were topically distant and likely understate dilution from same-project growth; 50,000 was not tested. See [release speed, resources and dilution](#release-speed-resources-and-dilution).
 - **Model switches:** In a non-randomized audit of two real OpenCode switches, first requests went from 301k to 57k and 76k to 32k tokens. See [real usage audit](#real-usage-audit).
+- **Resume after a break:** In one 91.7-minute-idle side-by-side take, native resume sent 208,145 uncached input tokens versus 25,327 total with memento; both answers were faithful. See [resume after a break](#resume-after-a-break-side-by-side).
+- **Switch side by side:** In one GPT-6 Luna-to-Haiku retake, native sent 346,803 input tokens versus 18,730 with memento; both answers were faithful. See [switch models](#switch-models-side-by-side).
+- **Digest fidelity:** In 50 answers across five models and two digests, all contained the requested facts, but 24 asserted a causal link absent from the original statement. See [digest fidelity](#digest-fidelity-across-models).
 - **Compaction:** In that audit, two manual compactions went from 376k to 80k context tokens. A separate 349k-token history produced a 26.0k-token next request with the fixed adapter versus 44.4k for the earlier control, with correct recall in both; the exact number of comparison runs was not recorded. See [real usage audit](#real-usage-audit) and [manual compaction summary size](#manual-compaction-summary-size).
 - **Recall has limits:** In a small native-versus-plugin test, both switch runs recalled five conversation decisions but missed two details found only in file contents; the native switch recalled all seven. Digests do not retain full file contents. See [native versus plugin benchmark](#native-versus-plugin-benchmark).
 - **Agents may not search:** In a single-run-per-model test, models skipped memory search on 29 of 60 memory-dependent prompts even with the revised tool description. See [spontaneous memory_search use](#spontaneous-memory_search-use).
 
 The sections below are a detailed experiment log, grouped by topic rather than strictly by date. Each entry records its setup and caveats; comparisons and token totals should not be treated as guarantees or cost estimates.
 
-These measurements describe particular sessions and small experiments, not expected savings or recall guarantees. The underlying recorded observations are in [the code map](MAP.md#verified-runtime-facts). Input-token figures are request totals where recorded, not necessarily uncached tokens; the available notes do not consistently break out cache reads, model versions, or exact sample sizes. They should not be read as cost comparisons.
+These measurements describe particular sessions and small experiments, not expected savings or recall guarantees. Some underlying observations are in [the code map](MAP.md#verified-runtime-facts). Input-token figures are request totals where recorded, not necessarily uncached tokens; the available notes do not consistently break out cache reads, model versions, or exact sample sizes. They should not be read as actual cost comparisons.
 
 ## Jev on versus off
 
@@ -215,6 +218,47 @@ These measurements describe particular sessions and small experiments, not expec
 - **Measured:** First-request input tokens, compaction model input and elapsed time where applicable, and recall. First requests on the forks did not hit the OpenAI prompt cache; 205.6k tokens were uncached in that observation.
 - **Results:** On switch, native replay used 341.6k first-request tokens with 7/7 recall versus 21.6k and 5/7 with the plugin. For same-model manual compaction, native summarization used 205.9k model input tokens and 12-14 seconds, then 11.2k first-request tokens and 5/7 recall. Memento used zero model tokens for compaction and 3.9 seconds, then 14.5k first-request tokens and 5-6/7 recall with additional `memory_search` steps. After 12 minutes idle, native resume used 206.5k uncached tokens and recalled 7/7 versus automatic memento compaction at 11.9k first-request tokens and 5/7 recall.
 - **Caveats:** Each cell had only two runs. All arms recalled the five decisions, but digest-based arms missed file-content details that full verbatim history retained. Different request totals do not by themselves establish dollar savings.
+
+## Resume after a break, side by side
+
+- **Date and environment:** 2026-11-29; OpenCode 2.x, GPT-6 Luna medium, `/tmp/acme-shop`, scratch SQLite `mementod` built from the memory-echo fix branch. The seed session was 207.8K tokens. Idle time was real, not faked.
+- **Sample and setup:** Two side-by-side takes compared native resume with memento resume compaction; an earlier single-pane take used the same seed. Numbers are first-request input tokens; idle times are rounded.
+- **Results:** At 61.9 minutes, native used 145 uncached plus 208,000 cache-read tokens, while memento used 25,323 uncached. The memento answer added an unrecorded claim that retries caused the duplicate charges. At 91.7 minutes, native used 208,145 uncached and zero cached, while memento used 23,023 uncached plus 2,304 cached, or 25,327 total; elapsed time was 5.0 versus 3.4 seconds, and both answers were faithful. The earlier single-pane take recorded 24,079 with memento at 79.9 minutes versus 208,149 without; its control idle was measured separately at 75.4 minutes.
+- **Decision:** Keep the configurable 60-minute resume threshold. The OpenAI cache was warm on this path at 61.9 minutes and cold in the observed controls at 75.4 and 91.7 minutes; see [provider cache lifetimes](#resume-threshold-and-provider-cache-lifetimes).
+- **Caveats:** Single takes on one seed and one recall prompt; idle times do not establish an exact expiry or guarantee a cache hit. The single-pane file does not give a cache breakdown.
+
+## Resume threshold and provider cache lifetimes
+
+- **Date and environment:** Research retrieved 2026-11-29, alongside the resume takes above. Provider settings, endpoints and prices may change.
+- **Sample and setup:** Compare the observed warm and cold resume requests and documented provider cache behavior; `resume.idleMinutes` remains configurable with a default of 60.
+- **Results:** [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching) documents a 30-minute default minimum lifetime for GPT-5.6 and later, an optional 12-hour minimum in the Responses API, and 0.1x input-rate reads for most models, including Luna. Entries may last longer; matching a prefix does not guarantee a cache hit. OpenAI's [standard short-context GPT-6 Luna list prices](https://developers.openai.com/api/docs/pricing) are $0.10 per million input tokens and $0.01 per million cached input tokens. [Anthropic](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) documents a five-minute default TTL, a one-hour option and a standard 0.1x read rate, with model-specific exceptions. [Claude Code](https://code.claude.com/docs/en/prompt-caching) defaults main-conversation requests to one hour within subscription plan usage and five minutes with API keys or usage credits. [Gemini](https://ai.google.dev/gemini-api/docs/caching) documents implicit caching without a published TTL. [OpenCode](https://opencode.ai/docs/models/) sends no TTL by default and supports `settings.cache.ttl`.
+- **Illustrative calculation:** Using only the 0.1x read discount, excluding cache-write charges and digest generation, compacting while the native cache is warm would use about 25.3K uncached-input-token equivalents once versus about 20.9K for native (208,000 x 0.1 + 145). After a cold miss, the observed native request was about 208K versus about 25K for memento. Assuming both resulting prefixes are fully cached and otherwise unchanged, later turns would read about 20.8K versus 2.5K equivalents each. This is not actual cost: OpenAI documents cache-write rates of 1.25x for 30-minute and 2.5x for 12-hour writes on newer models, which can add to either arm's uncached-to-cache transition; actual routing, writes, cache hits and billing were not measured by this calculation.
+- **Decision:** Keep 60 minutes as the default: under these assumptions, compacting early can be the cheaper error over subsequent turns, while waiting past expiry can require a large cold input. Fidelity, including lost details after compaction, is the important trade-off.
+- **Caveats:** The calculation assumes comparable input rates, repeated reuse and no other request changes; it is not a billing estimate, and providers and subscription plans differ.
+
+## Switch models, side by side
+
+- **Date and environment:** 2026-11-29; OpenCode 2.x, `/tmp/acme-shop`, a 207.8K-token GPT-6 Luna medium seed and scratch SQLite `mementod` built from the memory-echo fix branch.
+- **Sample and setup:** Two side-by-side first requests after switching from GPT-6 Luna to Haiku through `claude-agent`; native versus memento. The first take used old memory without decision kinds; the retake used memory re-ingested with the decision detector.
+- **Results:** First take: native 346,804 versus memento 18,716 total input tokens, 11.3 versus 4.0 seconds; the memento answer added the unrecorded claim that retries caused the duplicate charges. Retake: 346,803 versus 18,730 total input, including 341,253 versus 13,180 cache-write tokens, 6.8 versus 4.0 seconds. OpenCode counters showed 347.0K versus 18.9K; both retake answers were faithful.
+- **Decision:** Record the re-ingested retake alongside the first take, without attributing the answer change to the detector from this sample alone.
+- **Caveats:** One take per memory state and one recall prompt; models can add unsupported inferences even when the original sentence is present. Total input includes cache reads and writes and is not a cost measurement.
+
+## Digest fidelity across models
+
+- **Date and environment:** 2026-11-29; OpenCode 2.x, five models answering from old and decision-detected digests of `/tmp/acme-shop` scratch memory, using the adapter wrapper in fresh sessions.
+- **Sample and setup:** Five models x two digests x five runs = 50 answers to the same recall prompt. Both digests contained the exact original sentence, "We chose webhook idempotency keys over automatic retries because duplicate charges occurred in March." Neither contained the word "caused".
+- **Results:** All 50 answers contained every requested fact by the recorded checks, but 24/50 asserted that automatic retries caused the duplicate charges: 11/25 with the old digest and 13/25 with the new. Added-cause counts, old/new out of five each: Haiku 3/3, Sonnet 1/3, GPT-6 Luna 2/3, GPT-6.1 Terra 2/2, DeepSeek V4.1 Flash 3/2.
+- **Decision:** No product change or inference labels. The user prefers natural answers; models may reason beyond the record as with other context.
+- **Caveats:** Five runs per cell, one planted fact and one prompt; the fresh-session adapter wrapper had no recent turns. Containing all requested facts does not make the additional causal assertion supported.
+
+## Ingest decision detection
+
+- **Date and environment:** 2026-11-29; decision detector `fc6ccef31237` ("feat: detect explicit user decisions at ingest") and recall-question fix `83d579973fb5` ("fix: avoid classifying recall questions as decisions").
+- **Sample and setup:** 437 texts: 300 OpenCode user messages, 113 stored user requests and 24 previously labeled texts. A separate initially held-out set contained 1,152 Claude Code and Codex prompts; a recall probe checked 100 unflagged texts before the fix.
+- **Results:** The final rule flagged 23 of 437 texts, all judged correct, representing five distinct texts; the first commit message miscounted four. On the initially held-out set the first rule flagged 17, of which 15 were correct and two were recall-question false positives. After the fix, 20/20 flags were judged correct. The recall probe found six misses among 100 unflagged before the fix, two now caught.
+- **Decision:** Retain the conservative detector and recall-question exclusions; informal preferences remain undetected by design.
+- **Caveats:** The rule was tuned on the 437 texts, and the held-out lines informed the fix, so the final flag results are in-sample. The recall probe does not establish overall recall.
 
 ## Memory echo demotion
 
