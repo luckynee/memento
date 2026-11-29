@@ -200,6 +200,7 @@ describe("incremental ingestion", () => {
         let ingestCalls = 0;
         let successfulIngests = 0;
         const activity: ActivityEntry[] = [];
+        const errors: unknown[] = [];
         const values = new Map<string, unknown>([["memento/registered/s", true]]);
         const client = new MementoClient({
             autostart: true,
@@ -232,7 +233,7 @@ describe("incremental ingestion", () => {
             async putInstruction() {},
             harness: "opencode", project: "p",
             activity: { record(entry) { activity.push(entry); } },
-            log() {},
+            log(_message, error) { errors.push(error); },
         });
         await ingestor.handleExecutionSucceeded("s");
         expect(starts).toBe(1);
@@ -243,6 +244,10 @@ describe("incremental ingestion", () => {
         expect(ingestCalls).toBe(2);
         expect(successfulIngests).toBe(1);
         expect(values.get("memento/ingest/s")).toBe("private-text");
+        expect(errors).toEqual([]);
+        expect(activity.filter((entry) => entry.detail?.reason === "autostart_deferred")).toEqual([
+            { level: "info", event: "ingest", session: "s", project: "p", detail: { reason: "autostart_deferred" } },
+        ]);
         expect(activity.filter((entry) => entry.detail?.reason === "autostart_retry")).toEqual([
             { level: "info", event: "ingest", session: "s", project: "p", detail: { count: 1, reason: "autostart_retry" } },
         ]);
@@ -295,6 +300,7 @@ describe("incremental ingestion", () => {
         let attempts = 0;
         const values = new Map<string, unknown>([["memento/registered/s", true]]);
         const activity: ActivityEntry[] = [];
+        const errors: string[] = [];
         const client = new MementoClient({
             autostart: true,
             mementoBin: "/scratch/memento",
@@ -318,7 +324,7 @@ describe("incremental ingestion", () => {
             async putInstruction() {},
             harness: "opencode", project: "p",
             activity: { record(entry) { activity.push(entry); } },
-            log() {},
+            log(message) { errors.push(message); },
         });
         await ingestor.handleExecutionSucceeded("s");
         await Bun.sleep(30);
@@ -327,6 +333,81 @@ describe("incremental ingestion", () => {
         expect(attempts).toBe(1);
         expect(values.has("memento/ingest/s")).toBe(false);
         expect(activity.filter((entry) => entry.detail?.reason === "autostart_retry")).toHaveLength(0);
+        expect(errors).toEqual(["Failed to ingest session s: autostart failed"]);
+    });
+
+    test("new session claim waits for autostart without a warning", async () => {
+        let completeStartup!: (ready: boolean) => void;
+        const startup = new Promise<boolean>((resolve) => { completeStartup = resolve; });
+        const values = new Map<string, unknown>();
+        const errors: string[] = [];
+        let ready = false;
+        const ingestor = createIngestor({
+            client: {
+                async claimContinuation() {
+                    if (!ready) {
+                        const error = new MementoError("refused", "unavailable", undefined, true);
+                        error.startup = startup;
+                        throw error;
+                    }
+                    return { claimed: false };
+                },
+                async putSession() {},
+                async ingest() { return { segments: 1, skipped: 0 }; },
+            },
+            storage: {
+                async get(key) { return values.get(key); },
+                async set(key, value) { values.set(key, value); },
+            },
+            async loadContext() { return [user("a")]; },
+            async putInstruction() {},
+            harness: "opencode", project: "p",
+            log(message) { errors.push(message); },
+        });
+        await ingestor.handleExecutionSucceeded("s");
+        expect(errors).toEqual([]);
+        ready = true;
+        completeStartup(true);
+        await Bun.sleep(0);
+        await ingestor.idle();
+        expect(values.get("memento/ingest/s")).toBe("a");
+        expect(errors).toEqual([]);
+    });
+
+    test("failed autostart retry is logged", async () => {
+        let completeStartup!: (ready: boolean) => void;
+        const startup = new Promise<boolean>((resolve) => { completeStartup = resolve; });
+        const values = new Map<string, unknown>([["memento/registered/s", true]]);
+        const errors: string[] = [];
+        let attempts = 0;
+        const ingestor = createIngestor({
+            client: {
+                async claimContinuation() { return { claimed: false }; },
+                async putSession() {},
+                async ingest() {
+                    if (++attempts === 1) {
+                        const error = new MementoError("refused", "unavailable", undefined, true);
+                        error.startup = startup;
+                        throw error;
+                    }
+                    throw new Error("retry failed");
+                },
+            },
+            storage: {
+                async get(key) { return values.get(key); },
+                async set(key, value) { values.set(key, value); },
+            },
+            async loadContext() { return [user("a")]; },
+            async putInstruction() {},
+            harness: "opencode", project: "p",
+            log(message) { errors.push(message); },
+        });
+        await ingestor.handleExecutionSucceeded("s");
+        completeStartup(true);
+        await Bun.sleep(0);
+        await ingestor.idle();
+        expect(errors).toEqual(["Failed to retry ingest for session s"]);
+        expect(values.has("memento/ingest/s")).toBe(false);
     });
 
     test("serializes same-session events and advances empty mapped messages", async () => {

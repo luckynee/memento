@@ -185,6 +185,9 @@ export function createIngestor(deps: {
                 if (await deps.storage.get(claimKey) !== true) {
                     state.retryClaim = true;
                 }
+                if (!waitForStartup && error instanceof MementoError && error.connectionFailure && error.startup) {
+                    throw error;
+                }
                 deps.log(`Failed to claim continuation for session ${sessionID}`, error);
             }
         }
@@ -330,12 +333,20 @@ export function createIngestor(deps: {
 
     function handleExecutionSucceeded(sessionID: string): Promise<void> {
         return serialize(sessionID, () => ingestSession(sessionID, false)).catch((error: unknown) => {
-            deps.log(`Failed to ingest session ${sessionID}`, error);
-            if (!(error instanceof MementoError) || !error.connectionFailure || !error.startup || retries.has(sessionID)) {
+            if (!(error instanceof MementoError) || !error.connectionFailure || !error.startup) {
+                deps.log(`Failed to ingest session ${sessionID}`, error);
+                return;
+            }
+            recordActivity(deps.activity, { level: "info", event: "ingest", session: sessionID, project: deps.project, detail: { reason: "autostart_deferred" } });
+            if (retries.has(sessionID)) {
                 return;
             }
             const retry = error.startup.then(async (ready) => {
-                if (!ready || retries.get(sessionID) !== retry) {
+                if (retries.get(sessionID) !== retry) {
+                    return;
+                }
+                if (!ready) {
+                    deps.log(`Failed to ingest session ${sessionID}: autostart failed`, error);
                     return;
                 }
                 recordActivity(deps.activity, { level: "info", event: "ingest", session: sessionID, project: deps.project, detail: { count: 1, reason: "autostart_retry" } });
@@ -343,6 +354,10 @@ export function createIngestor(deps: {
                     await serialize(sessionID, () => ingestSession(sessionID, false));
                 } catch (retryError) {
                     deps.log(`Failed to retry ingest for session ${sessionID}`, retryError);
+                }
+            }, (startupError: unknown) => {
+                if (retries.get(sessionID) === retry) {
+                    deps.log(`Failed to ingest session ${sessionID}: autostart failed`, startupError);
                 }
             }).finally(() => {
                 if (retries.get(sessionID) === retry) {
