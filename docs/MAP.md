@@ -7,7 +7,7 @@
 | `CONTRIBUTING.md` | Development checks, test safety and release process |
 | `docs/DESIGN.md` | Architecture, pinned versions, HTTP API, segmentation policy, adapter contracts |
 | `crates/memento-core/src/protocol.rs` | Wire types shared by daemon, CLI, and adapters |
-| `crates/memento-core/src/segment.rs` | `SegmentPolicy` (tool sets, truncation and chunk limits) and `segment_items` |
+| `crates/memento-core/src/segment.rs` | `SegmentPolicy` (tool sets, truncation and chunk limits), `segment_items`, and `detect_user_kind` (conservative unhinted user decision/constraint phrase rule) |
 | `crates/memento-core/src/ids.rs` | `POINT_NAMESPACE`: changing it changes every stored point id |
 | `crates/memento-core/src/lineage.rs` | `ancestors`, `descendants`, `would_create_cycle` |
 | `crates/memento-core/src/rerank.rs` | RRF normalization + recency rerank (no wall clock); question `user_request` factor 0.6, absence-only factor 0.4, query without identifiers or flags `command` factor 0.6; identifier bonus proportional to token-boundary matches; returns at most one chunk per `(harness, session, source_id)` from a 100-candidate pool |
@@ -82,7 +82,7 @@
 - `@opencode/plugin` 2.2.5 decision `predicate` questions take `{ type, name, instructions }` only (no `criteria`).
 - Qdrant v1.20.2 self-hosted: vectorless collections accept payload-only points; sparse `bm25` with `modifier: idf` and server-side `qdrant/bm25` documents works for upsert and query. Image has bash, no curl/wget.
 - Qdrant gRPC (qdrant-client 1.20.0): payload-only points need an explicitly empty named-vector map; `vectors: None` is rejected with `Expected some vectors`.
-- Jev (the external System One decision model) was removed on 2026-11-27 after the benchmarks in `docs/BENCHMARKS.md` (about 1.3 s per search, no accuracy gain, ingest `task` labels mostly progress narration, free endpoint rate limited). Imports send `kind_hint: null`; `Decision`/`Constraint`/`Task` kinds now come only from explicit notes (`memento note`, MCP `memory_note`) and `todowrite`; segments labeled earlier keep their kinds.
+- Jev (the external System One decision model) was removed on 2026-11-27 after the benchmarks in `docs/BENCHMARKS.md` (about 1.3 s per search, no accuracy gain, ingest `task` labels mostly progress narration, free endpoint rate limited). Imports send `kind_hint: null`; a conservative ingest-time phrase rule can label user text `Decision` or `Constraint`, while explicit notes (`memento note`, MCP `memory_note`) supply hints and `todowrite` supplies `Task`. Existing segments keep their kinds unless re-ingested.
 - End-to-end verified 2026-11-18 on a standalone OpenCode server: ingest on step/execution events, switch rewrite (digest system part + tail from the cut), multi-switch snapshots, `memory_search` via Code Mode, CLI `forget`.
 - Cross-harness end-to-end verified 2026-11-19 in a throwaway repo: OpenCode S1 -> (`memento continue`) Claude Code 2.1.319 `-p` (SessionStart claim + Stop import) -> Codex 0.169.0 `exec` (SessionStart claim + async Stop import) -> agy 1.5.11 via `memento-mcp` (search + note) -> new OpenCode session (first-sight claim + project-scope search with harness attribution). Lineage 4 hops across 3 harnesses; project-scope forget removed all harnesses' data.
 - agy 1.5.12 hooks verified live 2026-11-19: `SessionStart` claimed an OpenCode handoff without MCP, and `Stop` imported the turn; both hooks fire in `agy -p` and interactive sessions. `transcriptPath` may name `.system_generated/` or `logs/transcript_full.jsonl`. MCP remains optional.

@@ -163,6 +163,155 @@ pub fn strip_default_scaffolding(text: &str) -> String {
     strip_scaffolding(text, &SegmentPolicy::default())
 }
 
+fn classification_prose(text: &str) -> String {
+    let mut prose = String::new();
+    let mut fence: Option<char> = None;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if let Some(marker) = trimmed.chars().next().filter(|c| *c == '`' || *c == '~')
+            && trimmed.chars().take_while(|c| *c == marker).count() >= 3
+        {
+            if fence == Some(marker) {
+                fence = None;
+            } else if fence.is_none() {
+                fence = Some(marker);
+            }
+            continue;
+        }
+        if fence.is_some()
+            || trimmed.starts_with('>')
+            || line.starts_with("    ")
+            || line.starts_with('\t')
+        {
+            continue;
+        }
+        let mut quote = None;
+        let mut inline_code = false;
+        for character in line.chars() {
+            if character == '`' && quote.is_none() {
+                inline_code = !inline_code;
+                prose.push(' ');
+            } else if !inline_code && matches!(character, '"' | '“' | '”') {
+                quote = if quote.is_some() {
+                    None
+                } else {
+                    Some(character)
+                };
+                prose.push(' ');
+            } else if !inline_code && quote.is_none() {
+                prose.push(character);
+            } else {
+                prose.push(' ');
+            }
+        }
+        prose.push('\n');
+    }
+    prose
+}
+
+fn detect_user_kind(text: &str) -> Option<Kind> {
+    let prose = classification_prose(text).to_lowercase();
+    if prose
+        .trim_start()
+        .starts_with("you are a subagent spawned by another session.")
+    {
+        return None;
+    }
+    let decision_prefixes = [
+        "we decided ",
+        "we chose ",
+        "we agreed ",
+        "decision:",
+        "decisions:",
+        "decisions (primary),",
+        "the user chose:",
+    ];
+    for sentence in prose.split(['.', '!', '?', '\n', ';']) {
+        let sentence = sentence.trim();
+        if sentence.is_empty()
+            || (sentence.contains("decision:") && sentence.contains("for exactly one "))
+            || sentence.starts_with("what ")
+            || sentence.starts_with("why ")
+            || sentence.starts_with("how ")
+            || sentence.starts_with("when ")
+            || sentence.starts_with("where ")
+            || sentence.starts_with("did ")
+            || sentence.starts_with("do ")
+            || sentence.starts_with("can ")
+            || sentence.starts_with("could ")
+            || sentence.starts_with("should ")
+            || sentence.starts_with("have ")
+            || sentence.starts_with("is ")
+            || sentence.starts_with("was ")
+        {
+            continue;
+        }
+        if decision_prefixes
+            .iter()
+            .any(|prefix| sentence.contains(prefix))
+            || [
+                "record these decisions",
+                "record this decision",
+                "record these agreed decisions",
+                "record this agreed decision",
+                "record these project decisions",
+                "record this project decision",
+                "record these agreed project decisions",
+                "record this agreed project decision",
+            ]
+            .iter()
+            .any(|phrase| sentence.contains(phrase))
+        {
+            return Some(Kind::Decision);
+        }
+    }
+    for sentence in prose.split(['.', '!', '?', '\n', ';']) {
+        let sentence = sentence.trim();
+        if sentence.is_empty()
+            || sentence.starts_with("what ")
+            || sentence.starts_with("why ")
+            || sentence.starts_with("how ")
+            || sentence.starts_with("when ")
+            || sentence.starts_with("where ")
+            || sentence.starts_with("did ")
+            || sentence.starts_with("do ")
+            || sentence.starts_with("can ")
+            || sentence.starts_with("could ")
+            || sentence.starts_with("should ")
+            || sentence.starts_with("is ")
+        {
+            continue;
+        }
+        if sentence.contains("must always ")
+            || sentence.contains("must never ")
+            || (sentence.contains("remember that ")
+                && (sentence.contains(" always ") || sentence.contains(" never ")))
+            || (sentence.contains("from now on")
+                && (sentence.contains(" always ") || sentence.contains(" never ")))
+        {
+            return Some(Kind::Constraint);
+        }
+        for verb in ["never modify ", "never change ", "never touch "] {
+            if let Some((_, object)) = sentence.split_once(verb) {
+                let object = object.trim();
+                if [
+                    "the legacy ",
+                    "the production ",
+                    "the public ",
+                    "the existing api",
+                    "the database schema",
+                ]
+                .iter()
+                .any(|prefix| object.starts_with(prefix))
+                {
+                    return Some(Kind::Constraint);
+                }
+            }
+        }
+    }
+    None
+}
+
 pub(crate) fn command_exit_header(line: &str) -> Option<&str> {
     let line = line.trim();
     if line == "Exit status: failed" {
@@ -445,16 +594,20 @@ struct RenderedItem {
 
 fn render_item(item: &IngestItem, policy: &SegmentPolicy) -> Option<RenderedItem> {
     match item.role {
-        Role::User => Some(RenderedItem {
-            kind: match item.kind_hint {
-                Some(kind @ (Kind::Decision | Kind::Constraint)) => kind,
-                _ => Kind::UserRequest,
-            },
-            text: strip_scaffolding(&item.text, policy),
-            tool: None,
-            path: None,
-            paths: Vec::new(),
-        }),
+        Role::User => {
+            let text = strip_scaffolding(&item.text, policy);
+            Some(RenderedItem {
+                kind: match item.kind_hint {
+                    Some(kind @ (Kind::Decision | Kind::Constraint)) => kind,
+                    Some(_) => Kind::UserRequest,
+                    None => detect_user_kind(&text).unwrap_or(Kind::UserRequest),
+                },
+                text,
+                tool: None,
+                path: None,
+                paths: Vec::new(),
+            })
+        }
         Role::Assistant => Some(RenderedItem {
             kind: match item.kind_hint {
                 Some(kind @ (Kind::Decision | Kind::Constraint | Kind::Task)) => kind,
@@ -745,6 +898,123 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn detects_explicit_user_decisions_and_constraints() {
+        let cases = [
+            (
+                "For this Flask-based checkout service, record these agreed project decisions: We chose webhook idempotency keys over automatic retries because duplicate charges occurred in March. Never modify the legacy v1 checkout API. The upcoming release codename is Lantern. Please acknowledge these decisions.",
+                Kind::Decision,
+            ),
+            (
+                "We decided to use SQLite for local storage.",
+                Kind::Decision,
+            ),
+            ("We chose Rust for the daemon.", Kind::Decision),
+            (
+                "We agreed to keep the public API backward compatible.",
+                Kind::Decision,
+            ),
+            (
+                "Decision: use a separate worker for imports.",
+                Kind::Decision,
+            ),
+            (
+                "Decisions:\n\n1. Keep re-embedding migrated rows.",
+                Kind::Decision,
+            ),
+            (
+                "Decisions (primary), implement them:\n1. Preserve backward compatibility.",
+                Kind::Decision,
+            ),
+            (
+                "The user chose: violet for the project branding.",
+                Kind::Decision,
+            ),
+            (
+                "Please record this project decision: the release is named Lantern.",
+                Kind::Decision,
+            ),
+            (
+                "Record these agreed decisions: deploy on Fridays.",
+                Kind::Decision,
+            ),
+            (
+                "Remember that the production API must always return a version header.",
+                Kind::Constraint,
+            ),
+            ("The service must never log credentials.", Kind::Constraint),
+            ("Never modify the legacy v1 checkout API.", Kind::Constraint),
+            (
+                "Never change the production database schema.",
+                Kind::Constraint,
+            ),
+            (
+                "From now on, always retain audit records.",
+                Kind::Constraint,
+            ),
+        ];
+        for (text, expected) in cases {
+            let outcome = run(vec![item(Role::User, text)], &SegmentPolicy::default());
+            assert_eq!(outcome.segments[0].kind, expected, "{text}");
+            assert_eq!(outcome.segments[0].text, text);
+        }
+    }
+
+    #[test]
+    fn ignores_task_questions_quotes_and_assistant_text() {
+        let cases = [
+            "Do not edit files or use subagents",
+            "Do not edit files or delegate",
+            "don't change anything yet",
+            "never mind",
+            "What did we decide about storage?",
+            "Why did we choose SQLite?",
+            "Did we decide to use SQLite?",
+            "Can you tell me what we agreed on?",
+            "```text\nWe decided to use SQLite.\n```",
+            "The example is `we chose SQLite`.",
+            "The transcript says \"we decided to use SQLite\".",
+            "> We decided to use SQLite",
+            "    We decided to use SQLite",
+            "<system-reminder>We decided to use SQLite.</system-reminder>Check the tests.",
+            "Never change anything yet.",
+            "Never touch those files during this task.",
+            "Please investigate the failing tests.",
+            "We discussed using SQLite.",
+            "From now on, run this test once.",
+            "Decision: lift the no-message rule for exactly one warm-up turn.",
+            "You are a subagent spawned by another session.\nThe demo says never modify the legacy API.",
+        ];
+        for text in cases {
+            let outcome = run(vec![item(Role::User, text)], &SegmentPolicy::default());
+            assert_eq!(outcome.segments[0].kind, Kind::UserRequest, "{text}");
+        }
+        let assistant = item(Role::Assistant, "We decided to use SQLite.");
+        assert_eq!(
+            run(vec![assistant], &SegmentPolicy::default()).segments[0].kind,
+            Kind::AssistantNote
+        );
+        let mut injected = item(Role::User, "We decided to use SQLite.");
+        injected.injected = true;
+        assert!(
+            run(vec![injected], &SegmentPolicy::default())
+                .segments
+                .is_empty()
+        );
+        let mut hinted = item(Role::User, "We decided to use SQLite.");
+        hinted.kind_hint = Some(Kind::Constraint);
+        assert_eq!(
+            run(vec![hinted], &SegmentPolicy::default()).segments[0].kind,
+            Kind::Constraint
+        );
+        let mut unsupported_hint = item(Role::User, "We decided to use SQLite.");
+        unsupported_hint.kind_hint = Some(Kind::Task);
+        assert_eq!(
+            run(vec![unsupported_hint], &SegmentPolicy::default()).segments[0].kind,
+            Kind::UserRequest
+        );
     }
 
     #[test]
