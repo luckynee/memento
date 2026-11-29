@@ -78,6 +78,13 @@
 
 ## Verified runtime facts
 
+- agy `--output-format json` usage is cumulative across a conversation resumed with `--conversation`; per-turn usage requires differencing or summing transcript `PLANNER_RESPONSE` usage.
+- agy transcripts live under `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`.
+- OpenCode V2 servers require HTTP Basic authentication with user `opencode` and `OPENCODE_PASSWORD`.
+- `opencode run` can remain running after a turn finishes while agent-started background jobs are alive.
+- OpenCode auto-compacted Luna sessions around 150-210k tokens in the long build; the memento adapter handled auto-compactions with its digest, with `reason: "auto"` and `metadata.source: "memento"` in compaction records.
+- OpenCode lists `claude-agent/haiku` (Haiku 5.5) with a 1,000,000-token context.
+- In agy, memento has no in-conversation switch or idle handling.
 - OpenCode v2.3.2 `context` hook: user and assistant messages carry `id` (`msg_...`); tool-result messages have no `id`. Verified with a probe plugin on a standalone server, 2026-11-18.
 - `@opencode/plugin` 2.2.5 decision `predicate` questions take `{ type, name, instructions }` only (no `criteria`).
 - Qdrant v1.20.2 self-hosted: vectorless collections accept payload-only points; sparse `bm25` with `modifier: idf` and server-side `qdrant/bm25` documents works for upsert and query. Image has bash, no curl/wget.
