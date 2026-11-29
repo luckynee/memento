@@ -1,3 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 120 120">
-    <path fill="#2f8f78" transform="translate(17 18.5)" d="M17 14h68a9 9 0 0 1 9 9v72L51 73 8 95V23a9 9 0 0 1 9-9Zm8 17v37l26-13 26 13V31H25Z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" rx="54" fill="#0d1117"/><g transform="translate(50 0)"><g fill="none" stroke="#eee9df" stroke-linecap="round" stroke-linejoin="round">
+<path stroke-width="9" d="M46 34 H154 M46 266 H154"/>
+<path stroke-width="8" d="M56 38 C55 91 69 120 95 145 Q100 150 105 145 C131 120 145 91 144 38 M56 262 C55 209 69 180 95 155 Q100 150 105 155 C131 180 145 209 144 262"/>
+<path d="M100 178 V170 M100 215 V224 M82 194 H70 M118 194 H130 M87 181 L79 173 M113 207 L121 215 M113 181 L121 173 M87 207 L79 215" stroke-width="4"/>
+<path d="M73 246 Q88 238 100 232 Q112 238 127 246" stroke-width="5"/>
+</g><g fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M69 85 C72 64 85 55 100 55 C115 55 128 64 131 85" stroke="#af87ff" stroke-width="4"/>
+<path d="M75 82 C79 67 89 62 100 62 C111 62 121 67 125 82" stroke="#eee9df" stroke-width="2.5"/>
+<circle cx="100" cy="83" r="17" fill="#08080e" stroke="#af87ff" stroke-width="3"/>
+<path d="M67 92 C81 102 119 99 133 88" stroke="#af87ff" stroke-width="6"/>
+<path d="M68 91 C81 98 119 96 132 87" stroke="#eee9df" stroke-width="3"/>
+<path d="M75 55 Q81 57 86 63 M126 55 Q120 57 115 63" stroke="#eee9df" stroke-width="2"/>
+</g><path d="M73.00 50.00 L73.60 52.40 L76.00 53.00 L73.60 53.60 L73.00 56.00 L72.40 53.60 L70.00 53.00 L72.40 52.40 Z" fill="#eee9df"/><path d="M129.00 49.00 L129.60 51.40 L132.00 52.00 L129.60 52.60 L129.00 55.00 L128.40 52.60 L126.00 52.00 L128.40 51.40 Z" fill="#eee9df"/><circle cx="100" cy="110" r="2.3" fill="#eee9df"/><circle cx="101" cy="122" r="2.3" fill="#eee9df"/><circle cx="99" cy="134" r="2.4" fill="#eee9df"/><circle cx="100" cy="146" r="2.5" fill="#eee9df"/><circle cx="100" cy="157" r="2.3" fill="#eee9df"/><circle cx="100" cy="168" r="2.2" fill="#eee9df"/>
+<circle cx="100" cy="194" r="7" fill="#eee9df"/>
+<path d="M90.00 243.50 L90.70 246.30 L93.50 247.00 L90.70 247.70 L90.00 250.50 L89.30 247.70 L86.50 247.00 L89.30 246.30 Z" fill="#eee9df"/><path d="M109.00 241.50 L109.70 244.30 L112.50 245.00 L109.70 245.70 L109.00 248.50 L108.30 245.70 L105.50 245.00 L108.30 244.30 Z" fill="#eee9df"/></g></svg>
