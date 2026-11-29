@@ -148,3 +148,64 @@ fn defaults_use_cwd_and_digest_selects_latest_active_session() {
     assert!(String::from_utf8_lossy(&stats.stdout).contains("total  3"));
     server.join().unwrap();
 }
+
+#[test]
+fn nonconfigured_url_never_starts_native_daemon() {
+    let scratch = tempfile::tempdir().unwrap();
+    let config = scratch.path().join("config/memento");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("install.json"),
+        r#"{"setup":{"daemon_mode":"native","daemon_url":"http://127.0.0.1:7377"}}"#,
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_memento"))
+            .args(["--url", &url])
+            .args(args)
+            .env("HOME", scratch.path())
+            .env("XDG_CONFIG_HOME", scratch.path().join("config"))
+            .env("XDG_STATE_HOME", scratch.path().join("state"))
+            .env("XDG_DATA_HOME", scratch.path().join("data"))
+            .env("XDG_CACHE_HOME", scratch.path().join("cache"))
+            .env(
+                "MEMENTO_DAEMON_BIN",
+                scratch.path().join("missing-mementod"),
+            )
+            .env_remove("MEMENTO_TOKEN")
+            .env_remove("MEMENTO_SQLITE_PATH")
+            .env_remove("HTTP_PROXY")
+            .env_remove("HTTPS_PROXY")
+            .env_remove("ALL_PROXY")
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["health"][..],
+        &["daemon", "ensure"][..],
+        &["daemon", "up"][..],
+        &[
+            "import",
+            "claude-code",
+            "--transcript",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/claude.jsonl"),
+            "--project",
+            env!("CARGO_MANIFEST_DIR"),
+        ][..],
+    ] {
+        let output = run(args);
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("not the configured native daemon"),
+            "{error}"
+        );
+        assert!(!error.contains("mementod binary not found"), "{error}");
+    }
+    assert!(!scratch.path().join("state/memento/mementod.lock").exists());
+    assert!(!scratch.path().join("state/memento/mementod.log").exists());
+    assert!(!scratch.path().join("data/memento/memento.db").exists());
+}

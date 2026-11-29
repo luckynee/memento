@@ -712,6 +712,13 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
         .is_ok_and(|response| response.status().is_success());
     let previous_setup = crate::daemon::current_setup()?;
     let previous_mode = crate::daemon::saved_mode(Some(&previous_setup))?;
+    if matches!(
+        &cli.command,
+        crate::Command::ReapplySetup | crate::Command::Update(_)
+    ) && previous_mode == crate::daemon::DaemonMode::Native
+    {
+        crate::daemon::require_configured_native_url(cli, &previous_setup)?;
+    }
     let daemon_mode = match args.daemon {
         Some(mode) => mode,
         None if interactive => match Select::new()
@@ -1164,6 +1171,7 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
         "skills": install_skills,
         "managed_daemon": daemon_mode == crate::daemon::DaemonMode::Docker,
         "daemon_mode": daemon_mode.name(),
+        "daemon_url": cli.url,
         "native_idle_exit_secs": crate::daemon::idle_seconds(&previous_setup),
         "opencode_plugin": if context.embedded_plugin {
             None

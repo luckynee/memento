@@ -180,8 +180,8 @@ pub(super) fn idle_seconds(setup: &Map<String, Value>) -> u64 {
         .unwrap_or(1800)
 }
 
-fn native_bind(cli: &Cli) -> Result<String, CliError> {
-    let url = reqwest::Url::parse(&cli.url)
+fn native_bind_url(value: &str) -> Result<String, CliError> {
+    let url = reqwest::Url::parse(value)
         .map_err(|error| CliError::other(format!("invalid daemon URL: {error}")))?;
     if url.scheme() != "http"
         || url.path() != "/"
@@ -213,6 +213,32 @@ fn native_bind(cli: &Cli) -> Result<String, CliError> {
     Ok(address.to_string())
 }
 
+fn native_bind(cli: &Cli) -> Result<String, CliError> {
+    native_bind_url(&cli.url)
+}
+
+fn configured_native_url(setup: &Map<String, Value>) -> Result<&str, CliError> {
+    match setup.get("daemon_url") {
+        Some(Value::String(url)) => Ok(url),
+        Some(_) => Err(CliError::other("saved daemon URL must be a string")),
+        None => Ok("http://127.0.0.1:7377"),
+    }
+}
+
+pub(super) fn require_configured_native_url(
+    cli: &Cli,
+    setup: &Map<String, Value>,
+) -> Result<(), CliError> {
+    let configured = configured_native_url(setup)?;
+    if native_bind_url(&cli.url).ok() != Some(native_bind_url(configured)?) {
+        return Err(CliError::other(format!(
+            "no memento daemon at {}; not auto-starting because it is not the configured native daemon",
+            cli.url
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn warmup() -> Result<(), CliError> {
     let binary = native_binary()?;
     eprintln!("Preparing the native embedding model (about 133 MB on first download)...");
@@ -239,6 +265,7 @@ fn native_start(
     quiet: bool,
     timeout: Duration,
 ) -> Result<(), CliError> {
+    require_configured_native_url(cli, setup)?;
     let lock = state_dir()?.join("mementod.lock");
     if health(cli)?.is_some() {
         return if running_pid(&lock)?.is_some() {
@@ -324,6 +351,9 @@ fn native_start(
 
 pub(super) fn ensure(cli: &Cli, timeout: Duration) -> Result<(), CliError> {
     let setup = current_setup()?;
+    if health(cli)?.is_none() {
+        require_configured_native_url(cli, &setup)?;
+    }
     if saved_mode(Some(&setup))? == DaemonMode::Native {
         native_start(cli, &setup, true, timeout)
     } else {
@@ -338,7 +368,7 @@ pub(super) fn ensure(cli: &Cli, timeout: Duration) -> Result<(), CliError> {
 }
 
 pub(super) fn start_native(cli: &Cli, idle: u64) -> Result<(), CliError> {
-    let setup = serde_json::json!({"native_idle_exit_secs": idle});
+    let setup = serde_json::json!({"native_idle_exit_secs": idle, "daemon_url": cli.url});
     native_start(
         cli,
         setup.as_object().unwrap(),
@@ -348,6 +378,7 @@ pub(super) fn start_native(cli: &Cli, idle: u64) -> Result<(), CliError> {
 }
 
 pub(super) fn restart_native(cli: &Cli, setup: &Map<String, Value>) -> Result<(), CliError> {
+    require_configured_native_url(cli, setup)?;
     native_down(cli)?;
     native_start(cli, setup, false, Duration::from_secs(120))
 }
@@ -1324,6 +1355,30 @@ fn migration_report_count(report: &str) -> Result<u64, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_autostart_requires_configured_origin() {
+        use clap::Parser;
+
+        let default = Map::new();
+        let configured = serde_json::json!({"daemon_url": "http://127.0.0.1:17681/"});
+        let configured = configured.as_object().unwrap();
+        let check = |url: &str, setup: &Map<String, Value>| {
+            let cli = Cli::try_parse_from(["memento", "--url", url, "health"]).unwrap();
+            require_configured_native_url(&cli, setup).is_ok()
+        };
+        assert!(check("http://127.0.0.1:7377/", &default));
+        assert!(check("http://127.0.0.1:17681", configured));
+        assert!(!check("http://127.0.0.1:17681", &default));
+        assert!(!check("http://127.0.0.2:17681", configured));
+        assert!(!check("http://localhost:17681", configured));
+        assert!(!check("https://127.0.0.1:17681", configured));
+        assert!(!check("http://127.0.0.1:17681/path", configured));
+        assert!(!check(
+            "http://127.0.0.1:7377",
+            serde_json::json!({"daemon_url": 7}).as_object().unwrap()
+        ));
+    }
 
     #[test]
     fn migration_container_arguments_are_exact() {

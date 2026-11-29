@@ -147,6 +147,11 @@ fn extract_binaries(archive: &[u8]) -> Result<Vec<(String, Vec<u8>)>, CliError> 
 fn refresh(cli: &Cli) -> Result<(), CliError> {
     let receipt = crate::receipt::read().map_err(CliError::other)?;
     if receipt.get("setup").is_some() {
+        if let Some(setup) = receipt.get("setup").and_then(serde_json::Value::as_object)
+            && crate::daemon::saved_mode(Some(setup))? == crate::daemon::DaemonMode::Native
+        {
+            crate::daemon::require_configured_native_url(cli, setup)?;
+        }
         crate::setup::reapply_saved_setup(cli)?;
         for step in crate::daemon::managed_refresh_steps(
             receipt.get("setup").and_then(serde_json::Value::as_object),
