@@ -209,6 +209,20 @@ fn classification_prose(text: &str) -> String {
     prose
 }
 
+fn is_recall_framing(text: &str) -> bool {
+    [
+        "from your memento ",
+        "from memento ",
+        "using memory",
+        "using your memory",
+        "do you remember",
+        "check memory",
+        "check your memory",
+    ]
+    .iter()
+    .any(|phrase| text.contains(phrase))
+}
+
 fn detect_user_kind(text: &str) -> Option<Kind> {
     let prose = classification_prose(text).to_lowercase();
     if prose
@@ -226,9 +240,14 @@ fn detect_user_kind(text: &str) -> Option<Kind> {
         "decisions (primary),",
         "the user chose:",
     ];
-    for sentence in prose.split(['.', '!', '?', '\n', ';']) {
-        let sentence = sentence.trim();
+    let mut recall_framing = false;
+    for part in prose.split_inclusive(['.', '!', '?', '\n', ';']) {
+        let sentence = part.trim_end_matches(['.', '!', '?', '\n', ';']).trim();
+        let question = part.ends_with('?');
+        recall_framing |= is_recall_framing(sentence);
         if sentence.is_empty()
+            || question
+            || recall_framing
             || (sentence.contains("decision:") && sentence.contains("for exactly one "))
             || sentence.starts_with("what ")
             || sentence.starts_with("why ")
@@ -244,6 +263,9 @@ fn detect_user_kind(text: &str) -> Option<Kind> {
             || sentence.starts_with("is ")
             || sentence.starts_with("was ")
         {
+            if part.ends_with(['!', '?', '\n', ';']) {
+                recall_framing = false;
+            }
             continue;
         }
         if decision_prefixes
@@ -261,8 +283,13 @@ fn detect_user_kind(text: &str) -> Option<Kind> {
             ]
             .iter()
             .any(|phrase| sentence.contains(phrase))
+            || sentence.starts_with("decision for the record:")
+            || sentence.starts_with("decision correction:")
         {
             return Some(Kind::Decision);
+        }
+        if part.ends_with(['!', '?', '\n', ';']) {
+            recall_framing = false;
         }
     }
     for sentence in prose.split(['.', '!', '?', '\n', ';']) {
@@ -921,6 +948,22 @@ mod tests {
                 Kind::Decision,
             ),
             (
+                "Decision for the record: we choose Kafka over Pulsar.",
+                Kind::Decision,
+            ),
+            (
+                "Decision correction: use seven attempts instead of six.",
+                Kind::Decision,
+            ),
+            (
+                "We decided to use SQLite. What should we test next?",
+                Kind::Decision,
+            ),
+            (
+                "Decision: keep the public API stable. Can you check the tests?",
+                Kind::Decision,
+            ),
+            (
                 "Decisions:\n\n1. Keep re-embedding migrated rows.",
                 Kind::Decision,
             ),
@@ -973,6 +1016,14 @@ mod tests {
             "Why did we choose SQLite?",
             "Did we decide to use SQLite?",
             "Can you tell me what we agreed on?",
+            "From your memento memory: the release 4.2.0 checklist and which queue we chose.",
+            "From your memento context: the version 4.2.0 release and which queue we chose.",
+            "From your memento, which event bus did we choose?",
+            "Using memory, what did we decide about storage?",
+            "Do you remember which language we chose?",
+            "Check memory for what we decided about the API.",
+            "Please tell me which language we chose?",
+            "What was the decision: retry or fail?",
             "```text\nWe decided to use SQLite.\n```",
             "The example is `we chose SQLite`.",
             "The transcript says \"we decided to use SQLite\".",
@@ -1015,6 +1066,18 @@ mod tests {
             run(vec![unsupported_hint], &SegmentPolicy::default()).segments[0].kind,
             Kind::UserRequest
         );
+    }
+
+    #[test]
+    fn question_veto_is_scoped_to_the_matching_sentence() {
+        for text in [
+            "From your memento memory, which queue did we choose? We decided to use SQLite.",
+            "Using memory, what did we decide? Decision: retain the public API.",
+            "We chose SQLite. From your memento, which queue did we choose?",
+        ] {
+            let outcome = run(vec![item(Role::User, text)], &SegmentPolicy::default());
+            assert_eq!(outcome.segments[0].kind, Kind::Decision, "{text}");
+        }
     }
 
     #[test]
