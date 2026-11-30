@@ -10,6 +10,7 @@
 - **Switch side by side:** In one GPT-6 Luna-to-Haiku retake, native sent 346,803 input tokens versus 18,730 with memento; both answers were faithful. See [switch models](#switch-models-side-by-side).
 - **Digest fidelity:** In 50 answers across five models and two digests, all contained the requested facts, but 24 asserted a causal link absent from the original statement. See [digest fidelity](#digest-fidelity-across-models).
 - **Real build, short:** Three builds per arm showed broadly comparable quality and estimated cost on short sessions; step counts varied. See [real build, short](#real-build-short-shipboard).
+- **Plain short sessions:** With no compaction, switch, break or hand-off, three builds per arm used 2.82M versus 2.94M mean total input and 204 versus 213 requests; the first request differed by about 7 tokens. Agent variance dominated. See [plain short sessions](#plain-short-sessions-parity).
 - **Real build, agy:** One build per arm exposed an agy coverage gap: no in-conversation switch or idle handling. See [real build, agy cell](#real-build-agy-cell).
 - **Real build, long:** Two builds per arm had about 32% lower estimated total cost with memento, much of the post-switch saving driven by Haiku's 100k price tier. See [real build, long](#real-build-long-shipboard).
 - **Same-project dilution:** At 50,380 segments, sampled target top-six recall fell from 61/82 to 47/82; a memory-only agent answer used a conflicting synthetic decision. See [same-project dilution at 50,000](#same-project-dilution-at-50000). Stronger recency weighting helped only when distractors were older and hurt when about half were newer, so ranking was left unchanged; see [ranking under dilution](#ranking-under-dilution).
@@ -273,6 +274,14 @@ These measurements describe particular sessions and small experiments, not expec
 - **Results, quality:** Blind code review by Claude Sonnet 5.5 via agy and DeepSeek V4.1 Flash via OpenCode agreed on 139/144 rubric items. All 12 feature items passed in all six builds. Planted decisions were honored except in one memento build that left the never-modify file unchanged but did not reuse its function. Disputes involved codename capitalization and the locale quirk that en-GB short months render September as "Sept". Playwright produced false failures for the help dialog and date inputs and was not used for decision verdicts.
 - **Caveats:** Three builds per arm; agent step counts varied more than any memento effect. Sessions stayed small, about 20-150k tokens, where memento is not expected to save much.
 - **Decision:** Report parity on short builds.
+
+## Plain short sessions (parity)
+
+- **Date and environment:** 2026-11-30; OpenCode 2.4, GPT-6 Luna medium, scratch SQLite daemons per run (`mementod` built from `83d579973fb5`; daemon code unchanged since), OpenCode plugin from `4c8e1c814f85` with `compaction: "memento"` and `resume: true` (primer and memory hint off, subagent digest on by default).
+- **Sample and setup:** Three parallel builds per arm of the Shipboard app, the short build's 12 phase 1-4 prompts in one session, with no compaction, model switch, break or hand-off (`bench.py --variant plain`).
+- **Results:** Total input memento 2.84M / 3.91M / 1.73M versus native 3.16M / 1.95M / 3.72M (means 2.82M versus 2.94M); requests 72 / 72 / 60 versus 79 / 66 / 68; median input per request 38.3k / 50.9k / 31.4k versus 39.2k / 27.6k / 54.7k. First requests were 8,615-8,627 versus 8,608-8,617 tokens (median difference 7). Active time 16.4 / 18.4 / 13.5 versus 19.9 / 13.4 / 20.4 minutes. No compactions, memory searches, subagents or contamination in any run; memento only registered and ingested.
+- **Decision:** Parity confirmed for plain short sessions: memento's fixed request overhead is a few tokens, and differences between runs come from agent behavior.
+- **Caveats:** Three builds per arm, one model; quality checks were not compared in this wave.
 
 ## Real build, agy cell
 
