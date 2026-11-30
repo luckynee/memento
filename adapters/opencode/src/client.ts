@@ -61,6 +61,8 @@ export type SearchHit = {
     session: string;
     ts: string;
     path?: string;
+    key?: string;
+    superseded?: boolean;
 };
 
 export class MementoError extends Error {
