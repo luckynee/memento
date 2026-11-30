@@ -34,10 +34,7 @@ ARMS = ("native", "memento")
 BASE_PORT = 18400
 MANAGED_DAEMON_PORT = 7377
 SWITCH_AT_DEFAULT = 180_000
-SWITCH_TRANSCRIPT_TARGET = 500_000
-LONG_TRANSCRIPT_TARGET = 1_050_000
-LONG_MIN_COMPACTIONS = 4
-MAX_GROWTH_TURNS_DEFAULT = 90
+GROWTH_TURNS_BY_CELL = {"switch": 50, "long": 80}
 TURN_TIMEOUT_DEFAULT = 3600
 TURN_ATTEMPTS = 2
 RESUME_MESSAGE = "Your previous turn was interrupted. Continue the same task from where it stopped."
@@ -301,13 +298,7 @@ def plan_turn(config, scenario, successes, summary):
         return retrieval_turn(scenario)
     if config["cell"] in ("long", "switch") and not config["smoke"]:
         growth_done = sum(1 for record in successes if record["kind"] in ("growth", "review"))
-        if growth_done >= config["max_turns"]:
-            return quiz_turn(scenario, config["smoke"])
-        if config["cell"] == "long":
-            finished = summary.get("transcript_tokens", 0) >= LONG_TRANSCRIPT_TARGET and summary.get("compactions", 0) >= LONG_MIN_COMPACTIONS
-        else:
-            finished = summary.get("transcript_tokens", 0) >= SWITCH_TRANSCRIPT_TARGET
-        if not finished:
+        if growth_done < config["max_turns"]:
             return growth_turn(scenario, growth_done)
     return quiz_turn(scenario, config["smoke"])
 
@@ -704,8 +695,9 @@ def create_run(args):
             "main_model": main_model,
             "switch_model": switch_model,
             "switch_at": args.switch_at,
-            "max_turns": args.max_turns,
+            "max_turns": args.max_turns if args.max_turns is not None else GROWTH_TURNS_BY_CELL.get(cell, 0),
             "turn_timeout": args.turn_timeout,
+            "compaction_buffer": args.compaction_buffer,
             "sandbox": not args.no_sandbox,
             "memory_pool": memory_pool,
         },
@@ -779,10 +771,13 @@ def scratch_config_path(run_dir):
     return directory / "opencode.json"
 
 
-def apply_scratch_config(run_dir, arm):
+def apply_scratch_config(run_dir, arm, compaction_buffer=None):
     path = scratch_config_path(run_dir)
     config = read_json(path, {"$schema": "https://opencode.ai/config.json"})
     config["permission"] = {"external_directory": "deny"}
+    config["compaction"] = {**config.get("compaction", {}), "background": False}
+    if compaction_buffer is not None:
+        config["compaction"]["buffer"] = compaction_buffer
     if arm == "memento":
         for plugin in config.get("plugins", []):
             if isinstance(plugin, dict) and "package" in plugin:
@@ -1207,7 +1202,7 @@ def command_run(args):
             if not meta.get("setup_done"):
                 setup_memento(run_dir, meta["port"])
                 meta["setup_done"] = True
-        apply_scratch_config(run_dir, config["arm"])
+        apply_scratch_config(run_dir, config["arm"], config.get("compaction_buffer"))
         meta["isolation_sources"] = isolation_sources(run_dir, config)
         save_meta(run_dir, meta)
         sampler.start()
@@ -1317,7 +1312,8 @@ def build_parser():
     run.add_argument("--main-model", default=DEFAULT_MAIN_MODEL)
     run.add_argument("--switch-model", default=DEFAULT_SWITCH_MODEL)
     run.add_argument("--switch-at", type=int, default=SWITCH_AT_DEFAULT)
-    run.add_argument("--max-turns", type=int, default=MAX_GROWTH_TURNS_DEFAULT)
+    run.add_argument("--max-turns", type=int, default=None)
+    run.add_argument("--compaction-buffer", type=int, default=None, help="OpenCode compaction.buffer in tokens, applied to both arms")
     run.add_argument("--turn-timeout", type=int, default=TURN_TIMEOUT_DEFAULT)
     run.add_argument("--no-sandbox", action="store_true", help="debugging only: run opencode without bubblewrap")
     run.add_argument("--run-dir")
