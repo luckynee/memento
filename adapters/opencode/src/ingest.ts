@@ -388,6 +388,10 @@ export function createIngestor(deps: {
     }
 
     function ensureRegistered(sessionID: string): Promise<string | undefined> {
+        const known = sessions.get(sessionID);
+        if (known?.registered && !known.retryClaim) {
+            return Promise.resolve(undefined);
+        }
         return serialize(sessionID, () => registerSession(sessionID));
     }
 

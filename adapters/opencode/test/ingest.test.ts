@@ -420,6 +420,85 @@ describe("incremental ingestion", () => {
         expect(fake.values.get("memento/ingest/s")).toBe("ignored");
     });
 
+    test("registered sessions skip the ingest queue while an ingest is in flight", async () => {
+        const values = new Map<string, unknown>();
+        const contexts = new Map<string, unknown[]>([["s", [user("a")]]]);
+        let releaseIngest!: () => void;
+        const ingestHeld = new Promise<void>((resolve) => { releaseIngest = resolve; });
+        let ingestStarted!: () => void;
+        const ingestStartedSignal = new Promise<void>((resolve) => { ingestStarted = resolve; });
+        const ingestor = createIngestor({
+            client: {
+                async claimContinuation() { return { claimed: false }; },
+                async putSession() {},
+                async ingest() {
+                    ingestStarted();
+                    await ingestHeld;
+                    return { segments: 1, skipped: 0 };
+                },
+            },
+            storage: {
+                async get(key) { return values.get(key); },
+                async set(key, value) { values.set(key, value); },
+            },
+            async loadContext(sessionID) { return contexts.get(sessionID) ?? []; },
+            async putInstruction() {},
+            harness: "opencode",
+            project: "p",
+            log() {},
+        });
+        await ingestor.ensureRegistered("s");
+        const pendingIngest = ingestor.handleExecutionSucceeded("s");
+        await ingestStartedSignal;
+        let registrationResolved = false;
+        const registration = ingestor.ensureRegistered("s").then(() => { registrationResolved = true; });
+        await registration;
+        expect(registrationResolved).toBe(true);
+        releaseIngest();
+        await pendingIngest;
+        await ingestor.idle();
+    });
+
+    test("unregistered sessions still wait on the ingest queue before registering", async () => {
+        const values = new Map<string, unknown>();
+        let releaseLoad!: () => void;
+        const loadHeld = new Promise<void>((resolve) => { releaseLoad = resolve; });
+        let loadStarted!: () => void;
+        const loadStartedSignal = new Promise<void>((resolve) => { loadStarted = resolve; });
+        let putSessionCalls = 0;
+        const ingestor = createIngestor({
+            client: {
+                async claimContinuation() { return { claimed: false }; },
+                async putSession() { putSessionCalls += 1; },
+                async ingest() { return { segments: 0, skipped: 0 }; },
+            },
+            storage: {
+                async get(key) { return values.get(key); },
+                async set(key, value) { values.set(key, value); },
+            },
+            async loadContext() { return []; },
+            async loadSession() {
+                loadStarted();
+                await loadHeld;
+                return { time: { created: 0 } };
+            },
+            async putInstruction() {},
+            harness: "opencode",
+            project: "p",
+            log() {},
+        });
+        const blockedQueue = ingestor.flush("s");
+        await loadStartedSignal;
+        const registration = ingestor.ensureRegistered("s");
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(putSessionCalls).toBe(0);
+        releaseLoad();
+        await blockedQueue;
+        await registration;
+        expect(putSessionCalls).toBe(1);
+    });
+
     test("imports user and assistant items without kind hints", async () => {
         const fake = setup();
         fake.contexts.set("s", [user("a"), assistant("b", "decision")]);
