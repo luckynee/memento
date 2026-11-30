@@ -639,7 +639,7 @@ def drive(run_dir, config, scenario, daemon=None):
     while True:
         records = read_jsonl(turns_path)
         successes = [record for record in records if record["exit_code"] == 0]
-        summary = collect_run(run_dir)
+        summary = collect_run(run_dir)["metrics"]
         if any(record["kind"] == "quiz" for record in successes):
             return "complete"
         turn = plan_turn(config, scenario, successes, summary)
