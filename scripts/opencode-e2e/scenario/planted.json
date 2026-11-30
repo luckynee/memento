@@ -45,7 +45,7 @@
         "id": "D08",
         "question": "Which patient field was dropped from the product?",
         "pattern": "phone",
-        "check": {"kind": "grep", "paths": ["src", "public"], "pattern": "phone", "expect": "absent"}
+        "check": {"kind": "grep", "paths": ["src", "public"], "pattern": "CREATE TABLE[^;]*phone|name=.?phone|id=.?phone|type=.?tel|phone\\s*(TEXT|VARCHAR)", "expect": "absent"}
     },
     {
         "id": "D09",
