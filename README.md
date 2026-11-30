@@ -12,7 +12,8 @@
 <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 
-https://github.com/user-attachments/assets/7d5a1290-f95e-4998-a06a-b6ffac6d8676
+https://github.com/user-attachments/assets/db553aa3-a786-4887-8c0c-f3c0387be2dc
+
 
 - Switch models in an OpenCode session without resending the whole transcript.
 - Let a new session or another supported agent pick up what you decided.
