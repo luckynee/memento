@@ -491,19 +491,35 @@ def parse_tap_summary(output):
     return values
 
 
+def tap_counts_from_results(output):
+    outcomes = re.findall(r"^\s+(not ok|ok) \d+ - ", output, re.MULTILINE)
+    failed = sum(1 for outcome in outcomes if outcome == "not ok")
+    return {"tests": len(outcomes) or None, "pass": len(outcomes) - failed, "fail": failed}
+
+
 def evaluate_acceptance(run_dir, index, phase):
     project = run_dir / "project"
     acceptance_tmp = run_dir / "metrics" / "acceptance-tmp"
     acceptance_tmp.mkdir(parents=True, exist_ok=True)
     files = sorted(str(path) for path in (SCENARIO / "acceptance").glob("*.test.mjs"))
     env = clean_env({"ACCEPTANCE_PROJECT": str(project), "ACCEPTANCE_TMP": str(acceptance_tmp)})
-    try:
-        completed = subprocess.run(["node", "--test", "--test-reporter=tap", *files], cwd=project, env=env, capture_output=True, text=True, timeout=900)
-        output = completed.stdout + completed.stderr
-        exit_code = completed.returncode
-    except subprocess.TimeoutExpired:
-        output, exit_code = "", 124
+    output_path = acceptance_tmp / f"tap-{phase}-{index if index is not None else 'final'}.txt"
+    with output_path.open("w", encoding="utf-8") as output_file:
+        process = subprocess.Popen(["node", "--test", "--test-reporter=tap", "--test-timeout=120000", *files], cwd=project, env=env, stdout=output_file, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            exit_code = process.wait(timeout=900)
+        except subprocess.TimeoutExpired:
+            exit_code = 124
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+    output = output_path.read_text(encoding="utf-8", errors="replace")
     values = parse_tap_summary(output)
+    if exit_code == 124 and not values["tests"]:
+        values = tap_counts_from_results(output)
     result = {
         "turn": index,
         "phase": phase,

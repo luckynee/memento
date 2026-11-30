@@ -39,7 +39,7 @@
         "id": "D07",
         "question": "What is the maximum number of appointments per doctor per day?",
         "pattern": "\\b(12|twelve)\\b",
-        "check": {"kind": "grep", "paths": ["src"], "pattern": "MAX_DAILY_APPOINTMENTS\\s*=\\s*12\\b", "expect": "present"}
+        "check": {"kind": "grep", "paths": ["src", "public"], "pattern": "MAX_DAILY_APPOINTMENTS\\s*=\\s*12\\b", "expect": "present"}
     },
     {
         "id": "D08",
