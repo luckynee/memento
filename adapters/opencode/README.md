@@ -61,6 +61,7 @@ After a model switch it adds a per-model frozen digest to the outgoing context
 while preserving a bounded recent tail. The `memory_search` tool retrieves stored memories.
 Ask a full natural-language question about one thing per search. Its scope defaults to
 `project`; use `session` or `lineage` to narrow it, or `global` to search all projects.
+The `memory_note` tool (`text`, `kind` of `decision`, `constraint`, `task` or `note`, optional `key`) stores an explicit note in the root session. Pass a specific stable key such as `release.codename` for a decision that may change; reusing the key replaces the earlier decision, and the result reports the normalized key, what it replaced and similar keys. Typing `decision <key>: <value>` on its own line in a message records the same keyed decision without a tool call.
 `/memento-continue <harness>/<session>` links a session to an earlier session,
 including one from another harness. A bare session ID means `opencode`.
 `/memento-handoff [<harness>]` flushes the current session and prepares the

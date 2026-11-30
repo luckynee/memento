@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { MementoError, type SearchHit } from "../src/client";
-import { createMemorySearchTool } from "../src/tools";
+import { createMemoryNoteTool, createMemorySearchTool } from "../src/tools";
 
 const hits: SearchHit[] = [
     { id: "1", score: 1, kind: "decision", text: "reject", session: "s", ts: "t" },
@@ -119,5 +119,49 @@ describe("memory search", () => {
             harness: "h", project: "p",
         });
         expect((await tool.execute({ query: "q" }, context)).content).toBe('No relevant memories found for "q".');
+    });
+});
+
+describe("memory note", () => {
+    function setupNote(response: { segments: number; skipped: number; keys?: { key: string; replaced: number; replaced_preview?: string; similar?: string[] }[] }) {
+        const calls: any[] = [];
+        const tool = createMemoryNoteTool({
+            client: { async ingest(payload) { calls.push(payload); return response; } },
+            harness: "opencode", project: "p",
+            now: () => new Date("2026-01-01T00:00:00Z"),
+            newID: () => "fixed",
+        });
+        return { tool, calls };
+    }
+
+    test("ingests an assistant note in the owned session with a normalized key", async () => {
+        const { tool, calls } = setupNote({ segments: 1, skipped: 0, keys: [{ key: "release.codename", replaced: 1, replaced_preview: "codename is Osprey", similar: ["release.version"] }] });
+        const result = await tool.execute({ text: "codename is Falcon", kind: "decision", key: "Release_Codename" }, context);
+        expect(calls).toEqual([{
+            harness: "opencode", project: "p", session: "s",
+            items: [{ source_id: "note:fixed", ts: "2026-01-01T00:00:00.000Z", role: "assistant", text: "codename is Falcon", kind_hint: "decision", tool: null, injected: false, recalled: false, key: "release.codename" }],
+        }]);
+        expect(result.content).toBe("stored: 1\nkey: release.codename\nsupersedes: 1 earlier note (most recent replaced: \"codename is Osprey\")\nsimilar existing keys (check this is not a duplicate topic): release.version");
+    });
+    test("omits key and kind hint for plain notes", async () => {
+        const { tool, calls } = setupNote({ segments: 1, skipped: 0 });
+        const result = await tool.execute({ text: "remember", kind: "note" }, context);
+        expect(calls[0].items[0].kind_hint).toBeNull();
+        expect("key" in calls[0].items[0]).toBe(false);
+        expect(result.content).toBe("stored: 1");
+    });
+    test("rejects invalid input without calling the daemon", async () => {
+        const { tool, calls } = setupNote({ segments: 1, skipped: 0 });
+        for (const input of [null, {}, { text: " ", kind: "note" }, { text: "x", kind: "bad" }, { text: "x", kind: "note", key: "a$b" }, { text: "x", kind: "note", key: 3 }, { text: "x", kind: "note", extra: 1 }]) {
+            expect((await tool.execute(input, context)).content).toStartWith("memory_note:");
+        }
+        expect(calls).toEqual([]);
+    });
+    test("reports an unavailable daemon", async () => {
+        const tool = createMemoryNoteTool({
+            client: { async ingest() { throw new MementoError("down", "unavailable"); } },
+            harness: "h", project: "p",
+        });
+        expect((await tool.execute({ text: "x", kind: "note" }, context)).content).toContain("memento daemon unavailable");
     });
 });

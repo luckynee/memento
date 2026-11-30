@@ -411,6 +411,7 @@ test("foreign sessions cannot ingest, rewrite, compact, use commands, or search"
     const hooks = new Map<string, (event: any) => Promise<void>>();
     const commands = new Map<string, any>();
     let tool: any;
+    let noteTool: any;
     let lookups = 0;
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async (url) => {
@@ -434,7 +435,7 @@ test("foreign sessions cannot ingest, rewrite, compact, use commands, or search"
             },
             instructions: { entry: { async put() { throw new Error("foreign session wrote instruction"); } } },
         },
-        tool: { async transform(callback: (editor: any) => void) { callback({ add(value: unknown) { tool = value; } }); return registration(); } },
+        tool: { async transform(callback: (editor: any) => void) { callback({ add(value: any) { if (value.name === "memory_search") { tool = value; } else { noteTool = value; } } }); return registration(); } },
         command: { async transform(callback: (editor: any) => void) { callback({ add(value: any) { commands.set(value.name, value); } }); return registration(); } },
         event: {
             async *subscribe(input: { signal: AbortSignal }) {
@@ -462,6 +463,9 @@ test("foreign sessions cannot ingest, rewrite, compact, use commands, or search"
         }
         expect(await tool.execute({ query: "test" }, { sessionID: "foreign", signal: new AbortController().signal })).toEqual({
             content: "memory_search: memento is not enabled for this project.",
+        });
+        expect(await noteTool.execute({ text: "x", kind: "note" }, { sessionID: "foreign", signal: new AbortController().signal })).toEqual({
+            content: "memory_note: memento is not enabled for this project.",
         });
         await cleanup?.();
         cleanup = undefined;
@@ -697,6 +701,7 @@ test("subagents skip session processing while search uses the root and forks rem
     const hooks = new Map<string, (event: any) => Promise<void>>();
     const commands = new Map<string, any>();
     let tool: any;
+    let noteTool: any;
     let finished!: () => void;
     const done = new Promise<void>((resolve) => { finished = resolve; });
     const originalFetch = globalThis.fetch;
@@ -727,7 +732,7 @@ test("subagents skip session processing while search uses the root and forks rem
             async hook(name: string, handler: (event: any) => Promise<void>) { hooks.set(name, handler); return registration(); },
             instructions: { entry: { async put() {} } },
         },
-        tool: { async transform(callback: (editor: any) => void) { callback({ add(value: unknown) { tool = value; } }); return registration(); } },
+        tool: { async transform(callback: (editor: any) => void) { callback({ add(value: any) { if (value.name === "memory_search") { tool = value; } else { noteTool = value; } } }); return registration(); } },
         command: { async transform(callback: (editor: any) => void) { callback({ add(value: any) { commands.set(value.name, value); } }); return registration(); } },
         event: {
             async *subscribe(input: { signal: AbortSignal }) {

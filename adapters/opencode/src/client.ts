@@ -11,6 +11,14 @@ export type IngestItem = {
     tool: { name: string; input: unknown; output: string; ok: boolean } | null;
     injected?: boolean;
     recalled?: boolean;
+    key?: string;
+};
+
+export type KeyedNoteReport = {
+    key: string;
+    replaced: number;
+    replaced_preview?: string;
+    similar?: string[];
 };
 
 export type SessionIdentity = {
@@ -283,7 +291,7 @@ export class MementoClient {
         return this.request(`/v1/sessions/${encodeURIComponent(harness)}/${encodeURIComponent(session)}/lineage`, "GET");
     }
 
-    ingest(payload: SessionIdentity & { items: IngestItem[] }, waitForStartup = true): Promise<{ segments: number; skipped: number; duplicates?: number }> {
+    ingest(payload: SessionIdentity & { items: IngestItem[] }, waitForStartup = true): Promise<{ segments: number; skipped: number; duplicates?: number; keys?: KeyedNoteReport[] }> {
         return this.request("/v1/ingest", "POST", payload, undefined, waitForStartup, Math.max(this.timeoutMs, INGEST_TIMEOUT_MS));
     }
 

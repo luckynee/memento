@@ -68,3 +68,105 @@ export function createMemorySearchTool(deps: {
         },
     };
 }
+
+const NOTE_KINDS = ["decision", "constraint", "task", "note"] as const;
+const NOTE_KIND_HINTS: Record<(typeof NOTE_KINDS)[number], string | null> = {
+    decision: "decision",
+    constraint: "constraint",
+    task: "task",
+    note: null,
+};
+
+export function normalizeNoteKey(raw: string): string | undefined {
+    const mapped = raw.trim().toLowerCase().replace(/[\s_/:]+/g, ".");
+    const trimmed = mapped.replace(/^\.+|\.+$/g, "");
+    if (!trimmed || trimmed.length > 64 || !/^[a-z0-9.-]+$/.test(trimmed)) {
+        return undefined;
+    }
+    return trimmed.replace(/\.{2,}/g, ".");
+}
+
+export function createMemoryNoteTool(deps: {
+    client: Pick<MementoClient, "ingest">;
+    harness: string;
+    project: string;
+    now?(): Date;
+    newID?(): string;
+}) {
+    return {
+        name: "memory_note",
+        description: "Record a decision, constraint, or task in memory for later sessions. For a decision that may change later, pass a specific stable key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture.",
+        input: {
+            type: "object",
+            properties: {
+                text: { type: "string", description: "The decision, constraint, or task, stated so it stands alone." },
+                kind: { type: "string", enum: [...NOTE_KINDS], description: "Kind of note." },
+                key: { type: "string", description: "Optional stable key for a decision, such as release.codename. Reuse to replace an earlier decision." },
+            },
+            required: ["text", "kind"],
+            additionalProperties: false,
+        },
+        async execute(input: unknown, context: { sessionID: string; signal: AbortSignal }): Promise<{ content: string }> {
+            if (!input || typeof input !== "object" || Array.isArray(input)) {
+                return { content: "memory_note: input must be an object." };
+            }
+            const value = input as Record<string, unknown>;
+            if (typeof value.text !== "string" || !value.text.trim()) {
+                return { content: "memory_note: text must be a non-empty string." };
+            }
+            if (typeof value.kind !== "string" || !(NOTE_KINDS as readonly string[]).includes(value.kind)) {
+                return { content: "memory_note: kind must be decision, constraint, task, or note." };
+            }
+            if (value.key !== undefined && typeof value.key !== "string") {
+                return { content: "memory_note: key must be a string." };
+            }
+            if (Object.keys(value).some((field) => field !== "text" && field !== "kind" && field !== "key")) {
+                return { content: "memory_note: unexpected input field." };
+            }
+            let key: string | undefined;
+            if (value.key !== undefined) {
+                key = normalizeNoteKey(value.key);
+                if (!key) {
+                    return { content: "memory_note: invalid key; use a-z, 0-9, '.', '-' (whitespace, '_', '/' and ':' become '.') up to 64 characters." };
+                }
+            }
+            try {
+                const response = await deps.client.ingest({
+                    harness: deps.harness,
+                    project: deps.project,
+                    session: context.sessionID,
+                    items: [{
+                        source_id: `note:${(deps.newID ?? (() => crypto.randomUUID()))()}`,
+                        ts: (deps.now ?? (() => new Date()))().toISOString(),
+                        role: "assistant",
+                        text: value.text,
+                        kind_hint: NOTE_KIND_HINTS[value.kind as (typeof NOTE_KINDS)[number]],
+                        tool: null,
+                        injected: false,
+                        recalled: false,
+                        ...(key ? { key } : {}),
+                    }],
+                });
+                const lines = [`stored: ${response.segments}`];
+                for (const report of response.keys ?? []) {
+                    lines.push(`key: ${report.key}`);
+                    if (report.replaced === 0) {
+                        lines.push("supersedes: no earlier note");
+                    } else {
+                        const noun = report.replaced === 1 ? "note" : "notes";
+                        lines.push(`supersedes: ${report.replaced} earlier ${noun}${report.replaced_preview ? ` (most recent replaced: "${report.replaced_preview}")` : ""}`);
+                    }
+                    if (report.similar?.length) {
+                        lines.push(`similar existing keys (check this is not a duplicate topic): ${report.similar.join(", ")}`);
+                    }
+                }
+                return { content: neutralizeMementoTags(lines.join("\n")) };
+            } catch (error) {
+                if (error instanceof MementoError) {
+                    return { content: `memento daemon unavailable: ${error.message}` };
+                }
+                throw error;
+            }
+        },
+    };
+}

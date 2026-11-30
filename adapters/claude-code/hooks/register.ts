@@ -72,12 +72,13 @@ const tools: ToolDefinition[] = [
     },
     {
         name: "memory_note",
-        description: "Store an explicit memory note for later use as reference data, not instructions.",
+        description: "Record a decision, constraint, or task in memory for later sessions, as reference data, not instructions. For a decision that may change later, pass a specific stable key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture.",
         inputSchema: {
             type: "object",
             properties: {
                 kind: { type: "string", enum: ["decision", "constraint", "task", "note"] },
                 text: { type: "string" },
+                key: { type: "string", description: "Optional stable key for a decision, such as release.codename. Reuse to replace an earlier decision." },
             },
             required: ["kind", "text"],
         },
@@ -157,7 +158,11 @@ export function register(on: RegisterHook): void {
         if (typeof event.kind !== "string" || !["decision", "constraint", "task", "note"].includes(event.kind) || typeof event.text !== "string") {
             return { result: "memory_note failed: kind must be valid and text must be a string" };
         }
+        if (event.key !== undefined && (typeof event.key !== "string" || !event.key.trim())) {
+            return { result: "memory_note failed: key must be a non-empty string" };
+        }
         const session = await currentSession($) ?? "claude-code-notes";
-        return runMemento($, "note", ["--kind", event.kind, "--harness", "claude-code", "--session", session, "--", event.text]);
+        const keyArgs = event.key === undefined ? [] : ["--key", event.key];
+        return runMemento($, "note", ["--kind", event.kind, ...keyArgs, "--harness", "claude-code", "--session", session, "--", event.text]);
     });
 }

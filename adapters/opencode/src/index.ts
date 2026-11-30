@@ -13,7 +13,7 @@ import { createSessionOwnership, normalizeDirectory } from "./session-ownership"
 import { createSubagentMemoryController } from "./subagent-memory";
 import { cloneMessage, type ConversationMessage, type SystemText } from "./switch";
 import { createSwitchController } from "./switch-controller";
-import { createMemorySearchTool } from "./tools";
+import { createMemoryNoteTool, createMemorySearchTool } from "./tools";
 
 function waitForRetry(signal: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
@@ -181,6 +181,7 @@ export default Plugin.define({
             log,
         });
         const tool = createMemorySearchTool({ client, harness: options.harness, project, noteRecall: ingestor.noteRecall });
+        const noteTool = createMemoryNoteTool({ client, harness: options.harness, project });
         const command = createContinueCommand({
             client,
             putInstruction: (sessionID, key, value) => ctx.session.instructions.entry.put({ sessionID, key, value }),
@@ -196,16 +197,28 @@ export default Plugin.define({
             harness: options.harness,
             project,
         });
-        const toolRegistration = await ctx.tool.transform((editor) => editor.add({
-            ...tool,
-            async execute(input, context) {
-                const sessionID = await ownsSession.root(context.sessionID);
-                if (!sessionID) {
-                    return { content: "memory_search: memento is not enabled for this project." };
-                }
-                return tool.execute(input, { ...context, sessionID });
-            },
-        }));
+        const toolRegistration = await ctx.tool.transform((editor) => {
+            editor.add({
+                ...tool,
+                async execute(input, context) {
+                    const sessionID = await ownsSession.root(context.sessionID);
+                    if (!sessionID) {
+                        return { content: "memory_search: memento is not enabled for this project." };
+                    }
+                    return tool.execute(input, { ...context, sessionID });
+                },
+            });
+            editor.add({
+                ...noteTool,
+                async execute(input, context) {
+                    const sessionID = await ownsSession.root(context.sessionID);
+                    if (!sessionID) {
+                        return { content: "memory_note: memento is not enabled for this project." };
+                    }
+                    return noteTool.execute(input, { ...context, sessionID });
+                },
+            });
+        });
         const commandRegistration = await ctx.command.transform((editor) => {
             for (const entry of [command, handoff]) {
                 editor.add({

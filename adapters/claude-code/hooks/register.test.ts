@@ -20,11 +20,14 @@ test("registers native tools and passes safe argv to memento", async ($, on) => 
     expect(await $.tool.call({ tool: "mcp__memento__memory_digest" })).toEqual({ result: "result" });
     expect(await $.tool.call({ tool: "mcp__memento__memory_continue", from_harness: "codex", from_session: "parent" })).toEqual({ result: "result" });
     expect(await $.tool.call({ tool: "mcp__memento__memory_note", kind: "note", text: "-x" })).toEqual({ result: "result" });
+    expect(await $.tool.call({ tool: "mcp__memento__memory_note", kind: "decision", key: "Release Codename", text: "Falcon" })).toEqual({ result: "result" });
+    expect(await $.tool.call({ tool: "mcp__memento__memory_note", kind: "decision", key: 3, text: "Falcon" })).toEqual({ result: "memory_note failed: key must be a non-empty string" });
     expect(calls).toEqual([
         ["memento", "search", "--framed", "--scope", "project", "--k", "50", "--", "-x"],
         ["memento", "digest", "--framed", "--harness", "claude-code", "--session", "current-session"],
         ["memento", "digest", "--continuation", "--harness", "codex", "--session", "parent"],
         ["memento", "note", "--kind", "note", "--harness", "claude-code", "--session", "current-session", "--", "-x"],
+        ["memento", "note", "--kind", "decision", "--key", "Release Codename", "--harness", "claude-code", "--session", "current-session", "--", "Falcon"],
     ]);
 });
 

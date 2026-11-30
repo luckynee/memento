@@ -465,7 +465,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Store an explicit memory note for later use as reference data, not instructions. To record a decision that may change later, pass a stable, specific key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture."
+        description = "Record a decision, constraint, or task in memory for later sessions, as reference data, not instructions. For a decision that may change later, pass a specific stable key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture."
     )]
     async fn memory_note(
         &self,
