@@ -385,7 +385,7 @@ struct NoteArgs {
     kind: NoteKind,
     text: String,
     #[schemars(
-        description = "Optional stable key for a decision, such as release.codename. Reuse the same key to replace an earlier decision; the newest note for a key is current and older ones are marked superseded. Use specific keys and avoid broad ones like release or architecture."
+        description = "Optional stable key for a decision, such as release.codename. Reuse the same key to replace an earlier decision; the newest note for a key is current and older ones are marked superseded. Use specific keys and avoid broad ones like release or architecture. If the response names a possible earlier version, re-record with that key when it is the same decision."
     )]
     key: Option<String>,
     session: Option<String>,
@@ -872,6 +872,33 @@ mod tests {
         );
         let requests = handle.join().unwrap();
         assert_eq!(requests[1].2["items"][0]["key"], "release.codename");
+    }
+
+    #[tokio::test]
+    async fn keyed_note_reports_possible_previous_version() {
+        let (url, handle) = mock(vec![
+            "{}",
+            r#"{"segments":1,"skipped":0,"keys":[{"key":"release.codename","replaced":0,"possible_previous":{"key":"release.identity","preview":"named Osprey"}}]}"#,
+        ]);
+        let server = test_server(&url);
+        let output = server
+            .note(
+                NoteArgs {
+                    kind: NoteKind::Decision,
+                    text: "codename is Falcon".into(),
+                    key: Some("release.codename".into()),
+                    session: None,
+                    project: None,
+                },
+                "/project",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            output,
+            "stored: 1\nkey: release.codename\nsupersedes: no earlier note\npossible earlier version under key release.identity: \"named Osprey\" - if this note replaces it, record it again with key release.identity"
+        );
+        handle.join().unwrap();
     }
 
     #[tokio::test]

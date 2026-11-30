@@ -2288,7 +2288,114 @@ async fn sqlite_keyed_notes_route_workflow() {
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     run_key_route_scenarios(&address.to_string()).await;
     run_decision_syntax_scenario(&address.to_string()).await;
+    run_possible_previous_scenario(&address.to_string()).await;
     server.abort();
+}
+
+async fn note_in_project(
+    address: &str,
+    project: &str,
+    source: &str,
+    ts: &str,
+    key: &str,
+    text: &str,
+) -> Value {
+    let item = json!({
+        "source_id": source, "ts": ts, "role": "assistant", "text": text,
+        "kind_hint": "decision", "key": key
+    });
+    let body = json!({"harness":"h","project":project,"session":format!("session-{project}"),"items":[item]});
+    let (status, response) = request(address, "POST", "/v1/ingest", None, &body.to_string()).await;
+    assert_eq!(status, 200);
+    response
+}
+
+async fn run_possible_previous_scenario(address: &str) {
+    let first = note_in_project(
+        address,
+        "q",
+        "n1",
+        "2026-03-01T00:00:00Z",
+        "deploy.window",
+        "deploy window opens at nine every tuesday morning sharp",
+    )
+    .await;
+    assert!(first["keys"][0].get("possible_previous").is_none());
+
+    let unrelated = note_in_project(
+        address,
+        "q",
+        "n2",
+        "2026-03-01T01:00:00Z",
+        "mascot.bird",
+        "falcon feathers glitter",
+    )
+    .await;
+    assert!(unrelated["keys"][0].get("possible_previous").is_none());
+
+    let renamed = note_in_project(
+        address,
+        "q",
+        "n3",
+        "2026-03-01T02:00:00Z",
+        "deployment.slot",
+        "deploy window opens at ten every tuesday morning sharp",
+    )
+    .await;
+    assert_eq!(
+        renamed["keys"][0]["possible_previous"]["key"],
+        "deploy.window"
+    );
+    assert_eq!(
+        renamed["keys"][0]["possible_previous"]["preview"],
+        "deploy window opens at nine every tuesday morning sharp"
+    );
+
+    let same_key = note_in_project(
+        address,
+        "q",
+        "n4",
+        "2026-03-01T03:00:00Z",
+        "deploy.window",
+        "deploy window opens at eleven every tuesday morning sharp",
+    )
+    .await;
+    assert_eq!(same_key["keys"][0]["replaced"], 1);
+    assert!(same_key["keys"][0].get("possible_previous").is_none());
+
+    let replaced_away = note_in_project(
+        address,
+        "q",
+        "n5",
+        "2026-03-01T04:00:00Z",
+        "deploy.window",
+        "zebra quartz harbor",
+    )
+    .await;
+    assert_eq!(replaced_away["keys"][0]["replaced"], 2);
+
+    let near_superseded_only = note_in_project(
+        address,
+        "q",
+        "n6",
+        "2026-03-01T05:00:00Z",
+        "release.freeze",
+        "deploy window opens at nine every tuesday morning sharp today",
+    )
+    .await;
+    let suggestion = &near_superseded_only["keys"][0]["possible_previous"];
+    assert_ne!(suggestion["key"], "deploy.window");
+
+    let other_project = note_in_project(
+        address,
+        "r",
+        "n7",
+        "2026-03-01T06:00:00Z",
+        "deployment.slot",
+        "deploy window opens at ten every tuesday morning sharp",
+    )
+    .await;
+    assert!(other_project["keys"][0].get("possible_previous").is_none());
 }
 
 #[tokio::test]

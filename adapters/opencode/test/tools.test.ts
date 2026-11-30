@@ -123,7 +123,7 @@ describe("memory search", () => {
 });
 
 describe("memory note", () => {
-    function setupNote(response: { segments: number; skipped: number; keys?: { key: string; replaced: number; replaced_preview?: string; similar?: string[] }[] }) {
+    function setupNote(response: { segments: number; skipped: number; keys?: { key: string; replaced: number; replaced_preview?: string; similar?: string[]; possible_previous?: { key: string; preview: string } }[] }) {
         const calls: any[] = [];
         const tool = createMemoryNoteTool({
             client: { async ingest(payload) { calls.push(payload); return response; } },
@@ -142,6 +142,11 @@ describe("memory note", () => {
             items: [{ source_id: "note:fixed", ts: "2026-01-01T00:00:00.000Z", role: "assistant", text: "codename is Falcon", kind_hint: "decision", tool: null, injected: false, recalled: false, key: "release.codename" }],
         }]);
         expect(result.content).toBe("stored: 1\nkey: release.codename\nsupersedes: 1 earlier note (most recent replaced: \"codename is Osprey\")\nsimilar existing keys (check this is not a duplicate topic): release.version");
+    });
+    test("reports a possible earlier version under another key", async () => {
+        const { tool } = setupNote({ segments: 1, skipped: 0, keys: [{ key: "release.codename", replaced: 0, possible_previous: { key: "release.identity", preview: "named Osprey" } }] });
+        const result = await tool.execute({ text: "codename is Falcon", kind: "decision", key: "release.codename" }, context);
+        expect(result.content).toBe("stored: 1\nkey: release.codename\nsupersedes: no earlier note\npossible earlier version under key release.identity: \"named Osprey\" - if this note replaces it, record it again with key release.identity");
     });
     test("omits key and kind hint for plain notes", async () => {
         const { tool, calls } = setupNote({ segments: 1, skipped: 0 });

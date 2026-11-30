@@ -112,6 +112,19 @@ pub fn latest_per_key<'a>(
     latest
 }
 
+pub const POSSIBLE_PREVIOUS_THRESHOLD: f32 = 0.82;
+
+pub fn cosine_similarity(left: &[f32], right: &[f32]) -> f32 {
+    let dot: f32 = left.iter().zip(right).map(|(a, b)| a * b).sum();
+    let left_norm: f32 = left.iter().map(|value| value * value).sum::<f32>().sqrt();
+    let right_norm: f32 = right.iter().map(|value| value * value).sum::<f32>().sqrt();
+    if left_norm == 0.0 || right_norm == 0.0 {
+        0.0
+    } else {
+        dot / (left_norm * right_norm)
+    }
+}
+
 pub fn similar_keys(key: &str, existing: &[String]) -> Vec<String> {
     let segments: Vec<&str> = key.split('.').filter(|part| !part.is_empty()).collect();
     let mut similar: Vec<String> = existing
@@ -184,10 +197,16 @@ pub fn render_keyed_note(note: &KeyedNote) -> String {
             note.similar.join(", ")
         ));
     }
+    if let Some(previous) = &note.possible_previous {
+        lines.push(format!(
+            "possible earlier version under key {}: \"{}\" - if this note replaces it, record it again with key {}",
+            previous.key, previous.preview, previous.key
+        ));
+    }
     lines.join("\n")
 }
 
-pub const KEY_USAGE: &str = "Optional stable key for a decision, such as release.codename. Reuse the same key to replace an earlier decision; the newest note for a key is current and older ones are marked superseded. Use specific keys and avoid broad ones like release or architecture.";
+pub const KEY_USAGE: &str = "Optional stable key for a decision, such as release.codename. Reuse the same key to replace an earlier decision; the newest note for a key is current and older ones are marked superseded. Use specific keys and avoid broad ones like release or architecture. If the response names a possible earlier version, re-record with that key when it is the same decision.";
 
 #[cfg(test)]
 mod tests {
@@ -309,6 +328,7 @@ mod tests {
             replaced: 0,
             replaced_preview: None,
             similar: Vec::new(),
+            possible_previous: None,
         };
         assert_eq!(
             render_keyed_note(&first),
@@ -319,11 +339,45 @@ mod tests {
             replaced: 2,
             replaced_preview: Some("codename is Alpha".into()),
             similar: vec!["release.version".into()],
+            possible_previous: None,
         };
         assert_eq!(
             render_keyed_note(&later),
             "key: release.codename\nsupersedes: 2 earlier notes (most recent replaced: \"codename is Alpha\")\nsimilar existing keys (check this is not a duplicate topic): release.version"
         );
+    }
+
+    #[test]
+    fn possible_previous_renders_and_is_omitted_when_absent() {
+        let suggested = KeyedNote {
+            key: "release.codename".into(),
+            replaced: 0,
+            replaced_preview: None,
+            similar: Vec::new(),
+            possible_previous: Some(crate::protocol::PossiblePrevious {
+                key: "release.identity".into(),
+                preview: "named Osprey".into(),
+            }),
+        };
+        assert_eq!(
+            render_keyed_note(&suggested),
+            "key: release.codename\nsupersedes: no earlier note\npossible earlier version under key release.identity: \"named Osprey\" - if this note replaces it, record it again with key release.identity"
+        );
+        let plain = KeyedNote {
+            possible_previous: None,
+            ..suggested
+        };
+        let encoded = serde_json::to_string(&plain).unwrap();
+        assert!(!encoded.contains("possible_previous"));
+        let decoded: KeyedNote = serde_json::from_str(r#"{"key":"a","replaced":0}"#).unwrap();
+        assert!(decoded.possible_previous.is_none());
+    }
+
+    #[test]
+    fn cosine_similarity_is_scale_free_and_zero_safe() {
+        assert!((cosine_similarity(&[1.0, 0.0], &[2.0, 0.0]) - 1.0).abs() < 1e-6);
+        assert_eq!(cosine_similarity(&[0.0, 0.0], &[1.0, 0.0]), 0.0);
+        assert_eq!(cosine_similarity(&[1.0, 0.0], &[0.0, 1.0]), 0.0);
     }
 
     #[test]

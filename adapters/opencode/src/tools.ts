@@ -95,7 +95,7 @@ export function createMemoryNoteTool(deps: {
 }) {
     return {
         name: "memory_note",
-        description: "Record a decision, constraint, or task in memory for later sessions. For a decision that may change later, pass a specific stable key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture.",
+        description: "Record a decision, constraint, or task in memory for later sessions. For a decision that may change later, pass a specific stable key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture. If the response names a possible earlier version, re-record with that key when it is the same decision.",
         input: {
             type: "object",
             properties: {
@@ -158,6 +158,10 @@ export function createMemoryNoteTool(deps: {
                     }
                     if (report.similar?.length) {
                         lines.push(`similar existing keys (check this is not a duplicate topic): ${report.similar.join(", ")}`);
+                    }
+                    if (report.possible_previous) {
+                        const previous = report.possible_previous;
+                        lines.push(`possible earlier version under key ${previous.key}: "${previous.preview}" - if this note replaces it, record it again with key ${previous.key}`);
                     }
                 }
                 return { content: neutralizeMementoTags(lines.join("\n")) };

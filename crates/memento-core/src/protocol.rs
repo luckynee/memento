@@ -77,6 +77,14 @@ pub struct KeyedNote {
     pub replaced_preview: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub similar: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub possible_previous: Option<PossiblePrevious>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PossiblePrevious {
+    pub key: String,
+    pub preview: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

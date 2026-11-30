@@ -167,6 +167,13 @@ impl Store {
         dispatch!(self, mark_recalled(ids))
     }
 
+    pub async fn embed_documents(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
+        match self {
+            Self::Qdrant(store) => store.embedder.embed_documents(texts).await,
+            Self::Sqlite(store) => store.embedder.embed_documents(texts).await,
+        }
+    }
+
     pub async fn keyed_segments(
         &self,
         project: &str,

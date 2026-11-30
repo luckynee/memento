@@ -24,7 +24,7 @@ use crate::{
 
 pub struct SqliteStore {
     connection: Arc<Mutex<SqliteConnection>>,
-    embedder: Arc<dyn Embedder>,
+    pub(crate) embedder: Arc<dyn Embedder>,
     path: PathBuf,
 }
 

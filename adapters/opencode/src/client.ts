@@ -19,6 +19,7 @@ export type KeyedNoteReport = {
     replaced: number;
     replaced_preview?: string;
     similar?: string[];
+    possible_previous?: { key: string; preview: string };
 };
 
 export type SessionIdentity = {

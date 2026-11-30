@@ -1570,6 +1570,14 @@ mod tests {
             render_keyed_note(&response.keys[0]),
             "key: release.codename\nsupersedes: 1 earlier note (most recent replaced: \"old\")\nsimilar existing keys (check this is not a duplicate topic): release.version"
         );
+        let suggested: IngestResponse = serde_json::from_str(
+            r#"{"segments":1,"skipped":0,"keys":[{"key":"release.codename","replaced":0,"possible_previous":{"key":"release.identity","preview":"named Osprey"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            render_keyed_note(&suggested.keys[0]),
+            "key: release.codename\nsupersedes: no earlier note\npossible earlier version under key release.identity: \"named Osprey\" - if this note replaces it, record it again with key release.identity"
+        );
 
         let mut invalid = parse(&[
             "note",
