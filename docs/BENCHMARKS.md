@@ -273,7 +273,7 @@ These measurements describe particular sessions and small experiments, not expec
 - **Measured:** Input tokens, estimated cost, checks, decision adherence, transcript tool calls and system messages.
 - **Results:** Total input was 30.1M memento versus 15.4M native, estimated cost $3.88 versus $2.39; checks passed 16 versus 16 and decisions 11/12 versus 11/12. Transcripts showed no memory tool calls and identical system messages in both arms. Memento switch rewriting and resume digest are OpenCode adapter features; agy injects at `SessionStart` for claimed continuations ([harness lifecycle](DESIGN.md#harness-lifecycle)), so P1-P4 were functionally identical. The gap came from agent behavior: one turn took 52 versus 29 steps, and context reached 236k versus 175k.
 - **Caveats:** One build per arm.
-- **Decision:** Record agy's lack of in-conversation switch and idle handling as a known coverage limitation.
+- **Decision:** Record agy's lack of in-conversation switch and idle handling as a known coverage limitation. agy 1.5.20 hooks can inject steps but cannot remove or replace history and have no compaction event, so this cannot be fixed from a hook ([hooks](DESIGN.md#hooks-cli)).
 
 ## Real build, long (Shipboard)
 
