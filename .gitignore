@@ -7,3 +7,4 @@ node_modules
 .env.*
 /adapters/opencode/dist
 /.opencode/
+/adapters/claude-code/tsconfig.json
