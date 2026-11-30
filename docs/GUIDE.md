@@ -48,15 +48,15 @@ For non-interactive setup, specify `--yes`, `--harness`, and `--scope`; add `--s
 memento setup --yes --harness opencode --scope project --start-daemon
 ```
 
-Native SQLite is the default for new setups. Existing saved setups keep their mode. A directly launched `mementod` defaults to Qdrant unless `MEMENTO_STORE=sqlite` is set. To select a mode explicitly, choose it in the wizard or pass `--daemon native|docker|external`:
+Native mode is the default for new setups. Both native and Docker mode use SQLite, as does a directly launched `mementod`. To select a mode explicitly, choose it in the wizard or pass `--daemon native|docker|external`:
 
 ```sh
 memento setup --yes --harness opencode --scope project --daemon native
 ```
 
-Use `--daemon docker` for a server or shared daemon that runs Qdrant in Docker.
+Use `--daemon docker` for a containerized daemon with its own persistent SQLite volume, or `--daemon external` to connect to an independently managed daemon.
 
-Native setup warms the embedding model and enables OpenCode plugin autostart. The daemon starts on demand for CLI, MCP, and configured OpenCode plugin requests and exits after 30 minutes without requests by default. To bring Docker memories over, see [Upgrading from v0.2](#upgrading-from-v02) and [deployment notes](../deploy/README.md).
+Native setup warms the embedding model and enables OpenCode plugin autostart. The daemon starts on demand for CLI, MCP, and configured OpenCode plugin requests and exits after 30 minutes without requests by default. For data still in Qdrant, see [moving legacy Qdrant data to SQLite](#moving-legacy-qdrant-data-to-sqlite).
 
 Native setup records its daemon URL. Automatic startup and `memento daemon up` only start the native daemon for that configured loopback HTTP origin; older receipts without a URL use `http://127.0.0.1:7377`. An unreachable different URL reports an error instead of opening the native store. Rerun setup with the intended URL to configure a custom native port.
 
@@ -102,13 +102,19 @@ curl -fsSL https://github.com/luckynee/memento/releases/latest/download/install.
 memento update --refresh
 ```
 
-The installer keeps your saved setup. From v0.3 on, `memento update` works normally. After an update or refresh, memento detects a Docker memory volume (Compose project `memento`, or `MEMENTO_COMPOSE_PROJECT`) and, on a terminal, asks "Move your N memories from Docker to the native daemon? [Y/n]". Without a terminal it prints the hint `memento daemon migrate`, and `memento doctor` warns until you migrate.
+The installer keeps your saved setup. From v0.3 on, `memento update` works normally. If refresh asks you to migrate Qdrant data or refuses to replace the old stack, follow the steps below.
+
+## Moving legacy Qdrant data to SQLite
+
+Existing SQLite databases do not need a backend migration. If your memories are still in Qdrant, don't replace the legacy Compose file or delete its volume. For a managed installation (Compose project `memento`, or the project set in `MEMENTO_COMPOSE_PROJECT`), use:
 
 ```sh
 memento daemon migrate
 ```
 
-Migration stops only the Docker `mementod`, re-embeds every memory in a one-off container on the Compose network (no ports opened), switches to native mode, verifies the segment count, then stops the Docker stack. The Qdrant volume is kept as a backup; delete it with `memento daemon prune-docker`, which refuses while the saved mode is `docker` (the volume would be your live memory) and never touches native data. Do not use `memento remove --purge` for this: it deletes your native memories too. Any failure restarts Docker and leaves your saved mode unchanged. `--yes` skips the prompt, `--keep-docker-running` leaves Qdrant running, and `--force` first moves an existing native database to `memento.db.bak-<timestamp>` (restored on failure).
+Migration uses the published v0.5.0 daemon image's read-only importer, with the old `mementod` stopped so no one writes to Qdrant during the copy. It re-embeds memories, starts native SQLite, verifies the segment count, and keeps the Qdrant volume as a backup. If you confirm the migration, `memento daemon prune-docker` can clean up the old Docker stack; don't use `memento remove --purge`, which also deletes native memories.
+
+`--yes` skips confirmation, `--keep-docker-running` leaves the old Qdrant service running, and `--force` backs up an existing native database to `memento.db.bak-<timestamp>` before replacing it. On a failed migration, the CLI attempts to restore the old stack and database. For an independently managed Qdrant instance, stop every writer and use the importer from the [v0.5.0 release](https://github.com/luckynee/memento/releases/tag/v0.5.0) before starting a current daemon against the exported database. After migration, remove any `MEMENTO_STORE=qdrant`, `MEMENTO_QDRANT_URL`, and `MEMENTO_COLLECTION_PREFIX` settings from the daemon's environment.
 
 ## Upgrading to v0.4
 
@@ -121,7 +127,7 @@ memento update
 Existing memories are converted in place; nothing needs reinstalling or re-ingesting.
 
 - Native mode: on first start the daemon saves a snapshot of your database as `memento.db.v1-backup` (owner-only), upgrades its format, and re-embeds older memories in the background, newest first. Keyword search covers every memory immediately; meaning-based search covers each memory once it is converted. In one foreground run on an i9-13950HX, conversion ran at 6.8 segments per second; background throughput and other machines may differ. It pauses while requests are served and resumes after a restart. `memento doctor` shows `background re-embedding in progress pending=N` until it finishes.
-- Docker mode: the daemon re-embeds the Qdrant collection in place in the same way. There is no automatic backup, so back up the Qdrant volume first if you may want to roll back.
+- Legacy Docker/Qdrant users should follow the [migration steps above](#moving-legacy-qdrant-data-to-sqlite).
 - Rollback (native): stop the daemon, copy `memento.db.v1-backup` over `memento.db`, and reinstall the previous release with the installer and `MEMENTO_VERSION=0.3.3 MEMENTO_NO_SETUP=1`. The snapshot is taken at upgrade time, so memories stored afterwards are not in it.
 - Jev plugin options are ignored with a warning, and a leftover `jev.json` is unused; you can remove both.
 
@@ -178,13 +184,13 @@ memento daemon up|down|status|logs [-f]|pull|ensure
 - `memento update --check` checks for an update; `--version <x.y.z>` selects a release; `--refresh` reapplies saved setup without replacing binaries. Refresh also pulls and starts Docker mode or restarts native mode.
 - Binary replacement is for installer-managed installs. For Cargo installs, use `cargo install --path crates/memento-cli` or the installer.
 - `memento doctor --offline` skips the latest-release check.
-- `memento daemon` manages Docker or native mode; `logs -f` follows its logs, `pull` is Docker-only, and `ensure` starts native mode if needed. External mode supports health status but is not managed. `memento daemon migrate [--yes] [--keep-docker-running] [--force]` moves Docker memories to native storage. `memento daemon prune-docker [--yes] [--force]` deletes only the old Docker containers, network, `<project>_qdrant_storage` volume and rendered compose file; it refuses in `docker` mode and, in `external` mode with a Docker volume present, without `--force`.
+- `memento daemon` manages Docker or native mode; `logs -f` follows its logs, `pull` is Docker-only, and `ensure` starts native mode if needed. External mode supports health status but is not managed. `memento daemon migrate [--yes] [--keep-docker-running] [--force]` moves legacy Qdrant memories to native SQLite. `memento daemon prune-docker [--yes] [--force]` removes an old Qdrant backup, not a current SQLite Docker deployment.
 
 ## Removing memento
 
 `memento remove` previews removal and lets you choose harness integrations from a checklist, or select them with `--harness`. Use `--dry-run` to preview without changes. Normal removal keeps memory data, binaries, and shared assets that other integrations may need.
 
-`memento remove --purge` additionally destroys the managed daemon's data, including every memory in the native database (the preview states how many); to delete only the old Docker backup use `memento daemon prune-docker`. It removes: the Docker Qdrant volume, Compose project and files, the native SQLite database with its backups, the native lock and log, the cached embedding model, and the embedded plugin. The preview lists every path. It requires a saved managed (Docker or native) daemon and typing `purge` in a terminal; non-interactive purge requires `--yes`.
+`memento remove --purge` additionally destroys managed memory. Review the preview before confirming; use `memento daemon prune-docker` instead if you only want to remove a legacy Qdrant backup. Purge requires a saved managed daemon and typing `purge` in a terminal; non-interactive purge requires `--yes`.
 
 ## Cleaning up memory
 

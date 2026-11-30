@@ -1,7 +1,7 @@
 use std::{
     fs::{File, OpenOptions},
     io::Write,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -14,13 +14,11 @@ use axum::{
 };
 use clap::{Parser, Subcommand};
 use mementod::{
-    config::{Config, cache_dir, sqlite_path},
+    config::{Config, cache_dir, validate_store_selection},
     embed::CandleEmbedder,
-    migrate::migrate,
     routes::{AppState, RouterState, backfill_activity, router_with_state, run_stale_sweep},
     store::Store,
 };
-use qdrant_client::Qdrant;
 
 #[derive(Parser)]
 struct Cli {
@@ -33,16 +31,6 @@ enum Command {
     Serve,
     Warmup,
     Reembed,
-    Migrate {
-        #[arg(long)]
-        to: Option<PathBuf>,
-        #[arg(long)]
-        qdrant_url: Option<String>,
-        #[arg(long)]
-        prefix: Option<String>,
-        #[arg(long)]
-        force: bool,
-    },
 }
 
 fn main() -> Result<()> {
@@ -90,6 +78,9 @@ async fn run() -> Result<()> {
         )
         .init();
     let cli = Cli::parse();
+    if matches!(cli.command, Command::Serve | Command::Reembed) {
+        validate_store_selection()?;
+    }
     let config = Config::from_env()?;
     let _lock = if matches!(cli.command, Command::Serve | Command::Reembed) {
         match config.lock_path.as_deref().map(acquire_lock).transpose()? {
@@ -109,48 +100,9 @@ async fn run() -> Result<()> {
     let embedder = Arc::new(CandleEmbedder::new().await?);
     match cli.command {
         Command::Warmup => return Ok(()),
-        Command::Migrate {
-            to,
-            qdrant_url,
-            prefix,
-            force,
-        } => {
-            let destination = match to {
-                Some(path) => path,
-                None => sqlite_path()?,
-            };
-            let report = migrate(
-                qdrant_url.as_deref().unwrap_or(&config.qdrant_url),
-                prefix.as_deref().unwrap_or(&config.collection_prefix),
-                &destination,
-                force,
-                embedder,
-            )
-            .await?;
-            println!("segments: {}", report.counts[0]);
-            println!("sessions: {}", report.counts[1]);
-            println!("continuations: {}", report.counts[2]);
-            println!("elapsed: {:.3}s", report.elapsed.as_secs_f64());
-            for (field, count) in report.ignored_segment_fields {
-                eprintln!("warning: segment parser ignores {field}: {count} points");
-            }
-            for (field, count) in report.preserved_segment_fields {
-                eprintln!(
-                    "warning: segment parser ignores {field}: {count} points; preserved for deduplication"
-                );
-            }
-            return Ok(());
-        }
         Command::Serve | Command::Reembed => {}
     }
-    let store = if config.store == "sqlite" {
-        Store::sqlite(config.sqlite_path.clone(), embedder).await?
-    } else {
-        let client = Qdrant::from_url(&config.qdrant_url)
-            .build()
-            .context("configuring Qdrant client")?;
-        Store::new(client, &config.collection_prefix, embedder)
-    };
+    let store = Store::sqlite(config.sqlite_path.clone(), embedder).await?;
     store
         .ensure_schema()
         .await

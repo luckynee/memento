@@ -10,7 +10,6 @@ use memento_core::{
     protocol::{ContinuationRecord, Role, SessionRecord},
     segment::Segment,
 };
-use qdrant_client::qdrant::{PointId, point_id::PointIdOptions};
 use rusqlite::{Connection, params, params_from_iter, types::Value};
 use uuid::Uuid;
 
@@ -67,6 +66,10 @@ impl SqliteConnection {
 }
 
 impl SqliteStore {
+    pub async fn sqlite(path: PathBuf, embedder: Arc<dyn Embedder>) -> Result<Self> {
+        Self::open(path, embedder).await
+    }
+
     pub async fn open(path: PathBuf, embedder: Arc<dyn Embedder>) -> Result<Self> {
         ensure!(
             embedder.dimensions() == 384,
@@ -143,6 +146,10 @@ impl SqliteStore {
                 .context("checking SQLite health")
         })
         .await
+    }
+
+    pub async fn embed_documents(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
+        self.embedder.embed_documents(texts).await
     }
 
     pub fn model_id(&self) -> &str {
@@ -382,104 +389,6 @@ impl SqliteStore {
         Ok(())
     }
 
-    pub(crate) async fn migrate_segments(
-        &self,
-        segments: Vec<(Segment, Option<String>, Option<String>)>,
-    ) -> Result<()> {
-        let vectors = self
-            .embedder
-            .embed_documents(
-                segments
-                    .iter()
-                    .map(|(segment, _, _)| segment.text.clone())
-                    .collect(),
-            )
-            .await
-            .context("embedding migration batch")?;
-        ensure!(
-            vectors.len() == segments.len(),
-            "embedder returned incorrect vector count"
-        );
-        let model_id = self.embedder.model_id().to_owned();
-        self.run(move |connection| {
-            connection.invalidate_dense_cache();
-            let transaction = connection.transaction()?;
-            for ((segment, role, provenance), vector) in segments.iter().zip(vectors) {
-                write_segment(&transaction, segment, &vector, role.as_deref(), &model_id)?;
-                transaction.execute(
-                    "UPDATE segments SET provenance = ?1 WHERE id = ?2",
-                    params![provenance, segment.id.to_string()],
-                )?;
-            }
-            transaction
-                .commit()
-                .context("committing migrated segment batch")
-        })
-        .await
-    }
-
-    pub(crate) async fn migrate_payload(
-        &self,
-        collection: &'static str,
-        id: String,
-        payload: serde_json::Value,
-    ) -> Result<()> {
-        self.run(move |connection| {
-            let project = payload.get("project").and_then(|value| value.as_str()).context("missing project")?;
-            let encoded = serde_json::to_string(&payload)?;
-            match collection {
-                "sessions" => {
-                    let harness = payload.get("harness").and_then(|value| value.as_str()).context("missing session harness")?;
-                    let session = payload.get("session").and_then(|value| value.as_str()).context("missing session id")?;
-                    connection.execute(
-                        "INSERT INTO sessions(id,harness,project,session,payload) VALUES (?1,?2,?3,?4,?5)",
-                        params![id, harness, project, session, encoded],
-                    )?;
-                }
-                "continuations" => {
-                    connection.execute(
-                        "INSERT INTO continuations(id,project,payload) VALUES (?1,?2,?3)",
-                        params![id, project, encoded],
-                    )?;
-                }
-                _ => anyhow::bail!("invalid migration collection {collection}"),
-            }
-            Ok(())
-        }).await
-    }
-
-    pub(crate) async fn migration_counts(&self) -> Result<[u64; 3]> {
-        self.run(|connection| {
-            Ok([
-                connection
-                    .query_row("SELECT count(*) FROM segments", [], |row| {
-                        row.get::<_, i64>(0)
-                    })?
-                    .try_into()?,
-                connection
-                    .query_row("SELECT count(*) FROM sessions", [], |row| {
-                        row.get::<_, i64>(0)
-                    })?
-                    .try_into()?,
-                connection
-                    .query_row("SELECT count(*) FROM continuations", [], |row| {
-                        row.get::<_, i64>(0)
-                    })?
-                    .try_into()?,
-            ])
-        })
-        .await
-    }
-
-    pub(crate) async fn finish_migration(&self) -> Result<()> {
-        self.run(|connection| {
-            connection
-                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;")
-                .context("checkpointing migrated SQLite database")
-        })
-        .await
-    }
-
     pub async fn ingest_segments(
         &self,
         segments: &[Segment],
@@ -627,6 +536,19 @@ impl SqliteStore {
                 .collect())
         })
         .await
+    }
+
+    pub async fn latest_by_keys(
+        &self,
+        project: &str,
+        keys: &[String],
+    ) -> Result<HashMap<String, memento_core::key::KeyLatest>> {
+        if keys.is_empty() {
+            return Ok(HashMap::new());
+        }
+        Ok(memento_core::key::latest_per_key(
+            &self.keyed_segments(project, Some(keys)).await?,
+        ))
     }
 
     pub async fn mark_recalled(&self, ids: &[Uuid]) -> Result<()> {
@@ -786,7 +708,11 @@ impl SqliteStore {
 
     pub async fn upsert_session(&self, session: SessionRecord) -> Result<()> {
         self.run(move |connection| {
-            let id = Uuid::new_v5(&SESSION_NAMESPACE, format!("{}/{}", session.harness, session.session).as_bytes()).to_string();
+            let id = Uuid::new_v5(
+                &SESSION_NAMESPACE,
+                format!("{}/{}", session.harness, session.session).as_bytes(),
+            )
+            .to_string();
             let payload = serde_json::to_string(&session)?;
             connection.execute("INSERT INTO sessions(id,harness,project,session,payload) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET harness=excluded.harness,project=excluded.project,session=excluded.session,payload=excluded.payload", params![id, session.harness, session.project, session.session, payload])?;
             Ok(())
@@ -844,19 +770,6 @@ impl SqliteStore {
     }
 
     pub async fn upsert_continuation(&self, record: ContinuationRecord) -> Result<()> {
-        let legacy_id = Uuid::new_v5(&CONTINUATION_NAMESPACE, record.project.as_bytes());
-        if self
-            .list_continuations(&record.project)
-            .await?
-            .iter()
-            .any(|(id, existing)| {
-                id == &PointId::from(legacy_id.to_string())
-                    && existing.target_harness == record.target_harness
-            })
-        {
-            self.delete_continuation(legacy_id.to_string().into())
-                .await?;
-        }
         let id = Uuid::new_v5(
             &CONTINUATION_NAMESPACE,
             format!(
@@ -866,11 +779,10 @@ impl SqliteStore {
             )
             .as_bytes(),
         );
-        self.write_continuation(id.to_string().into(), record).await
+        self.write_continuation(id.to_string(), record).await
     }
 
-    pub async fn write_continuation(&self, id: PointId, record: ContinuationRecord) -> Result<()> {
-        let id = point_id(id)?;
+    pub async fn write_continuation(&self, id: String, record: ContinuationRecord) -> Result<()> {
         self.run(move |connection| {
             let payload = serde_json::to_string(&record)?;
             connection.execute("INSERT INTO continuations(id,project,payload) VALUES (?1,?2,?3) ON CONFLICT(id) DO UPDATE SET project=excluded.project,payload=excluded.payload", params![id, record.project, payload])?;
@@ -881,7 +793,7 @@ impl SqliteStore {
     pub async fn list_continuations(
         &self,
         project: &str,
-    ) -> Result<Vec<(PointId, ContinuationRecord)>> {
+    ) -> Result<Vec<(String, ContinuationRecord)>> {
         let project = project.to_owned();
         self.run(move |connection| {
             let mut statement = connection
@@ -892,7 +804,7 @@ impl SqliteStore {
             rows.map(|row| {
                 let (id, payload) = row?;
                 Ok((
-                    id.into(),
+                    id,
                     serde_json::from_str(&payload).context("decoding SQLite continuation")?,
                 ))
             })
@@ -901,8 +813,7 @@ impl SqliteStore {
         .await
     }
 
-    pub async fn delete_continuation(&self, id: PointId) -> Result<()> {
-        let id = point_id(id)?;
+    pub async fn delete_continuation(&self, id: String) -> Result<()> {
         self.run(move |connection| {
             connection.execute("DELETE FROM continuations WHERE id=?1", [id])?;
             Ok(())
@@ -964,14 +875,6 @@ fn write_backup(connection: &Connection, path: &std::path::Path, suffix: &str) -
     })();
     let _ = std::fs::remove_file(temporary);
     result
-}
-
-fn point_id(id: PointId) -> Result<String> {
-    match id.point_id_options {
-        Some(PointIdOptions::Uuid(id)) => Ok(id),
-        Some(PointIdOptions::Num(id)) => Ok(id.to_string()),
-        None => Err(anyhow!("missing continuation point id")),
-    }
 }
 
 fn validate_filter(filter: &ScopeFilter) -> Result<()> {
@@ -1394,7 +1297,7 @@ mod tests {
             .unwrap();
         assert_cached_search_matches_reload(&store, &filters).await;
         store
-            .migrate_segments(vec![(second.clone(), None, None)])
+            .upsert_segments(std::slice::from_ref(&second))
             .await
             .unwrap();
         assert_cached_search_matches_reload(&store, &filters).await;

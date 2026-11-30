@@ -30,11 +30,11 @@ export XDG_CONFIG_HOME="$temp_dir/config"
 export XDG_DATA_HOME="$temp_dir/data"
 export XDG_STATE_HOME="$temp_dir/state"
 export XDG_CACHE_HOME="$temp_dir/cache"
-export MEMENTO_STORE=sqlite
 export MEMENTO_BIND=127.0.0.1:17377
 export MEMENTO_SQLITE_PATH="$temp_dir/memento.db"
 export FASTEMBED_CACHE_DIR="$temp_dir/models"
-unset MEMENTO_TOKEN MEMENTO_LOCK_PATH HF_HOME
+unset MEMENTO_STORE MEMENTO_TOKEN MEMENTO_LOCK_PATH HF_HOME
+unset MEMENTO_QDRANT_URL MEMENTO_COLLECTION_PREFIX
 
 ls -l "$bin_dir/memento" "$bin_dir/memento-mcp" "$bin_dir/mementod"
 "$bin_dir/memento" --version

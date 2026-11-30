@@ -43,6 +43,10 @@ fn docker_check(args: &[&str]) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+fn should_inspect_docker_storage(docker: bool, compose: bool) -> bool {
+    docker && compose
+}
+
 fn daemon_health(cli: &Cli) -> Result<Option<Value>, CliError> {
     let url = crate::endpoint(&cli.url, &["health"])?;
     let client = reqwest::blocking::Client::builder()
@@ -693,19 +697,45 @@ pub(super) fn run(cli: &Cli, args: &DoctorArgs) -> Result<(), CliError> {
     let mode = crate::daemon::saved_mode(setup)?;
     let mut native_binary_present = false;
     println!("ok: daemon mode {}", mode.name());
-    if mode != crate::daemon::DaemonMode::Native {
-        match crate::daemon::docker_memory_exists() {
-            Ok(true) => println!("warn: Docker memory found; run memento daemon migrate"),
-            Ok(false) => {}
-            Err(error) => println!("warn: Docker memory detection: {}", error.message),
+    let docker = docker_check(&["--version"]);
+    println!(
+        "{}: docker {}",
+        if docker { "ok" } else { "warn" },
+        if docker { "present" } else { "not found" }
+    );
+    let compose = docker && docker_check(&["compose", "version"]);
+    if docker {
+        println!(
+            "{}: docker compose {}",
+            if compose { "ok" } else { "warn" },
+            if compose { "present" } else { "not found" }
+        );
+        if should_inspect_docker_storage(docker, compose)
+            && mode != crate::daemon::DaemonMode::Native
+        {
+            match crate::daemon::docker_memory_exists() {
+                Ok(true) => println!("warn: Docker memory found; run memento daemon migrate"),
+                Ok(false) => {}
+                Err(error) => println!("warn: Docker memory detection: {}", error.message),
+            }
+        }
+        if should_inspect_docker_storage(docker, compose) {
+            match crate::daemon::docker_memory_description() {
+                Ok(Some(description)) => println!("ok: {description}"),
+                Ok(None) => {}
+                Err(error) => println!("warn: Docker storage detection: {}", error.message),
+            }
+        }
+        if should_inspect_docker_storage(docker, compose)
+            && mode == crate::daemon::DaemonMode::Native
+            && crate::daemon::docker_memory_exists().unwrap_or(false)
+        {
+            println!(
+                "warn: legacy Qdrant Docker memory volume still exists; delete it with memento daemon prune-docker"
+            );
         }
     }
     if mode == crate::daemon::DaemonMode::Native {
-        if let Ok(true) = crate::daemon::docker_memory_exists() {
-            println!(
-                "warn: old Docker memory volume still exists; delete it with memento daemon prune-docker"
-            );
-        }
         match crate::daemon::native_binary() {
             Ok(path) => {
                 native_binary_present = true;
@@ -742,18 +772,6 @@ pub(super) fn run(cli: &Cli, args: &DoctorArgs) -> Result<(), CliError> {
             cache.display()
         );
     }
-    let docker = docker_check(&["--version"]);
-    println!(
-        "{}: docker {}",
-        if docker { "ok" } else { "warn" },
-        if docker { "present" } else { "not found" }
-    );
-    let compose = docker_check(&["compose", "version"]);
-    println!(
-        "{}: docker compose {}",
-        if compose { "ok" } else { "warn" },
-        if compose { "present" } else { "not found" }
-    );
     match daemon_health(cli) {
         Ok(Some(health)) if health.get("ok").and_then(Value::as_bool) == Some(true) => {
             let daemon_version = health.get("version").and_then(Value::as_str);
@@ -811,6 +829,14 @@ pub(super) fn run(cli: &Cli, args: &DoctorArgs) -> Result<(), CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docker_storage_inspection_requires_docker_and_compose() {
+        assert!(!should_inspect_docker_storage(false, false));
+        assert!(!should_inspect_docker_storage(false, true));
+        assert!(!should_inspect_docker_storage(true, false));
+        assert!(should_inspect_docker_storage(true, true));
+    }
 
     #[test]
     fn unavailable_native_daemon_with_binary_and_no_lock_is_ok() {

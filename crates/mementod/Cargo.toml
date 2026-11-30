@@ -14,7 +14,6 @@ clap.workspace = true
 candle-core = "0.11.0"
 fastembed = { workspace = true, features = ["bert-text"] }
 memento-core = { path = "../memento-core" }
-qdrant-client.workspace = true
 rusqlite = { version = "0.38", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true

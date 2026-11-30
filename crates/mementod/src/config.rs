@@ -5,11 +5,8 @@ use anyhow::{Context, Result};
 #[derive(Debug, Clone)]
 pub struct Config {
     pub bind: SocketAddr,
-    pub store: String,
     pub sqlite_path: PathBuf,
-    pub qdrant_url: String,
     pub token: Option<String>,
-    pub collection_prefix: String,
     pub cache_dir: Option<PathBuf>,
     pub duplicate_cosine_threshold: f32,
     pub duplicate_jaccard_threshold: f32,
@@ -21,33 +18,16 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self> {
-        let store = match env::var("MEMENTO_STORE")
-            .unwrap_or_else(|_| "qdrant".into())
-            .as_str()
-        {
-            "qdrant" => "qdrant".to_owned(),
-            "sqlite" => "sqlite".to_owned(),
-            value => anyhow::bail!("invalid MEMENTO_STORE: {value}"),
-        };
-        let sqlite_path = if store == "sqlite" {
-            sqlite_path()?
-        } else {
-            PathBuf::new()
-        };
+        validate_store_selection()?;
         Ok(Self {
             bind: env::var("MEMENTO_BIND")
                 .unwrap_or_else(|_| "127.0.0.1:7377".into())
                 .parse()
                 .context("invalid MEMENTO_BIND")?,
-            store,
-            sqlite_path,
-            qdrant_url: env::var("MEMENTO_QDRANT_URL")
-                .unwrap_or_else(|_| "http://127.0.0.1:6334".into()),
+            sqlite_path: sqlite_path()?,
             token: env::var("MEMENTO_TOKEN")
                 .ok()
                 .filter(|value| !value.is_empty()),
-            collection_prefix: env::var("MEMENTO_COLLECTION_PREFIX")
-                .unwrap_or_else(|_| "memento".into()),
             cache_dir: Some(cache_dir()?),
             duplicate_cosine_threshold: env::var("MEMENTO_DUPLICATE_COSINE_THRESHOLD")
                 .unwrap_or_else(|_| "0.95".into())
@@ -74,6 +54,31 @@ impl Config {
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from),
         })
+    }
+}
+
+pub fn validate_store_selection() -> Result<()> {
+    let legacy_settings = ["MEMENTO_QDRANT_URL", "MEMENTO_COLLECTION_PREFIX"]
+        .iter()
+        .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()));
+    validate_store_value(env::var("MEMENTO_STORE"), legacy_settings)
+}
+
+fn validate_store_value(
+    selection: std::result::Result<String, env::VarError>,
+    legacy_settings: bool,
+) -> Result<()> {
+    match selection {
+        Ok(value) if value == "sqlite" => Ok(()),
+        Ok(value) if value == "qdrant" => anyhow::bail!(
+            "MEMENTO_STORE=qdrant is no longer supported; use the versioned legacy migration image and unset MEMENTO_STORE"
+        ),
+        Ok(value) => anyhow::bail!("invalid MEMENTO_STORE: {value}; supported value: sqlite"),
+        Err(env::VarError::NotPresent) if legacy_settings => anyhow::bail!(
+            "legacy Qdrant settings detected; migrate before removing MEMENTO_QDRANT_URL and MEMENTO_COLLECTION_PREFIX or explicitly select SQLite"
+        ),
+        Err(env::VarError::NotPresent) => Ok(()),
+        Err(error) => Err(error).context("reading MEMENTO_STORE"),
     }
 }
 
@@ -119,7 +124,23 @@ fn stale_seconds(seconds: Option<&str>, days: Option<&str>) -> Result<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::stale_seconds;
+    use super::{stale_seconds, validate_store_value};
+    use std::env;
+
+    #[test]
+    fn sqlite_is_the_only_supported_explicit_store() {
+        assert!(validate_store_value(Err(env::VarError::NotPresent), false).is_ok());
+        assert!(validate_store_value(Err(env::VarError::NotPresent), true).is_err());
+        assert!(validate_store_value(Ok("sqlite".into()), true).is_ok());
+        let error = validate_store_value(Ok("qdrant".into()), false).unwrap_err();
+        assert!(error.to_string().contains("no longer supported"));
+        assert!(
+            validate_store_value(Ok("unknown".into()), false)
+                .unwrap_err()
+                .to_string()
+                .contains("supported value: sqlite")
+        );
+    }
 
     #[test]
     fn stale_seconds_precedence_and_parsing() {

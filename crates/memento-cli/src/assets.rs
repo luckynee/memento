@@ -67,6 +67,12 @@ pub(super) fn daemon_image(image_override: Option<&str>) -> &str {
         ))
 }
 
+pub(super) fn migration_image(image_override: Option<&str>) -> &str {
+    image_override
+        .filter(|image| !image.trim().is_empty())
+        .unwrap_or("ghcr.io/luckynee/mementod:0.5.0")
+}
+
 pub(super) fn render_compose(image_override: Option<&str>) -> String {
     let image = daemon_image(image_override);
     include_str!("../assets/compose.yaml")
@@ -92,6 +98,16 @@ mod tests {
         assert!(
             render_compose(Some("example/mementod:test"))
                 .contains("image: \"example/mementod:test\"")
+        );
+        let compose = render_compose(None);
+        assert!(compose.contains("MEMENTO_STORE: sqlite"));
+        assert!(compose.contains("MEMENTO_SQLITE_PATH: /var/lib/memento/memento.db"));
+        assert!(compose.contains("sqlite_storage:/var/lib/memento"));
+        assert!(!compose.contains("qdrant"));
+        assert_eq!(migration_image(None), "ghcr.io/luckynee/mementod:0.5.0");
+        assert_eq!(
+            migration_image(Some("example/legacy-mementod:test")),
+            "example/legacy-mementod:test"
         );
     }
 

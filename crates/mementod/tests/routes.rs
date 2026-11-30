@@ -6,13 +6,11 @@ use mementod::{
     routes::{AppState, backfill_activity, router},
     store::Store,
 };
-use qdrant_client::{Qdrant, qdrant::DeleteCollectionBuilder};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
-use uuid::Uuid;
 
 async fn request(
     address: &str,
@@ -48,20 +46,12 @@ async fn request(
 
 #[tokio::test]
 async fn route_workflow() {
-    let Ok(url) = std::env::var("MEMENTO_TEST_QDRANT_URL") else {
-        eprintln!("skipping Qdrant route test: MEMENTO_TEST_QDRANT_URL is unset");
-        return;
-    };
-    let client = Qdrant::from_url(&url).build().unwrap();
-    let prefix = format!(
-        "memento_routes_{}",
-        Uuid::new_v5(
-            &Uuid::NAMESPACE_OID,
-            format!("{:?}", std::time::SystemTime::now()).as_bytes()
-        )
-        .simple()
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(
+        Store::sqlite(directory.path().join("routes.db"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
     );
-    let store = Arc::new(Store::new(client.clone(), &prefix, Arc::new(FakeEmbedder)));
     store.ensure_schema().await.unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
@@ -69,11 +59,8 @@ async fn route_workflow() {
         store: Arc::clone(&store),
         config: Config {
             bind: listener.local_addr().unwrap(),
-            store: "qdrant".into(),
-            sqlite_path: Default::default(),
-            qdrant_url: url,
+            sqlite_path: directory.path().join("routes.db"),
             token: Some("test-token".into()),
-            collection_prefix: prefix.clone(),
             cache_dir: None,
             duplicate_cosine_threshold: 0.95,
             duplicate_jaccard_threshold: 0.8,
@@ -89,73 +76,40 @@ async fn route_workflow() {
     let test_store = Arc::clone(&store);
     let result = tokio::spawn(async move { run_workflow(&address, &test_store).await }).await;
     server.abort();
-    for collection in [
-        format!("{prefix}_segments"),
-        format!("{prefix}_sessions"),
-        format!("{prefix}_continuations"),
-    ] {
-        client
-            .delete_collection(DeleteCollectionBuilder::new(collection))
-            .await
-            .unwrap();
-    }
     result.unwrap();
 }
 
 #[tokio::test]
-async fn digest_and_scroll_match_sqlite_and_qdrant() {
-    let Ok(url) = std::env::var("MEMENTO_TEST_QDRANT_URL") else {
-        eprintln!("skipping digest parity test: MEMENTO_TEST_QDRANT_URL is unset");
-        return;
-    };
-    let client = Qdrant::from_url(&url).build().unwrap();
-    let prefix = format!(
-        "memento_parity_{}",
-        Uuid::new_v5(
-            &Uuid::NAMESPACE_OID,
-            format!("{:?}", std::time::SystemTime::now()).as_bytes()
-        )
-        .simple()
-    );
-    let qdrant = Arc::new(Store::new(client.clone(), &prefix, Arc::new(FakeEmbedder)));
+async fn digest_and_scroll_match_sqlite_after_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("parity.db");
     let sqlite = Arc::new(
-        Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))
+        Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
             .await
             .unwrap(),
     );
-    qdrant.ensure_schema().await.unwrap();
     sqlite.ensure_schema().await.unwrap();
-    let mut servers = Vec::new();
-    for store in [Arc::clone(&qdrant), Arc::clone(&sqlite)] {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        let app = router(AppState {
-            store,
-            config: Config {
-                bind: listener.local_addr().unwrap(),
-                store: "sqlite".into(),
-                sqlite_path: Default::default(),
-                qdrant_url: String::new(),
-                token: None,
-                collection_prefix: String::new(),
-                cache_dir: None,
-                duplicate_cosine_threshold: 0.95,
-                duplicate_jaccard_threshold: 0.8,
-                stale_secs: 0,
-                stale_sweep_secs: 3600,
-                idle_exit_secs: 0,
-                lock_path: None,
-            },
-            policy: Default::default(),
-            rerank: Default::default(),
-        });
-        servers.push((
-            address,
-            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
-        ));
-    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let app = router(AppState {
+        store: sqlite.clone(),
+        config: Config {
+            bind: listener.local_addr().unwrap(),
+            sqlite_path: path.clone(),
+            token: None,
+            cache_dir: None,
+            duplicate_cosine_threshold: 0.95,
+            duplicate_jaccard_threshold: 0.8,
+            stale_secs: 0,
+            stale_sweep_secs: 3600,
+            idle_exit_secs: 0,
+            lock_path: None,
+        },
+        policy: Default::default(),
+        rerank: Default::default(),
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let result = tokio::spawn(async move {
-        for (address, _) in &servers {
             for (method, path, body) in [
                 (
                     "POST",
@@ -178,11 +132,10 @@ async fn digest_and_scroll_match_sqlite_and_qdrant() {
                     ]}),
                 ),
             ] {
-                assert_eq!(request(address, method, path, None, &body.to_string()).await.0, 200);
+                assert_eq!(request(&address, method, path, None, &body.to_string()).await.0, 200);
             }
-        }
-        let first = request(
-            &servers[0].0,
+    let first = request(
+            &address,
             "GET",
             "/v1/digest?harness=h&project=p&session=child",
             None,
@@ -190,7 +143,7 @@ async fn digest_and_scroll_match_sqlite_and_qdrant() {
         )
         .await;
         let second = request(
-            &servers[1].0,
+            &address,
             "GET",
             "/v1/digest?harness=h&project=p&session=child",
             None,
@@ -206,25 +159,12 @@ async fn digest_and_scroll_match_sqlite_and_qdrant() {
             project: Some("p".into()),
             ..Default::default()
         };
-        assert_eq!(
-            qdrant.scroll_segments(&filter).await.unwrap(),
-            sqlite.scroll_segments(&filter).await.unwrap()
-        );
-        for (_, server) in servers {
-            server.abort();
-        }
+        let before_reopen = sqlite.scroll_segments(&filter).await.unwrap();
+        let reopened = Store::sqlite(path.clone(), Arc::new(FakeEmbedder)).await.unwrap();
+        assert_eq!(before_reopen, reopened.scroll_segments(&filter).await.unwrap());
     })
     .await;
-    for collection in [
-        format!("{prefix}_segments"),
-        format!("{prefix}_sessions"),
-        format!("{prefix}_continuations"),
-    ] {
-        client
-            .delete_collection(DeleteCollectionBuilder::new(collection))
-            .await
-            .unwrap();
-    }
+    server.abort();
     result.unwrap();
 }
 
@@ -244,11 +184,8 @@ async fn sqlite_route_workflow() {
         store: Arc::clone(&store),
         config: Config {
             bind: listener.local_addr().unwrap(),
-            store: "sqlite".into(),
             sqlite_path: path.clone(),
-            qdrant_url: String::new(),
             token: Some("test-token".into()),
-            collection_prefix: String::new(),
             cache_dir: None,
             duplicate_cosine_threshold: 0.95,
             duplicate_jaccard_threshold: 0.8,
@@ -283,11 +220,8 @@ async fn recalled_assistant_demotes_latest_question_in_window() {
         store: store.clone(),
         config: Config {
             bind: listener.local_addr().unwrap(),
-            store: "sqlite".into(),
             sqlite_path: Default::default(),
-            qdrant_url: String::new(),
             token: None,
-            collection_prefix: String::new(),
             cache_dir: None,
             duplicate_cosine_threshold: 1.1,
             duplicate_jaccard_threshold: 1.1,
@@ -410,11 +344,8 @@ async fn shutdown_endpoint_requires_token_and_loopback() {
         store: store.clone(),
         config: Config {
             bind: listener.local_addr().unwrap(),
-            store: "sqlite".into(),
             sqlite_path: path.clone(),
-            qdrant_url: String::new(),
             token: Some("test-token".into()),
-            collection_prefix: String::new(),
             cache_dir: None,
             duplicate_cosine_threshold: 0.95,
             duplicate_jaccard_threshold: 0.8,
@@ -1943,32 +1874,6 @@ async fn continuation_slots_workflow(address: &str, store: &Store) {
             .iter()
             .any(|(_, record)| record.target_harness.as_deref() == Some("claude-code"))
     );
-
-    let legacy = ContinuationRecord {
-        project: "slots".into(),
-        parent_harness: "opencode".into(),
-        parent_session: "parent-b".into(),
-        target_harness: Some("legacy".into()),
-        created: Utc::now(),
-        claimed_by: None,
-        claimed_at: None,
-    };
-    let legacy_id = Uuid::new_v5(
-        &Uuid::from_u128(0x8bcc899f_a24d_53d6_83e1_80669ad0e156),
-        b"slots",
-    );
-    store
-        .write_continuation(legacy_id.to_string().into(), legacy)
-        .await
-        .unwrap();
-    let legacy_claim = call("POST", "/v1/continuations/claim", claim("legacy", "first")).await;
-    assert_eq!(legacy_claim.1["parent"], "parent-b");
-    assert_eq!(
-        call("POST", "/v1/continuations/claim", claim("legacy", "first"))
-            .await
-            .1["claimed"],
-        true
-    );
     assert_eq!(
         call(
             "PUT",
@@ -2012,19 +1917,11 @@ async fn continuation_slots_workflow(address: &str, store: &Store) {
     assert!(store.list_continuations("slots").await.unwrap().is_empty());
 }
 
-fn key_test_config(
-    address: std::net::SocketAddr,
-    store: &str,
-    qdrant_url: String,
-    prefix: String,
-) -> Config {
+fn key_test_config(address: std::net::SocketAddr) -> Config {
     Config {
         bind: address,
-        store: store.into(),
         sqlite_path: Default::default(),
-        qdrant_url,
         token: None,
-        collection_prefix: prefix,
         cache_dir: None,
         duplicate_cosine_threshold: 0.95,
         duplicate_jaccard_threshold: 0.8,
@@ -2281,7 +2178,7 @@ async fn sqlite_keyed_notes_route_workflow() {
     let address = listener.local_addr().unwrap();
     let app = router(AppState {
         store,
-        config: key_test_config(address, "sqlite", String::new(), String::new()),
+        config: key_test_config(address),
         policy: Default::default(),
         rerank: Default::default(),
     });
@@ -2399,26 +2296,20 @@ async fn run_possible_previous_scenario(address: &str) {
 }
 
 #[tokio::test]
-async fn qdrant_keyed_notes_route_workflow() {
-    let Ok(url) = std::env::var("MEMENTO_TEST_QDRANT_URL") else {
-        return;
-    };
-    let client = Qdrant::from_url(&url).build().unwrap();
-    let prefix = format!(
-        "memento_keyroutes_{}",
-        Uuid::new_v5(
-            &Uuid::NAMESPACE_OID,
-            format!("{:?}", std::time::SystemTime::now()).as_bytes()
-        )
-        .simple()
+async fn sqlite_keyed_notes_route_workflow_after_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("keyroutes.db");
+    let store = Arc::new(
+        Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
     );
-    let store = Arc::new(Store::new(client.clone(), &prefix, Arc::new(FakeEmbedder)));
     store.ensure_schema().await.unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = router(AppState {
         store,
-        config: key_test_config(address, "qdrant", url, prefix.clone()),
+        config: key_test_config(address),
         policy: Default::default(),
         rerank: Default::default(),
     });
@@ -2429,15 +2320,5 @@ async fn qdrant_keyed_notes_route_workflow() {
     })
     .await;
     server.abort();
-    for collection in [
-        format!("{prefix}_segments"),
-        format!("{prefix}_sessions"),
-        format!("{prefix}_continuations"),
-    ] {
-        client
-            .delete_collection(DeleteCollectionBuilder::new(collection))
-            .await
-            .unwrap();
-    }
     result.unwrap();
 }

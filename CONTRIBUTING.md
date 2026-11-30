@@ -23,13 +23,7 @@ cd adapters/opencode && bun test && bun run typecheck
 scripts/sync-adapter-skills.sh --check
 ```
 
-Run the commands from the repository root, except the adapter command. Live Qdrant tests require a throwaway container:
-
-```sh
-docker run -d --rm --name memento-test-qdrant -p 16334:6334 qdrant/qdrant:v1.20.2
-MEMENTO_TEST_QDRANT_URL=http://127.0.0.1:16334 cargo test -p mementod
-docker stop memento-test-qdrant
-```
+Run the commands from the repository root, except the adapter command.
 
 ## Test safely
 
@@ -43,7 +37,7 @@ docker stop memento-test-qdrant
 - Use Conventional Commits, with one logical change per commit.
 - Edit canonical skills in `skills/`, then run `scripts/sync-adapter-skills.sh` to update adapter copies.
 - Keep protocol changes backward compatible and digest output stable for identical stored data. Never change `POINT_NAMESPACE` in `crates/memento-core/src/ids.rs`.
-- Do not commit secrets, model caches, Qdrant storage, or `.opencode/`.
+- Do not commit secrets, model caches, memory databases, or `.opencode/`.
 
 ## Reporting bugs
 

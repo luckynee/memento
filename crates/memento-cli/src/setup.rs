@@ -689,6 +689,61 @@ fn default_daemon_mode(
     }
 }
 
+#[cfg(test)]
+mod docker_migration_guard_tests {
+    use super::*;
+
+    #[test]
+    fn docker_guard_detects_explicit_docker_and_saved_docker_refresh() {
+        let explicit = SetupArgs {
+            harness: Vec::new(),
+            scope: None,
+            project: None,
+            subagent_memory: Vec::new(),
+            resume: None,
+            primer: None,
+            compaction: None,
+            skills: false,
+            no_skills: false,
+            skills_source: None,
+            opencode_plugin: None,
+            yes: true,
+            start_daemon: false,
+            daemon: Some(crate::daemon::DaemonMode::Docker),
+            dry_run: true,
+        };
+        assert!(daemon_mode_is_docker_candidate(
+            &explicit,
+            false,
+            false,
+            crate::daemon::DaemonMode::Native
+        ));
+        assert!(daemon_mode_is_docker_candidate(
+            &SetupArgs {
+                daemon: None,
+                ..explicit
+            },
+            false,
+            false,
+            crate::daemon::DaemonMode::Docker
+        ));
+    }
+}
+
+fn daemon_mode_is_docker_candidate(
+    args: &SetupArgs,
+    interactive: bool,
+    no_previous_setup: bool,
+    previous_mode: crate::daemon::DaemonMode,
+) -> bool {
+    match args.daemon {
+        Some(crate::daemon::DaemonMode::Docker) => true,
+        Some(_) => false,
+        None if interactive && no_previous_setup => false,
+        None => previous_mode == crate::daemon::DaemonMode::Docker,
+    }
+}
+
 pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
     let terminal = io::stdin().is_terminal() && io::stderr().is_terminal();
     if !terminal && !args.yes {
@@ -712,6 +767,14 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
         .is_ok_and(|response| response.status().is_success());
     let previous_setup = crate::daemon::current_setup()?;
     let previous_mode = crate::daemon::saved_mode(Some(&previous_setup))?;
+    if daemon_mode_is_docker_candidate(args, interactive, previous_setup.is_empty(), previous_mode)
+        && crate::daemon::docker_available()
+        && crate::daemon::legacy_docker_guard(&previous_setup)?
+    {
+        return Err(CliError::other(
+            "legacy Docker Qdrant memory was found; setup will not replace the managed compose or start a fresh SQLite volume. Migrate first with: memento daemon migrate",
+        ));
+    }
     if matches!(
         &cli.command,
         crate::Command::ReapplySetup | crate::Command::Update(_)
@@ -1103,6 +1166,7 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
             crate::daemon::start_native(cli, crate::daemon::idle_seconds(&previous_setup))?;
         }
     } else if !daemon_healthy && daemon_mode == crate::daemon::DaemonMode::Docker {
+        crate::daemon::legacy_docker_guard(&previous_setup)?;
         let should_start = args.start_daemon
             || (interactive
                 && crate::daemon::docker_available()
@@ -1782,18 +1846,26 @@ pub fn remove(cli: &Cli, args: &RemoveArgs) -> Result<(), CliError> {
     }
     let data = crate::assets::data_dir()?;
     let embedded = data.join("opencode-plugin");
-    if args.purge {
-        if crate::daemon::saved_mode(setup.as_ref())? == crate::daemon::DaemonMode::Native
-            && crate::daemon::docker_memory_exists()?
-        {
+    let purge_mode = args
+        .purge
+        .then(|| crate::daemon::saved_mode(setup.as_ref()))
+        .transpose()?;
+    if let Some(mode) = purge_mode {
+        if mode == crate::daemon::DaemonMode::Native {
             println!("{PRUNE_DOCKER_TIP}");
         }
-        let mode = crate::daemon::saved_mode(setup.as_ref())?;
         let database = crate::daemon::native_database_path()?;
-        let docker_volume = crate::daemon::docker_memory_exists()?;
+        let docker_project = (mode == crate::daemon::DaemonMode::Docker)
+            .then(crate::daemon::compose_project)
+            .transpose()?;
+        let docker_volume = docker_project
+            .as_ref()
+            .map(|_| crate::daemon::docker_purge_preview())
+            .transpose()?
+            .flatten();
         let count = crate::daemon::native_memory_count(cli, mode);
         for line in purge_warning_lines(
-            &crate::daemon::compose_project()?,
+            docker_project.as_deref(),
             &database,
             database.is_file(),
             count,
@@ -1812,7 +1884,7 @@ pub fn remove(cli: &Cli, args: &RemoveArgs) -> Result<(), CliError> {
             embedded.display()
         );
     }
-    let receipt_changed = update_removed_receipt(&mut receipt, &selected, &context);
+    let mut receipt_changed = update_removed_receipt(&mut receipt, &selected, &context);
     if receipt_changed {
         println!(
             "  {} - update saved setup",
@@ -1857,34 +1929,32 @@ pub fn remove(cli: &Cli, args: &RemoveArgs) -> Result<(), CliError> {
     for path in skill_dirs {
         remove_directory(&path)?;
     }
-    if receipt_changed {
-        crate::receipt::write(receipt.clone())
-            .map_err(|error| CliError::other(format!("cannot update install receipt: {error}")))?;
-    }
-    if args.purge {
-        crate::daemon::purge(cli)?;
+    if let Some(mode) = purge_mode {
+        crate::daemon::purge(cli, mode)?;
         remove_directory(&embedded)?;
         if let Some(setup) = receipt.get_mut("setup").and_then(Value::as_object_mut) {
             setup.insert("managed_daemon".into(), Value::Bool(false));
             setup.insert("daemon_mode".into(), Value::String("external".into()));
-            crate::receipt::write(receipt).map_err(|error| {
-                CliError::other(format!("cannot update install receipt: {error}"))
-            })?;
+            receipt_changed = true;
         }
+    }
+    if receipt_changed {
+        crate::receipt::write(receipt)
+            .map_err(|error| CliError::other(format!("cannot update install receipt: {error}")))?;
     }
     println!("Removal complete. Restart your harness.");
     Ok(())
 }
 
 const PRUNE_DOCKER_TIP: &str =
-    "To delete only the old Docker backup, use memento daemon prune-docker.";
+    "To delete only the legacy Qdrant Docker backup, use memento daemon prune-docker.";
 
 fn purge_warning_lines(
-    project: &str,
+    docker_project: Option<&str>,
     database: &Path,
     database_exists: bool,
     memory_count: Option<u64>,
-    docker_volume: bool,
+    docker_volume: Option<String>,
     compose_file: &Path,
     embedded_plugin: &Path,
 ) -> Vec<String> {
@@ -1901,14 +1971,14 @@ fn purge_warning_lines(
             ),
         });
     }
-    if docker_volume {
-        lines.push(format!(
-            "This also permanently deletes the Docker memory volume {project}_qdrant_storage."
-        ));
+    if let Some(description) = docker_volume {
+        lines.push(format!("This also permanently deletes {description}."));
     }
+    let compose = docker_project.map_or(String::new(), |project| {
+        format!("Compose project {project}, {}, ", compose_file.display())
+    });
     lines.push(format!(
-        "WARNING: purge will destroy compose project {project}, volume {project}_qdrant_storage, {}, {}, native database, state, and model cache:",
-        compose_file.display(),
+        "WARNING: purge will destroy {compose}{}, native database, state, and model cache:",
         embedded_plugin.display()
     ));
     lines
@@ -1921,11 +1991,11 @@ mod tests {
     #[test]
     fn purge_warning_states_memory_count_and_docker_volume() {
         let lines = purge_warning_lines(
-            "memento",
+            Some("memento"),
             Path::new("/data/memento.db"),
             true,
             Some(10),
-            true,
+            Some("Docker SQLite volume memento_sqlite_storage".into()),
             Path::new("/data/compose.yaml"),
             Path::new("/data/opencode-plugin"),
         );
@@ -1933,24 +2003,25 @@ mod tests {
             lines[0],
             "This permanently deletes 10 memories in the native database (/data/memento.db)."
         );
-        assert!(lines[1].contains("memento_qdrant_storage"));
+        assert!(lines[1].contains("Docker SQLite volume"));
         assert!(lines[2].starts_with("WARNING: purge will destroy"));
         let bare = purge_warning_lines(
-            "memento",
+            None,
             Path::new("/data/memento.db"),
             false,
             None,
-            false,
+            None,
             Path::new("/c"),
             Path::new("/p"),
         );
         assert_eq!(bare.len(), 1);
+        assert!(!bare[0].contains("Compose"));
         let unknown = purge_warning_lines(
-            "memento",
+            None,
             Path::new("/data/memento.db"),
             true,
             None,
-            false,
+            None,
             Path::new("/c"),
             Path::new("/p"),
         );

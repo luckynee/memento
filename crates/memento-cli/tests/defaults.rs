@@ -41,6 +41,78 @@ fn respond(stream: &mut TcpStream, body: &Value) {
     .unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn removing_the_last_native_integration_purges_without_touching_docker() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let project = root.join("project");
+    let config = root.join("config/memento");
+    let data = root.join("data/memento");
+    let state = root.join("state/memento");
+    let models = root.join("cache/memento/models");
+    let bin = root.join("bin");
+    for directory in [&project, &config, &data, &state, &models, &bin] {
+        fs::create_dir_all(directory).unwrap();
+    }
+    let docker = bin.join("docker");
+    fs::write(&docker, "#!/bin/sh\n: > \"$DOCKER_TOUCHED\"\nexit 99\n").unwrap();
+    fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).unwrap();
+    let docker_touched = root.join("docker-called");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let receipt = config.join("install.json");
+    fs::write(
+        &receipt,
+        json!({"setup":{"daemon_mode":"native","daemon_url":url,"scope":"project","project":project,"harnesses":["codex"],"skills":false}}).to_string(),
+    )
+    .unwrap();
+    fs::write(state.join("mementod.log"), "synthetic log").unwrap();
+    fs::write(models.join("fixture"), "synthetic cached data").unwrap();
+    let legacy_compose = data.join("compose.yaml");
+    fs::write(&legacy_compose, "volumes:\n    qdrant_storage:\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_memento"))
+        .args([
+            "--url",
+            &url,
+            "remove",
+            "--yes",
+            "--purge",
+            "--harness",
+            "codex",
+            "--scope",
+            "project",
+            "--project",
+        ])
+        .arg(&project)
+        .env("HOME", root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("CODEX_HOME", root.join("codex"))
+        .env("PATH", &bin)
+        .env("DOCKER_TOUCHED", &docker_touched)
+        .env_remove("MEMENTO_COMPOSE_PROJECT")
+        .env_remove("MEMENTO_TOKEN")
+        .env_remove("MEMENTO_SQLITE_PATH")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!docker_touched.exists());
+    assert!(!state.join("mementod.log").exists());
+    assert!(!models.exists());
+    assert!(legacy_compose.is_file());
+    let receipt: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
+    assert!(receipt.get("setup").is_none());
+}
+
 #[test]
 fn defaults_use_cwd_and_digest_selects_latest_active_session() {
     let project = tempfile::tempdir().unwrap();

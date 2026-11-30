@@ -9,7 +9,6 @@ use mementod::{
     embed::{Embedder, FakeEmbedder},
     store::{ScopeFilter, Store},
 };
-use qdrant_client::{Qdrant, qdrant::DeleteCollectionBuilder};
 use uuid::Uuid;
 
 fn test_id() -> Uuid {
@@ -24,118 +23,6 @@ fn test_id() -> Uuid {
         )
         .as_bytes(),
     )
-}
-
-#[tokio::test]
-async fn qdrant_storage_round_trip() {
-    let Ok(url) = std::env::var("MEMENTO_TEST_QDRANT_URL") else {
-        eprintln!("skipping Qdrant integration test: MEMENTO_TEST_QDRANT_URL is unset");
-        return;
-    };
-    let client = Qdrant::from_url(&url).build().unwrap();
-    let prefix = format!(
-        "memento_test_{}",
-        Uuid::new_v5(
-            &Uuid::NAMESPACE_OID,
-            format!("{:?}", std::time::SystemTime::now()).as_bytes()
-        )
-        .simple()
-    );
-    let store = Store::new(client.clone(), &prefix, Arc::new(FakeEmbedder));
-    let result = run_test(&store).await;
-    for collection in [
-        format!("{prefix}_segments"),
-        format!("{prefix}_sessions"),
-        format!("{prefix}_continuations"),
-    ] {
-        if client.collection_exists(&collection).await.unwrap() {
-            client
-                .delete_collection(DeleteCollectionBuilder::new(collection))
-                .await
-                .unwrap();
-        }
-    }
-    result.unwrap();
-}
-
-#[tokio::test]
-async fn qdrant_backfill_reembeds_legacy_points() {
-    use qdrant_client::qdrant::{DeletePayloadPointsBuilder, PointId, PointsIdsList};
-    let Ok(url) = std::env::var("MEMENTO_TEST_QDRANT_URL") else {
-        return;
-    };
-    let client = Qdrant::from_url(&url).build().unwrap();
-    let prefix = format!("memento_reembed_{}", test_id().simple());
-    let store = Store::new(client.clone(), &prefix, Arc::new(FakeEmbedder));
-    store.ensure_schema().await.unwrap();
-    let segment = Segment {
-        id: test_id(),
-        harness: "h".into(),
-        project: "p".into(),
-        session: "s".into(),
-        kind: Kind::FileRef,
-        text: "distinctive lexicalneedle".into(),
-        source_id: "source".into(),
-        chunk_index: 0,
-        ts: "2026-11-18T10:00:00Z".parse().unwrap(),
-        tool: None,
-        recalled: false,
-        key: None,
-        path: None,
-        paths: vec![],
-    };
-    store
-        .upsert_segments(std::slice::from_ref(&segment))
-        .await
-        .unwrap();
-    client
-        .delete_payload(
-            DeletePayloadPointsBuilder::new(
-                format!("{prefix}_segments"),
-                vec!["vector_model".into()],
-            )
-            .points_selector(PointsIdsList {
-                ids: vec![PointId::from(segment.id.to_string())],
-            })
-            .wait(true),
-        )
-        .await
-        .unwrap();
-    assert_eq!(store.reembed_pending().await.unwrap(), 1);
-    assert!(
-        store
-            .hybrid_candidates("absenttoken", &ScopeFilter::default(), 50)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(
-        store
-            .hybrid_candidates("lexicalneedle", &ScopeFilter::default(), 50)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(store.reembed_batch(4).await.unwrap(), 1);
-    assert_eq!(store.reembed_pending().await.unwrap(), 0);
-    assert_eq!(store.reembed_batch(4).await.unwrap(), 0);
-    assert_eq!(
-        store
-            .hybrid_candidates("absenttoken", &ScopeFilter::default(), 50)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-    for collection in ["segments", "sessions", "continuations"] {
-        client
-            .delete_collection(DeleteCollectionBuilder::new(format!(
-                "{prefix}_{collection}"
-            )))
-            .await
-            .unwrap();
-    }
 }
 
 #[tokio::test]
@@ -918,30 +805,6 @@ async fn sqlite_latest_by_keys_orders_by_timestamp_then_id() {
         .await
         .unwrap();
     run_key_scenarios(&store).await.unwrap();
-}
-
-#[tokio::test]
-async fn qdrant_latest_by_keys_orders_by_timestamp_then_id() {
-    let Ok(url) = std::env::var("MEMENTO_TEST_QDRANT_URL") else {
-        return;
-    };
-    let client = Qdrant::from_url(&url).build().unwrap();
-    let prefix = format!("memento_keys_{}", test_id().simple());
-    let store = Store::new(client.clone(), &prefix, Arc::new(FakeEmbedder));
-    let result = run_key_scenarios(&store).await;
-    for collection in [
-        format!("{prefix}_segments"),
-        format!("{prefix}_sessions"),
-        format!("{prefix}_continuations"),
-    ] {
-        if client.collection_exists(&collection).await.unwrap() {
-            client
-                .delete_collection(DeleteCollectionBuilder::new(collection))
-                .await
-                .unwrap();
-        }
-    }
-    result.unwrap();
 }
 
 #[tokio::test]

@@ -226,16 +226,8 @@ impl ApiError {
         if !store_available {
             Self {
                 status: StatusCode::SERVICE_UNAVAILABLE,
-                code: if matches!(store, Store::Qdrant(_)) {
-                    "qdrant_unavailable"
-                } else {
-                    "store_unavailable"
-                },
-                message: if matches!(store, Store::Qdrant(_)) {
-                    "Qdrant request failed"
-                } else {
-                    "SQLite request failed"
-                },
+                code: "store_unavailable",
+                message: "SQLite request failed",
             }
         } else {
             Self {
@@ -362,9 +354,10 @@ struct DaemonHealth {
 }
 
 async fn health(State(state): State<RouterState>) -> Json<DaemonHealth> {
+    let store_healthy = state.app.store.health().await.is_ok();
     Json(DaemonHealth {
-        ok: true,
-        qdrant: state.app.store.health().await.is_ok(),
+        ok: store_healthy,
+        qdrant: store_healthy,
         version: Some(env!("CARGO_PKG_VERSION").to_string()),
         embedding_model: state.app.store.model_id().to_owned(),
         reembed_pending: state.app.store.reembed_pending().await.ok(),
@@ -1903,22 +1896,16 @@ mod tests {
 
     #[tokio::test]
     async fn stale_sweep_stops_after_cancellation() {
-        let client = qdrant_client::Qdrant::from_url("http://127.0.0.1:6334")
-            .build()
-            .unwrap();
         let state = RouterState::new(AppState {
-            store: Arc::new(Store::new(
-                client,
-                "sweep_test",
-                Arc::new(crate::embed::FakeEmbedder),
-            )),
+            store: Arc::new(
+                Store::sqlite(":memory:".into(), Arc::new(crate::embed::FakeEmbedder))
+                    .await
+                    .unwrap(),
+            ),
             config: Config {
                 bind: "127.0.0.1:0".parse().unwrap(),
-                store: "qdrant".into(),
                 sqlite_path: Default::default(),
-                qdrant_url: "http://127.0.0.1:6334".into(),
                 token: None,
-                collection_prefix: "sweep_test".into(),
                 cache_dir: None,
                 duplicate_cosine_threshold: 0.95,
                 duplicate_jaccard_threshold: 0.8,
