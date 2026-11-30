@@ -34,6 +34,7 @@ Alternatively, add the checkout plugin to `opencode.jsonc` manually:
 | `mementoBin` | unset | Absolute path to the memento executable, written by native setup |
 | `tailUserTurns` | `3` | Recent user turns retained after a model switch |
 | `tailCharBudget` | `40000` | Target character budget for the pre-switch tail |
+| `compactionTailCharBudget` | `24000` | Strict character cap for each same-model compaction segment; integers below 512 fall back to the default |
 | `digestBudget` | `12000` | Digest character budget |
 | `compaction` | `"native"` | `"memento"` replaces same-model compaction with the memento digest plus a recent tail and current-turn context at zero model cost; falls back to native on errors |
 | `resume` | disabled | `true` or `{ idleMinutes, minContextTokens }` compacts before a resumed prompt after more than 60 idle minutes and at least 100000 context tokens (provider-reported when available, otherwise estimated) by default; enable with `memento setup --harness opencode --resume on --compaction memento`; `compaction: "memento"` avoids model summarisation cost |

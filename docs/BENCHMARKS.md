@@ -207,6 +207,14 @@ These measurements describe particular sessions and small experiments, not expec
 - **Results:** The fixed summary was 34.5k characters and the next request 26.0k tokens, versus 65.4k characters and 44.4k tokens for the control. Recall was correct in both.
 - **Caveats:** Idle manual compactions recorded no `keepID` and retained no prior messages; all tagged blocks remained (29/29, 41/41, and 22/22). A positive live overlap case was not observed, so this does not verify live removal of overlapping blocks.
 
+## Compaction segment caps
+
+- **Date and environment:** 2026-11-30; compaction-hook inputs captured on an OpenCode 2.4 private server by a capture plugin that returned a placeholder summary (no model calls), from 18 forks of four long real sessions (turn ends and mid-turn cuts); forks deleted afterwards. Segments rendered offline with the adapter's own functions.
+- **Sample and setup:** Two real stored memento summaries were 71k and 98k characters, each with a 12.7k digest and a 52k current-turn segment; long-build summaries were 44-90k against about 10k-character digests. The old renderer truncated each part of an over-budget turn but did not bound the number of parts. Compared the old 40,000-character renderer with a strict cap (oldest blocks after the first prompt omitted with a marker) at 40,000 / 24,000 / 16,000 / 12,000 / 8,000 per segment.
+- **Results:** Old recent-turns median / max 17,690 / 101,548 and current-turn 9,440 / 104,326 characters. Strict 24,000: medians unchanged, max 23,449 / 23,900, and the old rendering's last three blocks retained verbatim in 53/53 recent and 52/52 current cases. Strict 16,000: medians 14,133 / 9,440, newest blocks 51/53 and 50/52. 12,000: 47/53 and 49/52; 8,000: 45/53 and 41/52.
+- **Decision:** New option `compactionTailCharBudget`, default 24,000, strictly capping each segment; `tailCharBudget` (40,000) keeps its role for switch rewrites. This removes the outliers without changing typical summaries; smaller budgets save little at the median and start dropping the newest blocks.
+- **Caveats:** Retention of the newest blocks is a proxy, not measured recall; sessions were orchestration-heavy sessions from one project.
+
 ## Project primer A/B
 
 - **Date and environment:** 2026-11-26; OpenCode, gpt-6-luna medium. The OpenCode version was not recorded in the map.

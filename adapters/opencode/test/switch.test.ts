@@ -236,7 +236,7 @@ describe("recent tail rendering", () => {
         expect(JSON.stringify(messages)).toBe(before);
     });
 
-    test("shrinks at user boundaries and keeps tool inputs and JSON results intact", () => {
+    test("shrinks at user boundaries and retains fitting tool inputs and JSON results", () => {
         const long = "a".repeat(1000) + "x".repeat(2000) + "z".repeat(500);
         const messages: ConversationMessage[] = [
             message("old", "user", "old turn"),
@@ -244,11 +244,61 @@ describe("recent tail rendering", () => {
             { role: "assistant", content: [{ type: "tool-call", name: "search", input: { query: long } }] },
             { role: "tool", content: [{ type: "tool-result", name: "search", result: { type: "json", value: { output: long } } }] },
         ];
-        const rendered = renderRecentTail(messages, { tailUserTurns: 3, tailCharBudget: 10 });
+        const rendered = renderRecentTail(messages, { tailUserTurns: 3, tailCharBudget: 9000 });
         expect(rendered).not.toContain("old turn");
         expect(rendered.match(/\[\.\.\. truncated by memento \.\.\.\]/g)).toHaveLength(1);
         expect(rendered).toContain(`[tool call search] ${JSON.stringify({ query: long })}`);
         expect(rendered).toContain(`[tool result search] ${JSON.stringify({ output: long })}`);
+    });
+
+    test("strictly caps many blocks, retaining the first prompt and newest complete tool pair", () => {
+        const messages: ConversationMessage[] = [message("u", "user", "first prompt")];
+        for (let index = 0; index < 30; index++) {
+            messages.push({ id: `a${index}`, role: "assistant", content: [{ type: "tool-call", toolCallId: `call${index}`, name: "read", input: { index, data: "x".repeat(300) } }] });
+            messages.push({ role: "tool", content: [{ type: "tool-result", toolCallId: `call${index}`, name: "read", result: { type: "text", value: `result-${index}-${"y".repeat(300)}` } }] });
+        }
+        for (const render of [
+            () => renderCurrentTurn(messages, 2000),
+            () => renderRecentTail(messages, { tailUserTurns: 3, tailCharBudget: 2000 }),
+        ]) {
+            const result = render();
+            expect(result.length).toBeLessThanOrEqual(2000);
+            expect(result).toContain("[user] first prompt");
+            expect(result).toContain('"index":29');
+            expect(result).toContain("result-29-");
+            expect(result).toMatch(/\[\.\.\. \d+ earlier blocks omitted by memento \.\.\.\]/);
+            expect(render()).toBe(result);
+            for (let index = 0; index < 30; index++) {
+                expect(result.includes(`"index":${index},`)).toBe(result.includes(`result-${index}-`));
+            }
+        }
+    });
+
+    test("caps an oversized first prompt and an oversized newest block", () => {
+        const messages: ConversationMessage[] = [
+            message("u", "user", "start-" + "x".repeat(5000) + "-end"),
+            { id: "a", role: "assistant", content: [{ type: "tool-call", name: "read", input: { data: "y".repeat(10000) } }] },
+        ];
+        const result = renderCurrentTurn(messages, 512);
+        expect(result.length).toBeLessThanOrEqual(512);
+        expect(result).toContain("[user] start-");
+        expect(result).toContain("-end");
+        expect(result).toContain("1 earlier blocks omitted");
+    });
+
+    test("caps a single assistant message with many tool parts as one block", () => {
+        const messages: ConversationMessage[] = [
+            message("u", "user", "request"),
+            { id: "a", role: "assistant", content: Array.from({ length: 100 }, (_, index) => ({
+                type: "tool-call", toolCallId: `call${index}`, name: "read", input: { index, data: "x".repeat(200) },
+            })) },
+            message("last", "assistant", "newest answer"),
+        ];
+        const result = renderCurrentTurn(messages, 1000);
+        expect(result.length).toBeLessThanOrEqual(1000);
+        expect(result).toContain("[user] request");
+        expect(result).toContain("[assistant] newest answer");
+        expect(result).toContain("1 earlier blocks omitted");
     });
 
     test("returns empty for no user turn or no renderable parts", () => {
@@ -299,6 +349,21 @@ describe("compaction summary deduplication", () => {
         const input = [message("user", "user", supplied), message("retained", "assistant", "answer")];
         expect(dedupeCompactionSummary(input)).toBe(input);
     });
+
+    test("deduplicates retained tagged blocks alongside an omission marker", () => {
+        const messages: ConversationMessage[] = [message("u", "user", "request")];
+        for (let index = 0; index < 12; index++) {
+            messages.push(message(`a${index}`, "assistant", `answer-${index}-${"x".repeat(100)}`));
+        }
+        const summary = buildDigestText("digest") + "\n\n" + renderCurrentTurn(messages, 700);
+        const input = [message("summary", "user", `<conversation-checkpoint>${summary}</conversation-checkpoint>`), messages[0], messages.at(-1)!];
+        const result = dedupeCompactionSummary(input);
+        const text = (result[0].content[0] as { text: string }).text;
+        expect(text).toContain("earlier blocks omitted");
+        expect(text).not.toContain("[user] request");
+        expect(text).not.toContain("answer-11-");
+        expect(JSON.stringify(dedupeCompactionSummary(result))).toBe(JSON.stringify(result));
+    });
 });
 
 describe("switch controller", () => {
@@ -316,7 +381,7 @@ describe("switch controller", () => {
             storage: { async get(key) { return values.get(key); }, async set(key, value) { values.set(key, value); } },
             async flush() { order.push("flush"); if (failFlush) { throw new Error("flush failed"); } await Promise.resolve(); order.push("flushed"); },
             async loadContext() { return context; },
-            harness: "opencode", project: "p", digestBudget: 100, compactionMode, tailUserTurns: 3, tailCharBudget: 40000,
+            harness: "opencode", project: "p", digestBudget: 100, compactionMode, tailUserTurns: 3, tailCharBudget: 40000, compactionTailCharBudget: 16000,
             compactionTrigger,
             activity: { record(entry) { activity.push(entry); } },
             now: () => currentTime,
@@ -588,6 +653,25 @@ describe("switch controller", () => {
         expect(switched.messages[0].content[0]).toEqual({ type: "text", text: buildDigestText("digest-2") });
     });
 
+    test("uses the compaction budget independently for both segments", async () => {
+        const fake = setup(false, "memento");
+        const makeTurn = (id: string): ConversationMessage[] => [
+            message(`${id}-u`, "user", `${id} prompt`),
+            ...Array.from({ length: 30 }, (_, index) => message(`${id}-${index}`, "assistant", `${id}-${index}-${"x".repeat(1000)}`)),
+        ];
+        const event: { sessionID: string; model: ModelRef; messages: ConversationMessage[]; result?: { summary: string } } = {
+            sessionID: "s", model: a, messages: [...makeTurn("recent"), ...makeTurn("current")],
+        };
+        await fake.controller.onCompaction(event);
+        const summary = event.result!.summary;
+        const recent = summary.match(/<memento-recent-turns>[\s\S]*?<\/memento-recent-turns>/)![0];
+        const current = summary.match(/<memento-current-turn>[\s\S]*?<\/memento-current-turn>/)![0];
+        expect(recent.length).toBeLessThanOrEqual(16000);
+        expect(current.length).toBeLessThanOrEqual(16000);
+        expect(recent).toContain("recent prompt");
+        expect(current).toContain("current prompt");
+    });
+
     test("memento compaction without a previous model uses the current model as origin", async () => {
         const fake = setup(false, "memento");
         const event: { sessionID: string; model: ModelRef; messages: ConversationMessage[]; result?: { summary: string } } = {
@@ -793,7 +877,7 @@ describe("switch controller", () => {
             storage: { async get(key) { return values.get(key); }, async set(key, value) { values.set(key, value); } },
             async flush() { order.push("flush"); if (fail) { throw new Error("failed"); } },
             async loadContext() { return []; },
-            harness: "h", project: "p", digestBudget: 1, tailUserTurns: 1, tailCharBudget: 100,
+            harness: "h", project: "p", digestBudget: 1, tailUserTurns: 1, tailCharBudget: 100, compactionTailCharBudget: 16000,
             log(_message, error) { errors.push(error); },
         });
         await controller.onContext({ sessionID: "s", model: a, system: system(), messages: history() });
@@ -824,7 +908,7 @@ describe("switch controller", () => {
             },
             async flush() {},
             async loadContext() { return []; },
-            harness: "h", project: "p", digestBudget: 1, tailUserTurns: 1, tailCharBudget: 100,
+            harness: "h", project: "p", digestBudget: 1, tailUserTurns: 1, tailCharBudget: 100, compactionTailCharBudget: 16000,
             log() {},
         });
         const event = (sessionID: string, model: ModelRef) => ({ sessionID, model, system: system(), messages: history() });

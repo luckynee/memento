@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { resolveOptions } from "../src/options";
+import { DEFAULT_COMPACTION_TAIL_CHAR_BUDGET, MIN_COMPACTION_TAIL_CHAR_BUDGET, resolveOptions } from "../src/options";
 test("validates adapter options", () => {
     const defaults = resolveOptions({ tailUserTurns: 0, tailCharBudget: -1, digestBudget: 1.5, enabled: "no", harness: "" });
     expect(defaults).toMatchObject({ tailUserTurns: 3, tailCharBudget: 40000, digestBudget: 12000, enabled: true, reconcile: true, harness: "opencode" });
@@ -29,6 +29,15 @@ test("validates adapter options", () => {
     for (const value of [0, -1, 1.5, "42", Infinity]) {
         expect(resolveOptions({ subagentDigestBudget: value }).subagentDigestBudget).toBe(12000);
     }
+});
+
+test("validates the independent compaction budget", () => {
+    for (const value of [0, -1, 1.5, 511, "16000", Infinity, NaN]) {
+        expect(resolveOptions({ compactionTailCharBudget: value }).compactionTailCharBudget).toBe(DEFAULT_COMPACTION_TAIL_CHAR_BUDGET);
+    }
+    expect(resolveOptions({}).compactionTailCharBudget).toBe(24000);
+    expect(resolveOptions({ compactionTailCharBudget: MIN_COMPACTION_TAIL_CHAR_BUDGET, tailCharBudget: 99 }))
+        .toMatchObject({ compactionTailCharBudget: 512, tailCharBudget: 99 });
 });
 
 test("resume options are opt-in and validate positive finite thresholds", () => {

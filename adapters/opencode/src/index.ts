@@ -137,6 +137,7 @@ export default Plugin.define({
             compactionTrigger,
             tailUserTurns: options.tailUserTurns,
             tailCharBudget: options.tailCharBudget,
+            compactionTailCharBudget: options.compactionTailCharBudget,
             log,
         });
         const resumeController = createResumeController({

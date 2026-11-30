@@ -23,6 +23,7 @@ export function createSwitchController(deps: {
     compactionTrigger?: CompactionTrigger;
     tailUserTurns: number;
     tailCharBudget: number;
+    compactionTailCharBudget: number;
     now?(): number;
     log(message: string, error?: unknown): void;
 }) {
@@ -152,10 +153,10 @@ export function createSwitchController(deps: {
             }
             const tail = sameModelCompaction ? renderRecentTail(messages.slice(0, lastUserIndex), {
                 tailUserTurns: deps.tailUserTurns,
-                tailCharBudget: deps.tailCharBudget,
+                tailCharBudget: deps.compactionTailCharBudget,
                 syntheticIDs,
             }) : "";
-            const currentTurn = sameModelCompaction ? renderCurrentTurn(messages.slice(lastUserIndex), deps.tailCharBudget, syntheticIDs) : "";
+            const currentTurn = sameModelCompaction ? renderCurrentTurn(messages.slice(lastUserIndex), deps.compactionTailCharBudget, syntheticIDs) : "";
             const summary = [buildDigestText(digest.text), tail, currentTurn].filter(Boolean).join("\n\n");
             await persist(event.sessionID, {
                 ...state,

@@ -1,5 +1,8 @@
 export type SubagentMemoryMode = "off" | "digest" | "filtered";
 
+export const DEFAULT_COMPACTION_TAIL_CHAR_BUDGET = 24000;
+export const MIN_COMPACTION_TAIL_CHAR_BUDGET = 512;
+
 function isSubagentMemoryMode(value: unknown): value is SubagentMemoryMode {
     return value === "off" || value === "digest" || value === "filtered";
 }
@@ -34,6 +37,8 @@ export function resolveOptions(raw: Record<string, unknown>) {
         ? raw.subagentDigestBudget : 12000;
     const tailCharBudget = typeof raw.tailCharBudget === "number" && Number.isInteger(raw.tailCharBudget) && raw.tailCharBudget > 0
         ? raw.tailCharBudget : 40000;
+    const compactionTailCharBudget = typeof raw.compactionTailCharBudget === "number" && Number.isInteger(raw.compactionTailCharBudget) && raw.compactionTailCharBudget >= MIN_COMPACTION_TAIL_CHAR_BUDGET
+        ? raw.compactionTailCharBudget : DEFAULT_COMPACTION_TAIL_CHAR_BUDGET;
     const subagentMemoryAgents: Record<string, SubagentMemoryMode> = Object.fromEntries(
         raw.subagentMemoryAgents && typeof raw.subagentMemoryAgents === "object" && !Array.isArray(raw.subagentMemoryAgents)
             ? Object.entries(raw.subagentMemoryAgents).filter((entry): entry is [string, SubagentMemoryMode] => isSubagentMemoryMode(entry[1]))
@@ -46,6 +51,7 @@ export function resolveOptions(raw: Record<string, unknown>) {
         mementoBin: typeof raw.mementoBin === "string" ? raw.mementoBin : undefined,
         tailUserTurns,
         tailCharBudget,
+        compactionTailCharBudget,
         digestBudget,
         compaction: raw.compaction === "memento" ? "memento" as const : "native" as const,
         resume,
