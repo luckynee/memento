@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import { DEFAULT_COMPACTION_TAIL_CHAR_BUDGET, MIN_COMPACTION_TAIL_CHAR_BUDGET, resolveOptions } from "../src/options";
 test("validates adapter options", () => {
     const defaults = resolveOptions({ tailUserTurns: 0, tailCharBudget: -1, digestBudget: 1.5, enabled: "no", harness: "" });
-    expect(defaults).toMatchObject({ tailUserTurns: 3, tailCharBudget: 40000, digestBudget: 12000, enabled: true, reconcile: true, harness: "opencode" });
+    expect(defaults).toMatchObject({ tailUserTurns: 3, tailCharBudget: 40000, enabled: true, reconcile: true, harness: "opencode" });
+    expect(defaults.digestBudget).toBeUndefined();
     expect(resolveOptions({ enabled: false, reconcile: false, harness: "custom", tailCharBudget: 99 })).toMatchObject({ enabled: false, reconcile: false, harness: "custom", tailCharBudget: 99 });
-    expect(resolveOptions({})).toMatchObject({ subagentMemory: "digest", subagentMemoryAgents: {}, subagentDigestBudget: 12000 });
+    expect(resolveOptions({})).toMatchObject({ subagentMemory: "digest", subagentMemoryAgents: {} });
+    expect(resolveOptions({}).subagentDigestBudget).toBeUndefined();
     expect(resolveOptions({}).compaction).toBe("native");
     expect(resolveOptions({}).activityLog).toBe(true);
     expect(resolveOptions({ activityLog: false }).activityLog).toBe(false);
@@ -26,9 +28,11 @@ test("validates adapter options", () => {
     for (const value of ["on", true, null]) {
         expect(resolveOptions({ subagentMemory: value }).subagentMemory).toBe("digest");
     }
-    for (const value of [0, -1, 1.5, "42", Infinity]) {
-        expect(resolveOptions({ subagentDigestBudget: value }).subagentDigestBudget).toBe(12000);
+    for (const value of [0, -1, 1.5, "42", Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(resolveOptions({ digestBudget: value }).digestBudget).toBeUndefined();
+        expect(resolveOptions({ subagentDigestBudget: value }).subagentDigestBudget).toBeUndefined();
     }
+    expect(resolveOptions({ digestBudget: 42, subagentDigestBudget: 43 })).toMatchObject({ digestBudget: 42, subagentDigestBudget: 43 });
 });
 
 test("validates the independent compaction budget", () => {
@@ -59,12 +63,13 @@ test("project primer is opt-in and validates thresholds", () => {
     for (const projectPrimer of [undefined, false, null, [], "true", 1]) {
         expect(resolveOptions({ projectPrimer }).projectPrimer).toBeUndefined();
     }
-    expect(resolveOptions({ projectPrimer: true }).projectPrimer).toEqual({ budget: 4000, maxAgeHours: 72 });
+    expect(resolveOptions({ projectPrimer: true }).projectPrimer).toEqual({});
     expect(resolveOptions({ projectPrimer: { budget: 500, maxAgeHours: 1.5 } }).projectPrimer)
         .toEqual({ budget: 500, maxAgeHours: 1.5 });
+    expect(resolveOptions({ projectPrimer: { budget: 500 } }).projectPrimer).toEqual({ budget: 500 });
     for (const value of [0, -1, Infinity, NaN, "5", null]) {
         expect(resolveOptions({ projectPrimer: { budget: value, maxAgeHours: value } }).projectPrimer)
-            .toEqual({ budget: 4000, maxAgeHours: 72 });
+            .toEqual({});
     }
 });
 

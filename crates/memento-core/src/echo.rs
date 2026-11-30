@@ -86,12 +86,15 @@ pub fn is_recall_echo(item: &str, recalled: &str) -> bool {
     if item_tokens.len() < SHORT_ITEM_TOKENS {
         return true;
     }
-    let recalled_tokens = echo_token_set(recalled);
-    let shared = item_tokens
-        .iter()
-        .filter(|token| recalled_tokens.contains(*token))
-        .count();
-    shared as f64 / item_tokens.len() as f64 >= ECHO_OVERLAP_THRESHOLD
+    is_recall_echo_from_tokens(&item_tokens, &echo_token_set(recalled))
+}
+
+pub(crate) fn is_recall_echo_from_tokens(
+    item: &HashSet<String>,
+    recalled: &HashSet<String>,
+) -> bool {
+    item.len() < SHORT_ITEM_TOKENS
+        || item.intersection(recalled).count() as f64 / item.len() as f64 >= ECHO_OVERLAP_THRESHOLD
 }
 
 #[cfg(test)]

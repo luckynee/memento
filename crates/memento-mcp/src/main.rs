@@ -7,8 +7,8 @@ use chrono::Utc;
 use clap::Parser;
 use memento_core::key::{normalize_key, render_keyed_note};
 use memento_core::protocol::{
-    DigestResponse, ErrorBody, IngestItem, IngestRequest, IngestResponse, Kind, Role, Scope,
-    SearchRequest, SearchResponse,
+    DEFAULT_SEARCH_LIMIT, DigestResponse, ErrorBody, IngestItem, IngestRequest, IngestResponse,
+    Kind, MAX_SEARCH_LIMIT, Role, Scope, SearchRequest, SearchResponse,
 };
 use memento_core::reference::{format_continuation, format_digest, format_search, neutralize};
 use reqwest::{Client, Method, RequestBuilder, Url};
@@ -253,7 +253,7 @@ impl Server {
             session: args.session.unwrap_or_else(|| self.session.clone()),
             query: args.query,
             scope: args.scope.unwrap_or(SearchScope::Project).into(),
-            k: args.k.unwrap_or(8).min(50),
+            k: args.k.unwrap_or(DEFAULT_SEARCH_LIMIT).min(MAX_SEARCH_LIMIT),
             kinds: None,
         };
         let response: SearchResponse = self
@@ -349,7 +349,7 @@ struct SearchArgs {
     scope: Option<SearchScope>,
     #[schemars(description = "Absolute project directory path; omit to use the client workspace.")]
     project: Option<String>,
-    #[schemars(range(max = 50))]
+    #[schemars(range(max = MAX_SEARCH_LIMIT))]
     k: Option<usize>,
     harness: Option<String>,
     session: Option<String>,

@@ -172,6 +172,7 @@ export default Plugin.define({
         });
         const projectPrimer = createProjectPrimerController({
             options: options.projectPrimer,
+            harness: options.harness,
             project,
             client,
             storage: ctx.storage,

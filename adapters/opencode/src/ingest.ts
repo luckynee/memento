@@ -1,8 +1,8 @@
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { recordActivity, type ActivitySink } from "./activity-log";
-import { MementoError, type MementoClient } from "./client";
+import { MementoError, type MementoClient, type RecallReference } from "./client";
 import { frameContinuation } from "./commands";
-import { isRecallEcho } from "./echo";
 import { mapMessage, selectNewMessages, type IngestItem } from "./transcript";
 
 type Storage = {
@@ -14,28 +14,92 @@ type Storage = {
 export const INGEST_BATCH_MAX_ITEMS = 64;
 export const INGEST_BATCH_MAX_BYTES = 2 * 1024 * 1024;
 
-export function batchMessages(messages: unknown[], maxItems = INGEST_BATCH_MAX_ITEMS, maxBytes = INGEST_BATCH_MAX_BYTES): { items: IngestItem[]; cursor?: string }[] {
-    const batches: { items: IngestItem[]; cursor?: string }[] = [];
-    let current: { items: IngestItem[]; cursor?: string; bytes: number } | undefined;
-    for (const message of messages) {
+type MessageUnit = { items: IngestItem[]; cursor?: string };
+type RecallBatch = { items: IngestItem[]; cursor?: string; recall: RecallReference[] };
+
+function normalizeMessages(messages: unknown[]): MessageUnit[] {
+    return messages.map((message) => {
         const items = mapMessage(message);
-        const bytes = items.reduce((sum, item) => sum + JSON.stringify(item).length, 0);
-        if (current && current.items.length && (current.items.length + items.length > maxItems || current.bytes + bytes > maxBytes)) {
-            batches.push({ items: current.items, cursor: current.cursor });
+        const cursor = message && typeof message === "object" ? (message as { id?: unknown }).id : undefined;
+        return { items, ...(typeof cursor === "string" ? { cursor } : {}) };
+    });
+}
+
+function provenanceForItems(
+    items: IngestItem[],
+    references: ReadonlyMap<string, Set<string>>,
+): RecallReference[] {
+    const groups = new Map<string, string[]>();
+    for (const item of items) {
+        if (item.role !== "assistant") {
+            continue;
+        }
+        for (const text of references.get(item.source_id) ?? []) {
+            const sourceIDs = groups.get(text) ?? [];
+            sourceIDs.push(item.source_id);
+            groups.set(text, sourceIDs);
+        }
+    }
+    return [...groups].map(([text, source_ids]) => ({ source_ids, text }));
+}
+
+function jsonEntryBytes(value: unknown): number {
+    return Buffer.byteLength(JSON.stringify(value)) + 1;
+}
+
+function referenceBytes(incoming: RecallReference[], existing?: ReadonlyMap<string, RecallReference>): number {
+    return incoming.reduce((bytes, group) => bytes + (existing?.has(group.text)
+        ? group.source_ids.reduce((total, id) => total + jsonEntryBytes(id), 0)
+        : jsonEntryBytes(group)), 0);
+}
+
+function packMessages(
+    units: MessageUnit[],
+    provenance: ReadonlyMap<string, Set<string>>,
+    maxItems = INGEST_BATCH_MAX_ITEMS,
+    maxBytes = INGEST_BATCH_MAX_BYTES,
+): RecallBatch[] {
+    const batches: RecallBatch[] = [];
+    let current: { items: IngestItem[]; cursor?: string; bytes: number; recall: Map<string, RecallReference> } | undefined;
+    function finish(batch: NonNullable<typeof current>) {
+        batches.push({ items: batch.items, cursor: batch.cursor, recall: [...batch.recall.values()] });
+    }
+    for (const unit of units) {
+        const incoming = provenanceForItems(unit.items, provenance);
+        const itemBytes = unit.items.reduce((sum, item) => sum + jsonEntryBytes(item), 0);
+        let addedBytes = itemBytes + referenceBytes(incoming, current?.recall);
+        if (current && current.items.length
+            && (current.items.length + unit.items.length > maxItems || current.bytes + addedBytes > maxBytes)) {
+            finish(current);
             current = undefined;
+            addedBytes = itemBytes + referenceBytes(incoming);
         }
-        current ??= { items: [], bytes: 0 };
-        current.items.push(...items);
-        current.bytes += bytes;
-        const id = message && typeof message === "object" ? (message as { id?: unknown }).id : undefined;
-        if (typeof id === "string") {
-            current.cursor = id;
+        current ??= { items: [], recall: new Map(), bytes: 0 };
+        for (const group of incoming) {
+            const existing = current.recall.get(group.text);
+            if (existing) {
+                existing.source_ids.push(...group.source_ids);
+            } else {
+                current.recall.set(group.text, group);
+            }
         }
+        current.items.push(...unit.items);
+        current.bytes += addedBytes;
+        current.cursor = unit.cursor ?? current.cursor;
     }
     if (current) {
-        batches.push({ items: current.items, cursor: current.cursor });
+        finish(current);
     }
     return batches;
+}
+
+export function batchMessages(
+    messages: unknown[],
+    maxItems = INGEST_BATCH_MAX_ITEMS,
+    maxBytes = INGEST_BATCH_MAX_BYTES,
+    provenance: ReadonlyMap<string, Set<string>> = new Map(),
+): RecallBatch[] {
+    return packMessages(normalizeMessages(messages), provenance, maxItems, maxBytes);
 }
 
 const RECALL_TOOL_PATTERN = /(?:^|__|[/.])memory_(?:search|digest|continue)$/i;
@@ -55,18 +119,14 @@ export type RecallState = {
     beforeLastMessage?: RecallFlags;
 };
 
-function isEchoOfReference(text: string, reference: string): boolean {
-    return !reference.trim() || isRecallEcho(text, reference);
-}
-
 function messageKey(item: IngestItem): string {
     return item.source_id.replace(/:(?:text|tool):.*$/, "");
 }
 
 export function applyRecall(
     state: RecallState,
-    batches: { items: IngestItem[] }[],
-): RecallState & RecallFlags {
+    units: MessageUnit[],
+): RecallState & RecallFlags & { references: Map<string, Set<string>> } {
     let current: RecallFlags = {
         turnRecalled: state.turnRecalled ?? false,
         injectionPending: state.injectionPending ?? false,
@@ -75,9 +135,10 @@ export function applyRecall(
     };
     let lastMessageKey = state.lastMessageKey;
     let beforeLastMessage: RecallFlags = state.beforeLastMessage ?? { ...current };
+    const itemReferences = new Map<string, Set<string>>();
     let first = true;
-    for (const batch of batches) {
-        for (const item of batch.items) {
+    for (const unit of units) {
+        for (const item of unit.items) {
             const key = messageKey(item);
             if (first && key === state.lastMessageKey) {
                 current = {
@@ -102,12 +163,14 @@ export function applyRecall(
                     current.turnRecalled = true;
                     current.turnText = [current.turnText, item.tool?.output ?? ""].filter(Boolean).join("\n");
                 }
-            } else if (item.role === "assistant" && current.turnRecalled && isEchoOfReference(item.text, current.turnText)) {
-                item.recalled = true;
+            } else if (item.role === "assistant" && current.turnRecalled) {
+                const itemReferenceSet = itemReferences.get(item.source_id) ?? new Set<string>();
+                itemReferenceSet.add(current.turnText);
+                itemReferences.set(item.source_id, itemReferenceSet);
             }
         }
     }
-    return { ...current, lastMessageKey, beforeLastMessage };
+    return { ...current, lastMessageKey, beforeLastMessage, references: itemReferences };
 }
 
 export function createIngestor(deps: {
@@ -270,39 +333,17 @@ export function createIngestor(deps: {
             return time.created >= forkCreated;
         });
         const selection = selectNewMessages(forkContext, cursor);
-        const batches = batchMessages(selection.messages);
-        const recallState = applyRecall(sessionState(sessionID), batches);
+        const units = normalizeMessages(selection.messages);
+        const recallState = applyRecall(sessionState(sessionID), units);
+        const references = recallState.references;
         const recalled = recalledTurns.get(sessionID);
         if (recalled?.size) {
-            const recalledMessages = new Map<string, string>();
-            let currentUser: string | undefined;
-            for (const message of forkContext) {
-                if (!message || typeof message !== "object" || !("id" in message) || typeof message.id !== "string" || !("type" in message)) {
-                    continue;
-                }
-                if (message.type === "user") {
-                    currentUser = message.id;
-                } else if (message.type === "assistant" && currentUser && recalled.has(currentUser)) {
-                    recalledMessages.set(message.id, recalled.get(currentUser) ?? "");
-                }
-            }
-            for (const turn of [...recalled.keys()]) {
-                if (turn !== currentUser) {
-                    recalled.delete(turn);
-                }
-            }
-            for (const batch of batches) {
-                for (const item of batch.items) {
-                    const reference = item.role === "assistant" ? recalledMessages.get(messageKey(item)) : undefined;
-                    if (reference !== undefined && isEchoOfReference(item.text, reference)) {
-                        item.recalled = true;
-                    }
-                }
-            }
+            applyExplicitRecallReferences(forkContext, units, recalled, references);
         }
+        const batches = packMessages(units, references);
         const totalItems = batches.reduce((sum, batch) => sum + batch.items.length, 0);
         if (totalItems) {
-            const hash = createHash("sha256").update(JSON.stringify(batches.flatMap((batch) => batch.items))).digest("hex");
+            const hash = createHash("sha256").update(JSON.stringify(batches.map((batch) => ({ items: batch.items, recall: batch.recall })))).digest("hex");
             if (selection.nextCursor === cursor && sessionState(sessionID).lastIngestHash === hash) {
                 return;
             }
@@ -310,7 +351,7 @@ export function createIngestor(deps: {
                 const items = batch.items;
                 if (items.length) {
                     const started = Date.now();
-                    const result = await deps.client.ingest({ harness: deps.harness, project: deps.project, session: sessionID, items }, waitForStartup);
+                    const result = await deps.client.ingest({ harness: deps.harness, project: deps.project, session: sessionID, items, ...(batch.recall.length ? { recall: batch.recall } : {}) }, waitForStartup);
                     recordActivity(deps.activity, { level: "info", event: "ingest", session: sessionID, project: deps.project, detail: { items: items.length, segments: result.segments, skipped: result.skipped, durationMs: Date.now() - started, ...(batches.length > 1 ? { batch: index + 1, batches: batches.length } : {}) } });
                 }
                 if (index < batches.length - 1 && batch.cursor !== undefined) {
@@ -430,4 +471,39 @@ export function createIngestor(deps: {
     }
 
     return { handleExecutionSucceeded, flush, idle, forget, markRegistered, ensureRegistered, noteInjection, noteRecall };
+}
+
+function applyExplicitRecallReferences(
+    messages: unknown[],
+    units: MessageUnit[],
+    recalledTurns: Map<string, string>,
+    references: Map<string, Set<string>>,
+): void {
+    const recalledMessages = new Map<string, string>();
+    let currentUser: string | undefined;
+    for (const message of messages) {
+        if (!message || typeof message !== "object" || !("id" in message) || typeof message.id !== "string" || !("type" in message)) {
+            continue;
+        }
+        if (message.type === "user") {
+            currentUser = message.id;
+        } else if (message.type === "assistant" && currentUser && recalledTurns.has(currentUser)) {
+            recalledMessages.set(message.id, recalledTurns.get(currentUser) ?? "");
+        }
+    }
+    for (const turn of recalledTurns.keys()) {
+        if (turn !== currentUser) {
+            recalledTurns.delete(turn);
+        }
+    }
+    for (const unit of units) {
+        for (const item of unit.items) {
+            const reference = item.role === "assistant" ? recalledMessages.get(messageKey(item)) : undefined;
+            if (reference !== undefined) {
+                const itemReferences = references.get(item.source_id) ?? new Set<string>();
+                itemReferences.add(reference);
+                references.set(item.source_id, itemReferences);
+            }
+        }
+    }
 }

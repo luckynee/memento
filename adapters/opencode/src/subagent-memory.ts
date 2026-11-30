@@ -34,7 +34,7 @@ export function injectParentMemory<M extends ConversationMessage, S extends Syst
 export function createSubagentMemoryController(deps: {
     mode: SubagentMemoryMode;
     agents: Record<string, SubagentMemoryMode>;
-    budget: number;
+    budget?: number;
     harness: string;
     project: string;
     activity?: ActivitySink;

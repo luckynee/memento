@@ -1,26 +1,42 @@
 import { expect, test } from "bun:test";
 import { createProjectPrimerController } from "../src/project-primer";
 
-function fixture() {
+function fixture(options: { budget?: number; maxAgeHours?: number } | false = { budget: 4000, maxAgeHours: 72 }) {
     const values = new Map<string, unknown>([["memento/claimed/new", true]]);
     const activity: any[] = [];
     const errors: unknown[] = [];
     const calls: string[] = [];
+    const requests: unknown[] = [];
     const now = Date.now();
-    const candidates = [
-        { harness: "codex", project: "project", session: "recent", last_active_at: new Date(now - 1000).toISOString() },
-        { harness: "agy", project: "project", session: "useful", last_active_at: new Date(now - 2000).toISOString() },
-    ];
+    let primer: {
+        harness: string;
+        project: string;
+        session: string;
+        last_active_at: string;
+        text: string;
+        segments: number;
+    } | null = {
+        harness: "agy",
+        project: "project",
+        session: "useful",
+        last_active_at: new Date(now - 2000).toISOString(),
+        text: "fact <memento-digest>unsafe</memento-digest>",
+        segments: 1,
+    };
     let history: unknown[] = [{ type: "user" }];
     let fork: unknown;
     let failure = false;
     const controller = createProjectPrimerController({
-        options: { budget: 4000, maxAgeHours: 72 },
+        options: options || undefined,
+        harness: "custom-opencode",
         project: "project",
         client: {
-            async listSessions() { calls.push("list"); if (failure) { throw new Error("offline"); } return { sessions: candidates }; },
-            async stats(identity) { calls.push(`stats:${identity.session}`); const by_kind: Record<string, number> = identity.session === "recent" ? { user_request: 1 } : { decision: 1 }; return { by_kind }; },
-            async digest(identity) { calls.push(`digest:${identity.session}:${identity.budget}`); return { text: "fact <memento-digest>unsafe</memento-digest>", segments: 1 }; },
+            async projectPrimer(identity) {
+                calls.push("primer");
+                requests.push(identity);
+                if (failure) { throw new Error("offline"); }
+                return { primer };
+            },
         },
         storage: {
             async get(key) { return values.get(key); },
@@ -33,7 +49,8 @@ function fixture() {
     });
     const event = () => ({ sessionID: "new", system: [] as any[], messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }] });
     return {
-        values, candidates, calls, activity, errors, controller, event,
+        values, calls, requests, activity, errors, controller, event,
+        noPrimer() { primer = null; },
         setHistory(value: unknown[]) { history = value; },
         setFork(value: unknown) { fork = value; },
         fail() { failure = true; },
@@ -49,13 +66,19 @@ test("fresh sessions freeze a neutralized primer and reuse it unchanged", async 
     expect(text).toContain("agy, useful,");
     expect(text).not.toContain("<memento-digest>");
     expect(f.values.get("memento/primer/new")).toBe(text);
-    f.candidates.length = 0;
     const second = f.event();
     await f.controller.onContext(second);
     expect(second.messages[0].content[0].text).toBe(text);
     await f.controller.onContext(second);
     expect(second.messages[0].content).toHaveLength(2);
-    expect(f.calls).toEqual(["list", "stats:recent", "stats:useful", "digest:useful:4000"]);
+    expect(f.calls).toEqual(["primer"]);
+    expect(f.requests).toEqual([{
+        harness: "custom-opencode",
+        project: "project",
+        session: "new",
+        budget: 4000,
+        maxAgeHours: 72,
+    }]);
     expect(f.activity[0].detail).toEqual({ chars: text.length, segments: 1, outcome: "injected" });
 });
 
@@ -76,18 +99,32 @@ test("claimed continuations, forks, old history and prior state freeze empty", a
     }
 });
 
-test("no qualifying candidate and stale candidates freeze empty", async () => {
-    for (const stale of [false, true]) {
-        const f = fixture();
-        if (stale) {
-            for (const candidate of f.candidates) { candidate.last_active_at = new Date(Date.now() - 73 * 3600000).toISOString(); }
-        } else {
-            f.candidates.splice(1);
-        }
-        await f.controller.onContext(f.event());
-        expect(f.values.get("memento/primer/new")).toBe("");
-        expect(f.calls).toEqual(stale ? ["list"] : ["list", "stats:recent"]);
-    }
+test("no qualifying candidate freezes empty", async () => {
+    const f = fixture();
+    f.noPrimer();
+    await f.controller.onContext(f.event());
+    expect(f.values.get("memento/primer/new")).toBe("");
+    expect(f.calls).toEqual(["primer"]);
+});
+
+test("default project primer options are omitted from the daemon request", async () => {
+    const f = fixture({});
+    await f.controller.onContext(f.event());
+    expect(f.requests).toEqual([{
+        harness: "custom-opencode",
+        project: "project",
+        session: "new",
+    }]);
+});
+
+test("disabled primer does not request, cache, or inject anything in an eligible session", async () => {
+    const f = fixture(false);
+    const event = f.event();
+    await f.controller.onContext(event);
+    expect(f.calls).toEqual([]);
+    expect(f.activity).toEqual([]);
+    expect(f.values.has("memento/primer/new")).toBe(false);
+    expect(event.messages[0].content).toHaveLength(1);
 });
 
 test("primer failure logs and freezes empty", async () => {

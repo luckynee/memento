@@ -1,9 +1,26 @@
+use std::{cell::OnceCell, collections::HashMap};
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::lineage::SessionKey;
+use crate::{
+    echo::{echo_token_set, is_recall_echo_from_tokens},
+    lineage::SessionKey,
+};
+
+pub const DEFAULT_SEARCH_LIMIT: usize = 8;
+pub const MAX_SEARCH_LIMIT: usize = 50;
+pub const DEFAULT_DIGEST_BUDGET: usize = 12_000;
+pub const MIN_DIGEST_BUDGET: usize = 1_000;
+pub const MAX_DIGEST_BUDGET: usize = 100_000;
+
+pub fn resolve_digest_budget(budget: Option<usize>) -> usize {
+    budget
+        .unwrap_or(DEFAULT_DIGEST_BUDGET)
+        .clamp(MIN_DIGEST_BUDGET, MAX_DIGEST_BUDGET)
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IngestRequest {
@@ -11,6 +28,53 @@ pub struct IngestRequest {
     pub project: String,
     pub session: String,
     pub items: Vec<IngestItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IngestWithRecall {
+    #[serde(flatten)]
+    pub request: IngestRequest,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recall: Vec<RecallReference>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecallReference {
+    pub source_ids: Vec<String>,
+    pub text: String,
+}
+
+impl IngestWithRecall {
+    pub fn into_classified_request(mut self) -> IngestRequest {
+        let mut references_by_source: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (index, reference) in self.recall.iter().enumerate() {
+            for source_id in &reference.source_ids {
+                references_by_source
+                    .entry(source_id)
+                    .or_default()
+                    .push(index);
+            }
+        }
+        let reference_tokens = vec![OnceCell::new(); self.recall.len()];
+        for item in &mut self.request.items {
+            if item.role != Role::Assistant || item.recalled {
+                continue;
+            }
+            let Some(references) = references_by_source.get(item.source_id.as_str()) else {
+                continue;
+            };
+            let item_tokens = OnceCell::new();
+            item.recalled = references.iter().any(|&index| {
+                let text = &self.recall[index].text;
+                text.trim().is_empty()
+                    || is_recall_echo_from_tokens(
+                        item_tokens.get_or_init(|| echo_token_set(&item.text)),
+                        reference_tokens[index].get_or_init(|| echo_token_set(text)),
+                    )
+            });
+        }
+        self.request
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -200,7 +264,7 @@ pub struct SearchRequest {
 }
 
 fn default_search_limit() -> usize {
-    8
+    DEFAULT_SEARCH_LIMIT
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,7 +399,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(search.scope, Scope::Lineage);
-        assert_eq!(search.k, 8);
+        assert_eq!(search.k, DEFAULT_SEARCH_LIMIT);
         let session: SessionRecord = serde_json::from_value(json!({
             "harness": "h", "project": "p", "session": "s"
         }))
@@ -364,6 +428,21 @@ mod tests {
         .unwrap();
         assert_eq!(continuation.claimed_by, None);
         assert_eq!(continuation.claimed_at, None);
+    }
+
+    #[test]
+    fn digest_budget_uses_default_and_clamps_explicit_values() {
+        assert_eq!(resolve_digest_budget(None), DEFAULT_DIGEST_BUDGET);
+        assert_eq!(resolve_digest_budget(Some(0)), MIN_DIGEST_BUDGET);
+        assert_eq!(
+            resolve_digest_budget(Some(MIN_DIGEST_BUDGET)),
+            MIN_DIGEST_BUDGET
+        );
+        assert_eq!(
+            resolve_digest_budget(Some(MAX_DIGEST_BUDGET)),
+            MAX_DIGEST_BUDGET
+        );
+        assert_eq!(resolve_digest_budget(Some(usize::MAX)), MAX_DIGEST_BUDGET);
     }
 
     #[test]
@@ -434,5 +513,72 @@ mod tests {
         let parsed: IngestItem = serde_json::from_value(with).unwrap();
         assert!(parsed.recalled);
         assert_eq!(serde_json::to_value(&parsed).unwrap()["recalled"], true);
+    }
+
+    #[test]
+    fn ingest_with_recall_flattens_legacy_request_and_defaults_recall() {
+        let value = json!({
+            "harness": "h",
+            "project": "p",
+            "session": "s",
+            "items": [],
+            "recall": [{ "source_ids": ["u"], "text": "reference" }]
+        });
+        let request: IngestWithRecall = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), value);
+        let legacy: IngestWithRecall = serde_json::from_value(json!({
+            "harness": "h", "project": "p", "session": "s", "items": []
+        }))
+        .unwrap();
+        assert!(legacy.recall.is_empty());
+    }
+
+    #[test]
+    fn recall_classification_is_per_assistant_and_ors_independent_references() {
+        let mut request: IngestWithRecall = serde_json::from_value(json!({
+            "harness": "h",
+            "project": "p",
+            "session": "s",
+            "items": [
+                {"source_id":"u","ts":"2026-11-18T10:00:00Z","role":"user","text":"question","kind_hint":null,"tool":null},
+                {"source_id":"a1","ts":"2026-11-18T10:00:01Z","role":"assistant","text":"SQLite is the native backend and Docker uses legacy migration preserving keyed decisions and provenance.","kind_hint":null,"tool":null},
+                {"source_id":"a2","ts":"2026-11-18T10:00:02Z","role":"assistant","text":"A totally unrelated long implementation about benchmark parsing and fixture validation across adapters.","kind_hint":null,"tool":null},
+                {"source_id":"a3","ts":"2026-11-18T10:00:03Z","role":"assistant","text":"short","recalled":true,"kind_hint":null,"tool":null},
+                {"source_id":"t","ts":"2026-11-18T10:00:04Z","role":"tool","text":"SQLite is the native backend","kind_hint":null,"tool":null},
+                {"source_id":"a4","ts":"2026-11-18T10:00:05Z","role":"assistant","text":"unmatched short text"}
+            ],
+            "recall": [
+                {"source_ids":["a1","a2"],"text":"OpenCode supports verified echo provenance and request batching."},
+                {"source_ids":["a1","a2"],"text":"SQLite is the native backend and Docker uses legacy migration preserving keyed decisions and provenance."}
+            ]
+        }))
+        .unwrap();
+        let classified = request.clone().into_classified_request();
+        assert!(classified.items[1].recalled);
+        assert!(!classified.items[2].recalled);
+        assert!(classified.items[3].recalled);
+        assert!(!classified.items[0].recalled);
+        assert!(!classified.items[4].recalled);
+        assert!(!classified.items[5].recalled);
+        assert_eq!(
+            classified
+                .items
+                .iter()
+                .map(|item| item.source_id.as_str())
+                .collect::<Vec<_>>(),
+            ["u", "a1", "a2", "a3", "t", "a4"]
+        );
+
+        request.recall = vec![RecallReference {
+            source_ids: vec!["u".into(), "a2".into(), "t".into()],
+            text: "  ".into(),
+        }];
+        let fallback = request.into_classified_request();
+        assert!(!fallback.items[1].recalled);
+        assert!(fallback.items[2].recalled);
+        assert!(fallback.items[3].recalled);
+        assert!(!fallback.items[0].recalled);
+        assert!(!fallback.items[4].recalled);
+        assert!(!fallback.items[5].recalled);
     }
 }

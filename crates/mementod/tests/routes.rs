@@ -295,7 +295,45 @@ async fn recalled_assistant_demotes_latest_question_in_window() {
             );
         }
     }
+    let provenance = json!({
+        "harness":"opencode","project":"p","session":"provenance",
+        "items":[
+            {"source_id":"scoped-question","ts":"2026-01-01T00:00:00Z","role":"user","text":"What was configured?"},
+            {"source_id":"scoped-echo","ts":"2026-01-01T00:00:02Z","role":"assistant","text":"SQLite preserves deterministic identifiers, indexed decisions, transcripts, vectors, and cross-harness lineage."},
+            {"source_id":"unmatched-text","ts":"2026-01-01T00:00:03Z","role":"assistant","text":"New work."}
+        ],
+        "recall":[{
+            "source_ids":["scoped-echo"],
+            "text":"SQLite preserves deterministic identifiers, indexed decisions, transcripts, vectors, and cross-harness lineage. transient-reference-only"
+        }]
+    });
+    assert_eq!(
+        request(
+            &address,
+            "POST",
+            "/v1/ingest",
+            None,
+            &provenance.to_string()
+        )
+        .await
+        .0,
+        200
+    );
     let segments = store.scroll_segments(&Default::default()).await.unwrap();
+    for source in ["scoped-question", "scoped-echo"] {
+        assert!(
+            segments
+                .iter()
+                .find(|s| s.source_id == source)
+                .unwrap()
+                .recalled
+        );
+    }
+    assert!(
+        segments
+            .iter()
+            .all(|segment| !segment.text.contains("transient-reference-only"))
+    );
     let question: Vec<_> = segments
         .iter()
         .filter(|s| s.source_id == "question")
@@ -315,6 +353,7 @@ async fn recalled_assistant_demotes_latest_question_in_window() {
         "plain",
         "unflagged-question",
         "expired-question",
+        "unmatched-text",
     ] {
         assert!(
             !segments

@@ -26,9 +26,9 @@ use memento_core::{
     protocol::{
         ClaimRequest, ClaimResponse, ContinuationRecord, ContinuationRequest, DigestResponse,
         ErrorBody, ErrorDetail, ForgetRequest, ForgetResponse, ForgetScope, IngestRequest,
-        IngestResponse, KeyedNote, Kind, PossiblePrevious, ReleaseRequest, ReleaseResponse,
-        Retention, Role, Scope, SearchRequest, SearchResponse, SessionRecord, SweepRequest,
-        SweepResponse,
+        IngestResponse, IngestWithRecall, KeyedNote, Kind, MAX_SEARCH_LIMIT, PossiblePrevious,
+        ReleaseRequest, ReleaseResponse, Retention, Role, Scope, SearchRequest, SearchResponse,
+        SessionRecord, SweepRequest, SweepResponse, resolve_digest_budget,
     },
     rerank::{Candidate, LatestKeys, RerankConfig, rerank_with_currents},
     segment::{Segment, SegmentPolicy, base_source_id, segment_items},
@@ -40,6 +40,8 @@ use crate::{
     config::Config,
     store::{ScopeFilter, Store},
 };
+
+mod project_primer;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -154,6 +156,7 @@ pub fn router_with_state(state: RouterState) -> Router {
         )
         .route("/v1/search", post(search))
         .route("/v1/digest", get(digest))
+        .route("/v1/project-primer", get(project_primer::project_primer))
         .route("/v1/forget", post(forget))
         .route("/v1/stats", get(stats))
         .fallback(not_found)
@@ -1170,9 +1173,10 @@ fn recalled_question_ids(segments: &[Segment], recalled_at: DateTime<Utc>) -> Ve
 
 async fn ingest(
     State(state): State<RouterState>,
-    body: Result<Json<IngestRequest>, JsonRejection>,
+    body: Result<Json<IngestWithRecall>, JsonRejection>,
 ) -> ApiResult<IngestResponse> {
-    let mut request = json_body(body)?;
+    let mut payload = json_body(body)?;
+    let request = &mut payload.request;
     required(&request.harness)?;
     required(&request.project)?;
     required(&request.session)?;
@@ -1251,6 +1255,7 @@ async fn ingest(
     }
     let lineage = ancestors_with_cutoffs(&state, &request.harness, &request.session).await?;
     drop(_guard);
+    let request = payload.into_classified_request();
     let outcome = segment_items(&request, &state.app.policy);
     let keyed_notes = keyed_note_infos(&state, &request, &outcome.segments).await?;
     let mut source_roles: HashMap<String, Role> = request
@@ -1469,7 +1474,7 @@ async fn search(
         required(&request.harness)?;
         required(&request.session)?;
     }
-    if request.k > 50 {
+    if request.k > MAX_SEARCH_LIMIT {
         return Err(ApiError::invalid("k must not exceed 50"));
     }
     let _operation = state.operation_lock.read().await;
@@ -1652,6 +1657,7 @@ async fn render_session_digest(
     budget: Option<usize>,
     profile: DigestProfile,
 ) -> Result<DigestResponse, ApiError> {
+    let budget = resolve_digest_budget(budget);
     let mut lineage = ancestors_with_cutoffs(state, harness, session).await?;
     let records = state
         .app
@@ -1677,7 +1683,7 @@ async fn render_session_digest(
                 lineage: Vec::new(),
                 segments: Vec::new(),
             },
-            budget.unwrap_or(12000).clamp(1000, 100000),
+            budget,
             profile,
         ));
     }
@@ -1701,7 +1707,7 @@ async fn render_session_digest(
                 .collect(),
             segments,
         },
-        budget.unwrap_or(12000).clamp(1000, 100000),
+        budget,
         profile,
     ))
 }

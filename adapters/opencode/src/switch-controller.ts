@@ -19,7 +19,7 @@ export function createSwitchController(deps: {
     harness: string;
     project: string;
     activity?: ActivitySink;
-    digestBudget: number;
+    digestBudget?: number;
     compactionMode?: "native" | "memento";
     compactionTrigger?: CompactionTrigger;
     tailUserTurns: number;

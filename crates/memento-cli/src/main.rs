@@ -8,9 +8,9 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use memento_core::key::{KEY_USAGE, key_annotation, normalize_key, render_keyed_note};
 use memento_core::lineage::SessionKey;
 use memento_core::protocol::{
-    DigestResponse, ErrorBody, ForgetRequest, ForgetResponse, ForgetScope, Health, IngestItem,
-    IngestRequest, KeyedNote, Kind, Retention, Role, Scope, SearchRequest, SearchResponse,
-    SessionRecord,
+    DEFAULT_SEARCH_LIMIT, DigestResponse, ErrorBody, ForgetRequest, ForgetResponse, ForgetScope,
+    Health, IngestItem, IngestRequest, KeyedNote, Kind, Retention, Role, Scope, SearchRequest,
+    SearchResponse, SessionRecord,
 };
 use memento_core::reference::{format_continuation, format_digest, format_search};
 use reqwest::blocking::{Client, Request, RequestBuilder, Response};
@@ -293,7 +293,7 @@ struct SearchArgs {
         help = "Search scope (default: project, or lineage with --session)"
     )]
     scope: Option<ScopeArg>,
-    #[arg(long, default_value_t = 8, help = "Maximum number of results")]
+    #[arg(long, default_value_t = DEFAULT_SEARCH_LIMIT, help = "Maximum number of results")]
     k: usize,
     #[arg(long, value_enum, help = "Filter by memory kind")]
     kind: Vec<KindArg>,

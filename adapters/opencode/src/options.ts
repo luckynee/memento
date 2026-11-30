@@ -19,9 +19,10 @@ export function resolveOptions(raw: Record<string, unknown>) {
     const primerInput = raw.projectPrimer === true ? {} : raw.projectPrimer && typeof raw.projectPrimer === "object" && !Array.isArray(raw.projectPrimer)
         ? raw.projectPrimer as Record<string, unknown> : undefined;
     const projectPrimer = primerInput ? {
-        budget: typeof primerInput.budget === "number" && Number.isSafeInteger(primerInput.budget) && primerInput.budget > 0
-            ? primerInput.budget : 4000,
-        maxAgeHours: positiveNumber(primerInput.maxAgeHours, 72),
+        ...(typeof primerInput.budget === "number" && Number.isSafeInteger(primerInput.budget) && primerInput.budget > 0
+            ? { budget: primerInput.budget } : {}),
+        ...(typeof primerInput.maxAgeHours === "number" && Number.isFinite(primerInput.maxAgeHours) && primerInput.maxAgeHours > 0
+            ? { maxAgeHours: primerInput.maxAgeHours } : {}),
     } : undefined;
     const url = typeof raw.url === "string" && raw.url.trim()
         ? raw.url
@@ -31,10 +32,10 @@ export function resolveOptions(raw: Record<string, unknown>) {
     const token = raw.token === undefined ? process.env.MEMENTO_TOKEN : typeof raw.token === "string" && raw.token ? raw.token : undefined;
     const tailUserTurns = typeof raw.tailUserTurns === "number" && Number.isInteger(raw.tailUserTurns) && raw.tailUserTurns >= 1
         ? raw.tailUserTurns : 3;
-    const digestBudget = typeof raw.digestBudget === "number" && Number.isInteger(raw.digestBudget) && raw.digestBudget > 0
-        ? raw.digestBudget : 12000;
-    const subagentDigestBudget = typeof raw.subagentDigestBudget === "number" && Number.isInteger(raw.subagentDigestBudget) && raw.subagentDigestBudget > 0
-        ? raw.subagentDigestBudget : 12000;
+    const digestBudget = typeof raw.digestBudget === "number" && Number.isSafeInteger(raw.digestBudget) && raw.digestBudget > 0
+        ? raw.digestBudget : undefined;
+    const subagentDigestBudget = typeof raw.subagentDigestBudget === "number" && Number.isSafeInteger(raw.subagentDigestBudget) && raw.subagentDigestBudget > 0
+        ? raw.subagentDigestBudget : undefined;
     const tailCharBudget = typeof raw.tailCharBudget === "number" && Number.isInteger(raw.tailCharBudget) && raw.tailCharBudget > 0
         ? raw.tailCharBudget : 40000;
     const compactionTailCharBudget = typeof raw.compactionTailCharBudget === "number" && Number.isInteger(raw.compactionTailCharBudget) && raw.compactionTailCharBudget >= MIN_COMPACTION_TAIL_CHAR_BUDGET

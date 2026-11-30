@@ -11,7 +11,7 @@ function setup(loadSession?: (sessionID: string) => Promise<{ fork?: { sessionID
     const values = new Map<string, unknown>();
     const contexts = new Map<string, unknown[]>();
     const puts: unknown[] = [];
-    const ingests: { session: string; items: IngestItem[] }[] = [];
+    const ingests: { session: string; items: IngestItem[]; recall?: { source_ids: string[]; text: string }[] }[] = [];
     const errors: unknown[] = [];
     const activity: ActivityEntry[] = [];
     let fail = false;
@@ -821,7 +821,7 @@ describe("batched backlog ingestion", () => {
         fake.contexts.set("s", backlog(150));
         let calls = 0;
         const original = fake.ingests.push.bind(fake.ingests);
-        fake.ingests.push = ((value: { session: string; items: IngestItem[] }) => {
+        fake.ingests.push = ((value: { session: string; items: IngestItem[]; recall?: { source_ids: string[]; text: string }[] }) => {
             calls += 1;
             if (calls === 3) { throw new Error("timeout"); }
             return original(value);
@@ -848,8 +848,27 @@ describe("batched backlog ingestion", () => {
         const batches = batchMessages([user("a"), user("b"), user("c")], 64, 1);
         expect(batches.map((batch) => batch.items.length)).toEqual([1, 1, 1]);
     });
-
-    test("flags assistant items after a recall tool across ingest steps and resets on the next user message", async () => {
+    test("provenance groups equal references and counts their UTF-8 bytes", async () => {
+        const { batchMessages } = await import("../src/ingest");
+        const transcript = await import("../src/transcript");
+        const messages = [assistant("a", "reply"), assistant("b", "reply")];
+        const text = "recalled café facts";
+        const group = { source_ids: ["a:text:0", "b:text:0"], text };
+        const entries = [...messages.flatMap(transcript.mapMessage), group];
+        const bytes = entries.reduce((total, entry) => total + new TextEncoder().encode(JSON.stringify(entry)).length + 1, 0);
+        const provenance = new Map(group.source_ids.map((sourceID) => [sourceID, new Set([text])]));
+        expect(batchMessages(messages, 64, bytes, provenance).map((batch) => batch.recall)).toEqual([[group]]);
+        expect(batchMessages(messages, 64, bytes - 1, provenance)).toHaveLength(2);
+    });
+    test("an oversized single message still uploads alone", async () => {
+        const fake = setup();
+        const message = assistant("large", "x".repeat(2 * 1024 * 1024 + 32));
+        fake.contexts.set("s", [message, user("next")]);
+        await fake.ingestor.flush("s");
+        expect(fake.ingests.map((call) => call.items.length)).toEqual([1, 1]);
+        expect(fake.values.get("memento/ingest/s")).toBe("next");
+    });
+    test("only assistant text after the recall tool carries tool provenance", async () => {
         const fake = setup();
         const toolMessage = (id: string, name: string) => ({
             id, type: "assistant", time: { created: 0 },
@@ -861,68 +880,60 @@ describe("batched backlog ingestion", () => {
         });
         fake.contexts.set("s", [user("u1"), toolMessage("a1", "memento_memento/memory_search")]);
         await fake.ingestor.flush("s");
-        fake.contexts.set("s", [user("u1"), toolMessage("a1", "memento_memento/memory_search"), assistant("a2", "step two answer")]);
-        await fake.ingestor.flush("s");
-        fake.contexts.set("s", [user("u1"), toolMessage("a1", "memento_memento/memory_search"), assistant("a2", "step two answer"), user("u2"), assistant("a3", "fresh answer")]);
-        await fake.ingestor.flush("s");
-        const flags = [...new Map(fake.ingests.flatMap((call) => call.items).filter((item) => item.role === "assistant").map((item) => [item.text, item.recalled === true] as const))];
-        expect(flags).toEqual([["before", false], ["after", true], ["step two answer", true], ["fresh answer", false]]);
+        const recall = fake.ingests.flatMap((call) => call.recall ?? []);
+        expect(recall).toEqual([{ source_ids: ["a1:text:2"], text: "found" }]);
     });
-    test("tool execution marks the current turn across code-mode replay without leaking into the next turn", async () => {
+    test("recall reference ends at the next user message", async () => {
         const fake = setup();
-        fake.contexts.set("s", [user("u1"), assistant("a1", "before recall")]);
+        fake.contexts.set("s", [
+            user("u1"),
+            {
+                id: "a1", type: "assistant", time: { created: 0 },
+                content: [
+                    { type: "tool", id: "call", name: "memento/memory_search", state: { status: "completed", input: {}, content: [{ type: "text", text: "result one" }] } },
+                    { type: "text", text: "answer one" },
+                ],
+            },
+            user("u2"),
+            {
+                id: "a2", type: "assistant", time: { created: 0 },
+                content: [
+                    { type: "tool", id: "other", name: "shell", state: { status: "completed", input: {}, content: [{ type: "text", text: "other output" }] } },
+                    { type: "text", text: "answer two" },
+                ],
+            },
+        ]);
         await fake.ingestor.flush("s");
-        await fake.ingestor.noteRecall("s");
-        const codeMode = {
-            id: "a1", type: "assistant", time: { created: 0 },
-            content: [
-                { type: "text", text: "before recall" },
-                { type: "tool", id: "call", name: "execute", state: { status: "completed", input: { code: "await tools.memory_search({query:'x'})" }, content: [] } },
-                { type: "text", text: "answer" },
-            ],
-        };
-        fake.contexts.set("s", [user("u1"), codeMode]);
-        await fake.ingestor.flush("s");
-        await fake.ingestor.flush("s");
-        fake.contexts.set("s", [user("u1"), codeMode, user("u2"), assistant("a2", "fresh")]);
-        await fake.ingestor.flush("s");
-        const answer = fake.ingests.flatMap((call) => call.items).filter((item) => item.text === "answer");
-        expect(answer.length).toBeGreaterThan(0);
-        expect(answer.every((item) => item.recalled)).toBe(true);
-        expect(fake.ingests.flatMap((call) => call.items).find((item) => item.text === "fresh")?.recalled).toBeUndefined();
+        expect(fake.ingests.flatMap((call) => call.recall ?? [])).toEqual([{ source_ids: ["a1:text:1"], text: "result one" }]);
     });
-    test("flags only the first turn after a new injection and ignores repeated identical injections", async () => {
+    test("injection provenance does not leak to a following user turn", async () => {
         const fake = setup();
-        fake.ingestor.noteInjection("s", "h1");
-        fake.contexts.set("s", [user("u1"), assistant("a1", "echo")]);
+        fake.ingestor.noteInjection("s", "h1", "injected reference");
+        fake.contexts.set("s", [user("u1"), assistant("a1", "first answer"), user("u2"), assistant("a2", "second answer")]);
         await fake.ingestor.flush("s");
-        fake.ingestor.noteInjection("s", "h1");
-        fake.contexts.set("s", [user("u1"), assistant("a1", "echo"), user("u2"), assistant("a2", "fresh")]);
-        await fake.ingestor.flush("s");
-        fake.ingestor.noteInjection("s", "h2");
-        fake.contexts.set("s", [user("u1"), assistant("a1", "echo"), user("u2"), assistant("a2", "fresh"), user("u3"), assistant("a3", "after switch")]);
-        await fake.ingestor.flush("s");
-        const flags = [...new Map(fake.ingests.flatMap((call) => call.items).filter((item) => item.role === "assistant").map((item) => [item.text, item.recalled === true] as const))];
-        expect(flags).toEqual([["echo", true], ["fresh", false], ["after switch", true]]);
+        expect(fake.ingests.flatMap((call) => call.recall ?? [])).toEqual([{ source_ids: ["a1:text:0"], text: "injected reference" }]);
     });
     const DIGEST_FACTS = "The storage backend is SQLite for native mode and Qdrant for docker mode. Embedding model snowflake arctic embed small with migration from qdrant to sqlite.";
     const ECHO_NOTE = "Remember we decided the storage backend is SQLite in native mode and Qdrant in docker mode, with embedding model snowflake arctic embed small.";
     const NEW_WORK_NOTE = "Implemented the echo tokenizer in crates memento core and added fixture tests for the parity suite across rust and typescript, storage backend unchanged.";
-    const flagsByText = (fake: ReturnType<typeof setup>) => Object.fromEntries(fake.ingests.flatMap((call) => call.items).filter((item) => item.role === "assistant").map((item) => [item.text, item.recalled === true]));
+    const referencesByText = (fake: ReturnType<typeof setup>) => Object.fromEntries(fake.ingests.flatMap((call) => call.items.flatMap((item) => {
+        const references = fake.ingests.flatMap((ingest) => ingest.recall ?? []).filter((group) => group.source_ids.includes(item.source_id));
+        return references.map((reference) => [`${item.text},${reference.text}`, true]);
+    })));
 
-    test("injection text flags the echo and keeps new work clear in the first turn", async () => {
+    test("injection text is attached as provenance to assistant items in its turn", async () => {
         const fake = setup();
         fake.ingestor.noteInjection("s", "h1", DIGEST_FACTS);
         fake.contexts.set("s", [user("u1"), assistant("a1", ECHO_NOTE), assistant("a2", NEW_WORK_NOTE)]);
         await fake.ingestor.flush("s");
-        expect(flagsByText(fake)).toEqual({ [ECHO_NOTE]: true, [NEW_WORK_NOTE]: false });
+        expect(Object.keys(referencesByText(fake))).toEqual([`${ECHO_NOTE},${DIGEST_FACTS}`, `${NEW_WORK_NOTE},${DIGEST_FACTS}`]);
     });
     test("injection without text keeps flagging every assistant item", async () => {
         const fake = setup();
         fake.ingestor.noteInjection("s", "h1");
         fake.contexts.set("s", [user("u1"), assistant("a1", NEW_WORK_NOTE)]);
         await fake.ingestor.flush("s");
-        expect(flagsByText(fake)).toEqual({ [NEW_WORK_NOTE]: true });
+        expect(Object.keys(referencesByText(fake))).toEqual([`${NEW_WORK_NOTE},`]);
     });
     test("tool part output is the reference and empty output keeps flagging", async () => {
         const fake = setup();
@@ -935,20 +946,22 @@ describe("batched backlog ingestion", () => {
         });
         fake.contexts.set("s", [user("u1"), recallMessage("a1", DIGEST_FACTS, [ECHO_NOTE, NEW_WORK_NOTE]), user("u2"), recallMessage("a2", "", ["second turn new work item written without any recalled text available"])]);
         await fake.ingestor.flush("s");
-        expect(flagsByText(fake)).toEqual({
-            [ECHO_NOTE]: true,
-            [NEW_WORK_NOTE]: false,
-            "second turn new work item written without any recalled text available": true,
-        });
+        expect(Object.keys(referencesByText(fake))).toEqual([
+            `${ECHO_NOTE},${DIGEST_FACTS}`,
+            `${NEW_WORK_NOTE},${DIGEST_FACTS}`,
+            "second turn new work item written without any recalled text available,",
+        ]);
     });
-    test("noteRecall text is the reference for the plugin's own search", async () => {
+    test("explicit recall accumulates search output across cursor replay without tool parts", async () => {
         const fake = setup();
         fake.contexts.set("s", [user("u1"), assistant("a1", "before")]);
         await fake.ingestor.flush("s");
         await fake.ingestor.noteRecall("s", DIGEST_FACTS);
-        fake.contexts.set("s", [user("u1"), assistant("a1", "before"), assistant("a2", ECHO_NOTE), assistant("a3", NEW_WORK_NOTE)]);
+        await fake.ingestor.noteRecall("s");
+        await fake.ingestor.noteRecall("s", "second result");
+        fake.contexts.set("s", [user("u1"), assistant("a1", ECHO_NOTE), assistant("a2", NEW_WORK_NOTE)]);
         await fake.ingestor.flush("s");
-        expect(flagsByText(fake)).toMatchObject({ [ECHO_NOTE]: true, [NEW_WORK_NOTE]: false });
+        expect(fake.ingests.at(-1)!.recall).toEqual([{ source_ids: ["a1:text:0", "a2:text:0"], text: `${DIGEST_FACTS}\nsecond result` }]);
     });
     test("rewind keeps the recalled text of the re-sent last assistant message", async () => {
         const fake = setup();
@@ -963,13 +976,30 @@ describe("batched backlog ingestion", () => {
         await fake.ingestor.flush("s");
         fake.contexts.set("s", [user("u1"), recallMessage("a1", [ECHO_NOTE, NEW_WORK_NOTE])]);
         await fake.ingestor.flush("s");
-        const latest = fake.ingests.at(-1)!.items.filter((item) => item.role === "assistant");
-        expect(latest.map((item) => [item.text, item.recalled === true])).toEqual([[ECHO_NOTE, true], [NEW_WORK_NOTE, false]]);
+        expect(fake.ingests.at(-1)!.recall).toContainEqual({ source_ids: ["a1:text:1", "a1:text:2"], text: DIGEST_FACTS });
+    });
+    test("explicit code-mode and recall-tool provenance stay independent", async () => {
+        const fake = setup();
+        const message = {
+            id: "a1", type: "assistant", time: { created: 0 },
+            content: [
+                { type: "tool", id: "call", name: "memento/memory_search", state: { status: "completed", input: {}, content: [{ type: "text", text: "tool reference" }] } },
+                { type: "tool", id: "exec", name: "execute", state: { status: "completed", input: { code: "await tools.memory_search({query:'q'})" }, content: [] } },
+                { type: "text", text: "after" },
+            ],
+        };
+        fake.contexts.set("s", [user("u1"), message]);
+        await fake.ingestor.noteRecall("s", "explicit reference");
+        await fake.ingestor.flush("s");
+        expect(fake.ingests.flatMap((call) => call.recall ?? [])).toEqual([
+            { source_ids: ["a1:text:2"], text: "tool reference" },
+            { source_ids: ["a1:text:2"], text: "explicit reference" },
+        ]);
     });
     test("does not set the flag when no recall happened", async () => {
         const fake = setup();
         fake.contexts.set("s", [user("u1"), assistant("a1", "plain")]);
         await fake.ingestor.flush("s");
-        expect(JSON.stringify(fake.ingests)).not.toContain("recalled");
+        expect(fake.ingests[0].recall).toBeUndefined();
     });
 });

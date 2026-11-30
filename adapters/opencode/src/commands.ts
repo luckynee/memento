@@ -12,7 +12,7 @@ export function createContinueCommand(deps: {
     markRegistered(sessionID: string): Promise<void>;
     harness: string;
     project: string;
-    digestBudget: number;
+    digestBudget?: number;
 }) {
     return {
         name: "memento-continue",

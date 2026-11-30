@@ -16,7 +16,7 @@ export function createMemorySearchTool(deps: {
 }) {
     return {
         name: "memory_search",
-        description: "Search stored memory from earlier sessions in this project for facts, decisions, rationale, experiments, and prior work absent from files. Call this before guessing whenever the user references past work, asks why something was decided, or workspace files do not answer it. Pass one full natural-language question per call (for example \"What retry limit did we choose for the upload job?\"), not keywords; call again per topic (6 hits max). Scope defaults to project; use session or lineage for this conversation, or global for all projects.",
+        description: "Search stored memory from earlier sessions in this project for facts, decisions, rationale, experiments, and prior work absent from files. Call this before guessing whenever the user references past work, asks why something was decided, or workspace files do not answer it. Pass one full natural-language question per call (for example \"What retry limit did we choose for the upload job?\"), not keywords; call again per topic (up to 8 hits). Scope defaults to project; use session or lineage for this conversation, or global for all projects.",
         input: {
             type: "object",
             properties: {
@@ -51,9 +51,8 @@ export function createMemorySearchTool(deps: {
                     session: context.sessionID,
                     query,
                     scope,
-                    k: 12,
                 }, context.signal);
-                const hits = result.hits.slice(0, 6);
+                const hits = result.hits;
                 if (!hits.length) {
                     recalledText = `No relevant memories found for "${query}".`;
                     return { content: recalledText };

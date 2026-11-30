@@ -22,14 +22,22 @@ describe("daemon client", () => {
     test("encodes digest query parameters", async () => {
         let request = "";
         const fetcher = (async (url) => { request = String(url); return Response.json({ text: "d", segments: 1 }); }) as typeof fetch;
-        await new MementoClient({ url: "http://example.invalid/", fetch: fetcher }).digest({ harness: "h", project: "a & b", session: "x/y", budget: 4 });
+        const client = new MementoClient({ url: "http://example.invalid/", fetch: fetcher });
+        await client.digest({ harness: "h", project: "a & b", session: "x/y" });
         const url = new URL(request);
         expect(url.pathname).toBe("/v1/digest");
         expect(url.searchParams.get("project")).toBe("a & b");
         expect(url.searchParams.get("session")).toBe("x/y");
         expect(url.searchParams.has("profile")).toBe(false);
-        await new MementoClient({ fetch: fetcher }).digest({ harness: "h", project: "p", session: "s", budget: 4, profile: "subagent" });
-        expect(new URL(request).searchParams.get("profile")).toBe("subagent");
+        expect(url.searchParams.has("budget")).toBe(false);
+        await client.digest({ harness: "h", project: "p", session: "s", budget: 4, profile: "subagent" });
+        expect(Object.fromEntries(new URL(request).searchParams)).toEqual({
+            harness: "h",
+            project: "p",
+            session: "s",
+            budget: "4",
+            profile: "subagent",
+        });
     });
 
     test("lists sessions with encoded harness and project", async () => {
@@ -47,6 +55,29 @@ describe("daemon client", () => {
         expect(url.pathname).toBe("/v1/sessions");
         expect(url.searchParams.get("harness")).toBe("open/code");
         expect(url.searchParams.get("project")).toBe("a & b");
+    });
+
+    test("requests a project primer with only configured overrides", async () => {
+        const requests: string[] = [];
+        const client = new MementoClient({
+            fetch: (async (url) => {
+                requests.push(String(url));
+                return Response.json({ primer: null });
+            }) as typeof fetch,
+        });
+        await client.projectPrimer({ harness: "open/code", project: "a & b", session: "x/y" });
+        await client.projectPrimer({ harness: "open/code", project: "a & b", session: "x/y", budget: 123, maxAgeHours: 1.5 });
+        const defaults = new URL(requests[0]);
+        expect(defaults.pathname).toBe("/v1/project-primer");
+        expect(Object.fromEntries(defaults.searchParams)).toEqual({ harness: "open/code", project: "a & b", session: "x/y" });
+        const configured = new URL(requests[1]);
+        expect(Object.fromEntries(configured.searchParams)).toEqual({
+            harness: "open/code",
+            project: "a & b",
+            session: "x/y",
+            budget: "123",
+            max_age_hours: "1.5",
+        });
     });
 
     test("sends continuation requests and reads pair-based lineage", async () => {
@@ -95,6 +126,24 @@ describe("daemon client", () => {
             items: [{ source_id: "i", ts: "t", role: "user", text: "generated", kind_hint: null, tool: null, injected: true }],
         });
         expect(body).toMatchObject({ items: [{ injected: true }] });
+    });
+
+    test("sends recall provenance groups as optional ingest fields", async () => {
+        let body: unknown;
+        const client = new MementoClient({
+            fetch: (async (_url, init) => {
+                body = JSON.parse(String(init?.body));
+                return Response.json({ segments: 1, skipped: 0 });
+            }) as typeof fetch,
+        });
+        await client.ingest({
+            harness: "h",
+            project: "p",
+            session: "s",
+            items: [{ source_id: "assistant", ts: "t", role: "assistant", text: "reply", kind_hint: null, tool: null }],
+            recall: [{ source_ids: ["assistant"], text: "remembered result" }],
+        });
+        expect(body).toMatchObject({ recall: [{ source_ids: ["assistant"], text: "remembered result" }] });
     });
 
     test("maps JSON and non-JSON HTTP errors", async () => {

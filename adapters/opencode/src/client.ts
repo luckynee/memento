@@ -14,6 +14,11 @@ export type IngestItem = {
     key?: string;
 };
 
+export type RecallReference = {
+    source_ids: string[];
+    text: string;
+};
+
 export type KeyedNoteReport = {
     key: string;
     replaced: number;
@@ -37,6 +42,14 @@ export type SessionRecord = SessionIdentity & {
     title?: string;
     last_active_at?: string | null;
     deleted_at?: string | null;
+};
+
+export type ProjectPrimerResponse = {
+    primer: (SessionIdentity & {
+        last_active_at: string;
+        text: string;
+        segments: number;
+    }) | null;
 };
 
 export type LineageResponse = {
@@ -278,6 +291,21 @@ export class MementoClient {
         return this.request(`/v1/stats?${query}`, "GET", undefined, signal);
     }
 
+    projectPrimer(payload: SessionIdentity & { budget?: number; maxAgeHours?: number }, signal?: AbortSignal): Promise<ProjectPrimerResponse> {
+        const query = new URLSearchParams({
+            harness: payload.harness,
+            project: payload.project,
+            session: payload.session,
+        });
+        if (payload.budget !== undefined) {
+            query.set("budget", String(payload.budget));
+        }
+        if (payload.maxAgeHours !== undefined) {
+            query.set("max_age_hours", String(payload.maxAgeHours));
+        }
+        return this.request(`/v1/project-primer?${query}`, "GET", undefined, signal);
+    }
+
     releaseSession(payload: SessionIdentity & { reason?: string }): Promise<{ released: boolean; removed: { harness: string; session: string }[] }> {
         return this.request("/v1/sessions/release", "POST", payload);
     }
@@ -294,7 +322,7 @@ export class MementoClient {
         return this.request(`/v1/sessions/${encodeURIComponent(harness)}/${encodeURIComponent(session)}/lineage`, "GET");
     }
 
-    ingest(payload: SessionIdentity & { items: IngestItem[] }, waitForStartup = true): Promise<{ segments: number; skipped: number; duplicates?: number; keys?: KeyedNoteReport[] }> {
+    ingest(payload: SessionIdentity & { items: IngestItem[]; recall?: RecallReference[] }, waitForStartup = true): Promise<{ segments: number; skipped: number; duplicates?: number; keys?: KeyedNoteReport[] }> {
         return this.request("/v1/ingest", "POST", payload, undefined, waitForStartup, Math.max(this.timeoutMs, INGEST_TIMEOUT_MS));
     }
 
@@ -302,13 +330,15 @@ export class MementoClient {
         return this.request("/v1/search", "POST", payload, signal);
     }
 
-    digest(payload: SessionIdentity & { budget: number; profile?: "default" | "subagent" }, signal?: AbortSignal): Promise<{ text: string; segments: number }> {
+    digest(payload: SessionIdentity & { budget?: number; profile?: "default" | "subagent" }, signal?: AbortSignal): Promise<{ text: string; segments: number }> {
         const query = new URLSearchParams({
             harness: payload.harness,
             project: payload.project,
             session: payload.session,
-            budget: String(payload.budget),
         });
+        if (payload.budget !== undefined) {
+            query.set("budget", String(payload.budget));
+        }
         if (payload.profile !== undefined) {
             query.set("profile", payload.profile);
         }
