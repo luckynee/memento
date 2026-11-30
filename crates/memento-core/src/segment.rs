@@ -570,6 +570,7 @@ pub struct Segment {
     pub ts: DateTime<Utc>,
     pub tool: Option<String>,
     pub recalled: bool,
+    pub key: Option<String>,
     pub path: Option<String>,
     pub paths: Vec<String>,
 }
@@ -623,6 +624,9 @@ pub fn segment_items(request: &IngestRequest, policy: &SegmentPolicy) -> Segment
                 ts: item.ts,
                 tool: rendered.tool.clone(),
                 recalled: item.role == Role::Assistant && item.recalled,
+                key: (item.role != Role::Tool)
+                    .then(|| item.key.clone())
+                    .flatten(),
                 path: rendered.path.clone(),
                 paths: rendered.paths.clone(),
             });
@@ -875,6 +879,7 @@ mod tests {
             text: text.into(),
             injected: false,
             recalled: false,
+            key: None,
             kind_hint: None,
             tool: None,
         }
@@ -1746,6 +1751,36 @@ mod tests {
         assert_eq!(outcome.segments.len(), 2);
         assert_eq!(outcome.segments[0].text, "<subagent>unclosed");
         assert_eq!(outcome.segments[1].text, "memento-other");
+    }
+
+    #[test]
+    fn key_is_copied_to_user_and_assistant_segments_only() {
+        let mut assistant = item(Role::Assistant, "codename is Beta");
+        assistant.key = Some("release.codename".into());
+        let mut user = item(Role::User, "codename is Beta");
+        user.key = Some("release.codename".into());
+        let mut tool = tool_item("bash", json!({"command": "ls"}), Some("out"), true);
+        tool.key = Some("release.codename".into());
+        let request = IngestRequest {
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            items: vec![assistant, user, tool, item(Role::Assistant, "plain")],
+        };
+        let keys: Vec<Option<String>> = segment_items(&request, &SegmentPolicy::default())
+            .segments
+            .into_iter()
+            .map(|segment| segment.key)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                Some("release.codename".to_owned()),
+                Some("release.codename".to_owned()),
+                None,
+                None
+            ]
+        );
     }
 
     #[test]

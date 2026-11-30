@@ -24,6 +24,8 @@ pub struct IngestItem {
     pub injected: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recalled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     pub kind_hint: Option<Kind>,
     pub tool: Option<ToolCall>,
 }
@@ -63,6 +65,18 @@ pub struct IngestResponse {
     pub skipped: usize,
     #[serde(default)]
     pub duplicates: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<KeyedNote>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyedNote {
+    pub key: String,
+    pub replaced: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub similar: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +216,10 @@ pub struct SearchHit {
     pub session: String,
     pub ts: DateTime<Utc>,
     pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -349,6 +367,42 @@ mod tests {
         assert_eq!(serde_json::to_value(Scope::Global).unwrap(), "global");
         assert_eq!(serde_json::to_value(Retention::Keep).unwrap(), "keep");
         assert!(serde_json::from_str::<Role>("\"reasoning\"").is_err());
+    }
+
+    #[test]
+    fn key_fields_are_optional_and_omitted_when_absent() {
+        let without = json!({
+            "source_id": "m", "ts": "2026-11-18T10:00:00Z", "role": "assistant",
+            "text": "t", "kind_hint": null, "tool": null
+        });
+        let parsed: IngestItem = serde_json::from_value(without).unwrap();
+        assert_eq!(parsed.key, None);
+        assert!(serde_json::to_value(&parsed).unwrap().get("key").is_none());
+        let with = json!({
+            "source_id": "m", "ts": "2026-11-18T10:00:00Z", "role": "assistant",
+            "text": "t", "key": "release.codename", "kind_hint": "decision", "tool": null
+        });
+        let parsed: IngestItem = serde_json::from_value(with).unwrap();
+        assert_eq!(parsed.key.as_deref(), Some("release.codename"));
+        let response: IngestResponse =
+            serde_json::from_value(json!({"segments": 1, "skipped": 0})).unwrap();
+        assert!(response.keys.is_empty());
+        assert!(
+            serde_json::to_value(&response)
+                .unwrap()
+                .get("keys")
+                .is_none()
+        );
+        let hit: SearchHit = serde_json::from_value(json!({
+            "id": "00000000-0000-0000-0000-000000000001",
+            "score": 1.0, "kind": "decision", "text": "text",
+            "session": "s", "ts": "2026-11-18T10:00:00Z", "path": null
+        }))
+        .unwrap();
+        assert_eq!(hit.key, None);
+        assert!(!hit.superseded);
+        let value = serde_json::to_value(&hit).unwrap();
+        assert!(value.get("key").is_none() && value.get("superseded").is_none());
     }
 
     #[test]

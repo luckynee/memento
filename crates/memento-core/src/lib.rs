@@ -3,6 +3,7 @@ pub mod chunk;
 pub mod digest;
 pub mod echo;
 pub mod ids;
+pub mod key;
 pub mod lineage;
 pub mod narration;
 pub mod protocol;

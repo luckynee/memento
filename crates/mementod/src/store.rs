@@ -5,6 +5,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, ensure};
 use memento_core::{
+    key::{KeyLatest, latest_per_key},
     lineage::{Ancestor, SessionKey},
     protocol::{ContinuationRecord, Kind, Role, SessionRecord},
     segment::Segment,
@@ -164,6 +165,26 @@ impl Store {
 
     pub async fn mark_recalled(&self, ids: &[Uuid]) -> Result<()> {
         dispatch!(self, mark_recalled(ids))
+    }
+
+    pub async fn keyed_segments(
+        &self,
+        project: &str,
+        keys: Option<&[String]>,
+    ) -> Result<Vec<Segment>> {
+        dispatch!(self, keyed_segments(project, keys))
+    }
+
+    pub async fn latest_by_keys(
+        &self,
+        project: &str,
+        keys: &[String],
+    ) -> Result<HashMap<String, KeyLatest>> {
+        if keys.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let segments = self.keyed_segments(project, Some(keys)).await?;
+        Ok(latest_per_key(&segments))
     }
 
     pub async fn ingest_segments(
@@ -468,6 +489,7 @@ impl QdrantStore {
             "paths",
             "source_id",
             "vector_model",
+            "key",
         ] {
             let mut request = CreateFieldIndexCollectionBuilder::new(
                 &self.segments_collection,
@@ -599,6 +621,7 @@ impl QdrantStore {
                     "embedder returned incorrect vector dimensions"
                 );
                 if prose_kind(segment.kind)
+                    && segment.key.is_none()
                     && self
                         .is_duplicate(
                             segment,
@@ -693,6 +716,24 @@ impl QdrantStore {
             }
         }
         Ok(false)
+    }
+
+    pub async fn keyed_segments(
+        &self,
+        project: &str,
+        keys: Option<&[String]>,
+    ) -> Result<Vec<Segment>> {
+        let mut filter = Filter::must([Condition::matches("project", project.to_owned())]);
+        match keys {
+            Some([]) => return Ok(Vec::new()),
+            Some(keys) => filter.must.push(Condition::matches("key", keys.to_vec())),
+            None => filter.must_not.push(Condition::is_empty("key")),
+        }
+        self.scroll_payloads(&self.segments_collection, filter)
+            .await?
+            .into_iter()
+            .map(|(id, payload)| segment_from_payload(id, payload))
+            .collect()
     }
 
     pub async fn mark_recalled(&self, ids: &[Uuid]) -> Result<()> {
@@ -1125,6 +1166,8 @@ struct SegmentPayload {
     tool: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     recalled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
     path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     paths: Option<Vec<String>>,
@@ -1142,6 +1185,7 @@ fn segment_payload(segment: &Segment) -> Result<Payload> {
         ts: segment.ts,
         tool: segment.tool.clone(),
         recalled: segment.recalled,
+        key: segment.key.clone(),
         path: segment.path.clone(),
         paths: Some(segment.paths.clone()),
     };
@@ -1188,6 +1232,7 @@ pub(crate) fn segment_from_payload(
         ts: payload.ts,
         tool: payload.tool,
         recalled: payload.recalled,
+        key: payload.key,
         path: payload.path,
         paths,
     })
@@ -1211,6 +1256,7 @@ mod tests {
             ts: "2026-11-18T10:00:00Z".parse().unwrap(),
             tool: Some("edit".into()),
             recalled: false,
+            key: None,
             path: Some("segment.rs".into()),
             paths: vec!["segment.rs".into(), "other.rs".into()],
         };
@@ -1219,6 +1265,24 @@ mod tests {
             segment_from_payload(
                 Some(segment.id.to_string().into()),
                 segment_payload(&segment).unwrap().into()
+            )
+            .unwrap()
+        );
+        assert!(
+            !HashMap::<String, qdrant_client::qdrant::Value>::from(
+                segment_payload(&segment).unwrap()
+            )
+            .contains_key("key")
+        );
+        let keyed = Segment {
+            key: Some("release.codename".into()),
+            ..segment.clone()
+        };
+        assert_eq!(
+            keyed,
+            segment_from_payload(
+                Some(keyed.id.to_string().into()),
+                segment_payload(&keyed).unwrap().into()
             )
             .unwrap()
         );

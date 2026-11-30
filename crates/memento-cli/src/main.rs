@@ -5,10 +5,12 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use memento_core::key::{KEY_USAGE, key_annotation, normalize_key, render_keyed_note};
 use memento_core::lineage::SessionKey;
 use memento_core::protocol::{
     DigestResponse, ErrorBody, ForgetRequest, ForgetResponse, ForgetScope, Health, IngestItem,
-    IngestRequest, Kind, Retention, Role, Scope, SearchRequest, SearchResponse, SessionRecord,
+    IngestRequest, KeyedNote, Kind, Retention, Role, Scope, SearchRequest, SearchResponse,
+    SessionRecord,
 };
 use memento_core::reference::{format_continuation, format_digest, format_search};
 use reqwest::blocking::{Client, Request, RequestBuilder, Response};
@@ -341,6 +343,8 @@ struct NoteArgs {
         help = "Project directory or identifier (default: current project)"
     )]
     project: Option<String>,
+    #[arg(long, help = KEY_USAGE)]
+    key: Option<String>,
     #[arg(help = "Note text")]
     text: String,
 }
@@ -385,6 +389,8 @@ struct IngestResponse {
     segments: usize,
     skipped: usize,
     duplicates: Option<usize>,
+    #[serde(default)]
+    keys: Vec<KeyedNote>,
 }
 
 impl IngestResponse {
@@ -825,6 +831,10 @@ fn render(command: &Command, body: &str) -> Result<String, CliError> {
                         .collect();
                     let kind =
                         serde_json::to_value(hit.kind).expect("kind serialization is infallible");
+                    let text = match hit.key.as_deref() {
+                        Some(key) => format!("{} {text}", key_annotation(key, hit.superseded)),
+                        None => text,
+                    };
                     format!(
                         "{:.3}  {}  {}  {}  {}  {}",
                         hit.score,
@@ -1038,6 +1048,12 @@ fn select_digest_session(client: &Client, cli: &mut Cli) -> Result<(), CliError>
 }
 
 fn run_note(client: &Client, cli: &Cli, args: &NoteArgs) -> Result<(), CliError> {
+    let key = args
+        .key
+        .as_deref()
+        .map(normalize_key)
+        .transpose()
+        .map_err(|error| CliError::other(format!("invalid --key: {error}")))?;
     let project = project_or_current(&args.project)?;
     let session = args
         .session
@@ -1059,6 +1075,7 @@ fn run_note(client: &Client, cli: &Cli, args: &NoteArgs) -> Result<(), CliError>
             text: args.text.clone(),
             injected: false,
             recalled: false,
+            key,
             kind_hint: match args.kind {
                 NoteKind::Decision => Some(Kind::Decision),
                 NoteKind::Constraint => Some(Kind::Constraint),
@@ -1102,6 +1119,9 @@ fn run_note(client: &Client, cli: &Cli, args: &NoteArgs) -> Result<(), CliError>
     } else {
         let response: IngestResponse = parse_response(&body)?;
         println!("stored: {}", response.segments);
+        for note in &response.keys {
+            println!("{}", render_keyed_note(note));
+        }
     }
     Ok(())
 }
@@ -1490,6 +1510,82 @@ mod tests {
             assert_eq!(uuid::Uuid::parse_str(id).unwrap().get_version_num(), 4);
             assert!(chrono::DateTime::parse_from_rfc3339(item["ts"].as_str().unwrap()).is_ok());
         }
+    }
+
+    #[test]
+    fn note_with_key_sends_normalized_key_and_parses_replacement_report() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let mut bodies = Vec::new();
+            let responses = [
+                "{}",
+                r#"{"segments":1,"skipped":0,"keys":[{"key":"release.codename","replaced":1,"replaced_preview":"old","similar":["release.version"]}]}"#,
+            ];
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                bodies.push(serde_json::from_slice::<Value>(&body).unwrap());
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+            }
+            bodies
+        });
+        let mut cli = parse(&[
+            "note",
+            "--harness",
+            "h",
+            "--kind",
+            "decision",
+            "--project",
+            "p",
+            "--key",
+            "Release Codename",
+            "text",
+        ]);
+        cli.url = url;
+        run(cli).unwrap();
+        let bodies = server.join().unwrap();
+        assert_eq!(bodies[1]["items"][0]["key"], "release.codename");
+        let response: IngestResponse = serde_json::from_str(
+            r#"{"segments":1,"skipped":0,"keys":[{"key":"release.codename","replaced":1,"replaced_preview":"old","similar":["release.version"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            render_keyed_note(&response.keys[0]),
+            "key: release.codename\nsupersedes: 1 earlier note (most recent replaced: \"old\")\nsimilar existing keys (check this is not a duplicate topic): release.version"
+        );
+
+        let mut invalid = parse(&[
+            "note",
+            "--harness",
+            "h",
+            "--kind",
+            "decision",
+            "--project",
+            "p",
+            "--key",
+            "bad$key",
+            "text",
+        ]);
+        invalid.url = "http://127.0.0.1:1".into();
+        let error = run(invalid).unwrap_err();
+        assert!(error.message.contains("invalid --key"));
     }
 
     #[test]

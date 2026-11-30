@@ -1,8 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::Duration;
 
 use crate::absence::is_absence_statement;
+use crate::key::KeyLatest;
 use crate::narration::is_progress_narration;
 use crate::protocol::{Kind, SearchHit};
 use crate::segment::Segment;
@@ -37,11 +38,31 @@ impl Default for RerankConfig {
     }
 }
 
+pub type LatestKeys = HashMap<(String, String), KeyLatest>;
+
 pub fn rerank(
+    query: &str,
+    candidates: Vec<Candidate>,
+    config: &RerankConfig,
+    k: usize,
+) -> Vec<SearchHit> {
+    rerank_keyed(query, candidates, config, k, &LatestKeys::new())
+}
+
+fn is_superseded(segment: &Segment, latest: &LatestKeys) -> bool {
+    segment.key.as_ref().is_some_and(|key| {
+        latest
+            .get(&(segment.project.clone(), key.clone()))
+            .is_some_and(|current| !current.is_same_note(segment))
+    })
+}
+
+pub fn rerank_keyed(
     query: &str,
     mut candidates: Vec<Candidate>,
     config: &RerankConfig,
     k: usize,
+    latest: &LatestKeys,
 ) -> Vec<SearchHit> {
     if config.drop_progress_narration {
         candidates.retain(|candidate| {
@@ -138,8 +159,11 @@ pub fn rerank(
                 || !is_progress_narration(&segment.text))
     });
     scored.sort_by(|(left_score, left), (right_score, right)| {
-        (demote_recalled && left.recalled)
-            .cmp(&(demote_recalled && right.recalled))
+        is_superseded(left, latest)
+            .cmp(&is_superseded(right, latest))
+            .then_with(|| {
+                (demote_recalled && left.recalled).cmp(&(demote_recalled && right.recalled))
+            })
             .then_with(|| right_score.total_cmp(left_score))
             .then_with(|| right.ts.cmp(&left.ts))
             .then_with(|| left.source_id.cmp(&right.source_id))
@@ -162,15 +186,20 @@ pub fn rerank(
                 ))
         })
         .take(k)
-        .map(|(score, segment)| SearchHit {
-            id: segment.id,
-            score,
-            kind: segment.kind,
-            text: segment.text,
-            harness: segment.harness,
-            session: segment.session,
-            ts: segment.ts,
-            path: segment.path,
+        .map(|(score, segment)| {
+            let superseded = is_superseded(&segment, latest);
+            SearchHit {
+                id: segment.id,
+                score,
+                kind: segment.kind,
+                text: segment.text,
+                harness: segment.harness,
+                session: segment.session,
+                ts: segment.ts,
+                path: segment.path,
+                key: segment.key,
+                superseded,
+            }
         })
         .collect()
 }
@@ -269,6 +298,7 @@ mod tests {
                     + Duration::hours(hours),
                 tool: None,
                 recalled: false,
+                key: None,
                 path: None,
                 paths: Vec::new(),
             },
@@ -764,5 +794,113 @@ mod tests {
             .map(|hit| hit.id)
             .collect();
         assert_eq!(first, second);
+    }
+
+    fn keyed(source: &str, key: &str, kind: Kind, hours: i64, score: f32) -> Candidate {
+        let mut item = candidate(source, hours, score);
+        item.segment.kind = kind;
+        item.segment.key = Some(key.into());
+        item
+    }
+
+    fn latest_of(candidates: &[&Candidate]) -> LatestKeys {
+        let mut latest = LatestKeys::new();
+        for (key, value) in crate::key::latest_per_key(candidates.iter().map(|item| &item.segment))
+        {
+            latest.insert(("p".to_owned(), key), value);
+        }
+        latest
+    }
+
+    #[test]
+    fn superseded_notes_rank_after_current_notes_regardless_of_score() {
+        let old = keyed("old", "release.codename", Kind::Decision, 0, 1.0);
+        let new = keyed("new", "release.codename", Kind::Constraint, 5, 0.1);
+        let plain = candidate("plain", 0, 0.05);
+        let latest = latest_of(&[&old, &new]);
+        let hits = rerank_keyed(
+            "codename",
+            vec![old.clone(), new.clone(), plain.clone()],
+            &RerankConfig::default(),
+            6,
+            &latest,
+        );
+        let order: Vec<&str> = hits.iter().map(|hit| hit.text.as_str()).collect();
+        assert_eq!(order, ["new", "plain", "old"]);
+        assert_eq!(
+            hits.iter().map(|hit| hit.superseded).collect::<Vec<_>>(),
+            [false, false, true]
+        );
+        assert_eq!(hits[0].key.as_deref(), Some("release.codename"));
+        assert_eq!(hits[1].key, None);
+    }
+
+    #[test]
+    fn current_recalled_note_beats_superseded_unrecalled_note() {
+        let mut old = keyed("old", "k.v", Kind::AssistantNote, 0, 1.0);
+        old.segment.text = "old value".into();
+        let mut new = keyed("new", "k.v", Kind::AssistantNote, 5, 0.2);
+        new.segment.text = "new value restated".into();
+        new.segment.recalled = true;
+        let latest = latest_of(&[&old, &new]);
+        let hits = rerank_keyed(
+            "value",
+            vec![old, new],
+            &RerankConfig::default(),
+            6,
+            &latest,
+        );
+        assert_eq!(hits[0].text, "new value restated");
+        assert!(!hits[0].superseded);
+        assert!(hits[1].superseded);
+    }
+
+    #[test]
+    fn different_keys_on_one_topic_do_not_suppress_each_other() {
+        let first = keyed("a", "release.codename", Kind::Decision, 0, 1.0);
+        let second = keyed("b", "release.version", Kind::Decision, 5, 0.9);
+        let latest = latest_of(&[&first, &second]);
+        let hits = rerank_keyed(
+            "release",
+            vec![first, second],
+            &RerankConfig::default(),
+            6,
+            &latest,
+        );
+        assert!(hits.iter().all(|hit| !hit.superseded));
+    }
+
+    #[test]
+    fn ranking_without_keys_is_identical_with_or_without_a_latest_map() {
+        let build = || {
+            vec![
+                note("a", "alpha note", false, 0.9),
+                candidate("b", 3, 0.7),
+                note("c", "gamma note", true, 0.5),
+                candidate("d", 1, 0.4),
+            ]
+        };
+        let baseline = rerank("alpha", build(), &RerankConfig::default(), 6);
+        let mut latest = LatestKeys::new();
+        latest.insert(
+            ("p".to_owned(), "other".to_owned()),
+            KeyLatest {
+                ts: "2026-01-01T00:00:00Z".parse().unwrap(),
+                id: Uuid::from_u128(1),
+                harness: "h".into(),
+                session: "s".into(),
+                source_id: "x".into(),
+            },
+        );
+        let keyed_run = rerank_keyed("alpha", build(), &RerankConfig::default(), 6, &latest);
+        assert_eq!(baseline, keyed_run);
+        assert!(
+            baseline
+                .iter()
+                .all(|hit| hit.key.is_none() && !hit.superseded)
+        );
+        let json = serde_json::to_value(&baseline[0]).unwrap();
+        assert!(json.get("key").is_none());
+        assert!(json.get("superseded").is_none());
     }
 }

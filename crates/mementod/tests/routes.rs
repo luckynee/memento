@@ -2011,3 +2011,271 @@ async fn continuation_slots_workflow(address: &str, store: &Store) {
     );
     assert!(store.list_continuations("slots").await.unwrap().is_empty());
 }
+
+fn key_test_config(
+    address: std::net::SocketAddr,
+    store: &str,
+    qdrant_url: String,
+    prefix: String,
+) -> Config {
+    Config {
+        bind: address,
+        store: store.into(),
+        sqlite_path: Default::default(),
+        qdrant_url,
+        token: None,
+        collection_prefix: prefix,
+        cache_dir: None,
+        duplicate_cosine_threshold: 0.95,
+        duplicate_jaccard_threshold: 0.8,
+        stale_secs: 0,
+        stale_sweep_secs: 3600,
+        idle_exit_secs: 0,
+        lock_path: None,
+    }
+}
+
+async fn note(
+    address: &str,
+    source: &str,
+    ts: &str,
+    kind: &str,
+    key: Option<&str>,
+    text: &str,
+) -> (u16, Value) {
+    let mut item = json!({
+        "source_id": source, "ts": ts, "role": "assistant", "text": text, "kind_hint": kind
+    });
+    if let Some(key) = key {
+        item["key"] = json!(key);
+    }
+    let body = json!({"harness":"h","project":"p","session":"notes","items":[item]});
+    request(address, "POST", "/v1/ingest", None, &body.to_string()).await
+}
+
+async fn search(address: &str, query: &str, k: usize, kinds: Option<Value>) -> Vec<Value> {
+    let mut body = json!({"harness":"h","project":"p","session":"notes","query":query,"scope":"project","k":k});
+    if let Some(kinds) = kinds {
+        body["kinds"] = kinds;
+    }
+    let (status, response) = request(address, "POST", "/v1/search", None, &body.to_string()).await;
+    assert_eq!(status, 200);
+    response["hits"].as_array().unwrap().clone()
+}
+
+async fn run_key_route_scenarios(address: &str) {
+    let (status, error) = note(
+        address,
+        "bad",
+        "2026-01-01T00:00:00Z",
+        "decision",
+        Some("bad$key"),
+        "x",
+    )
+    .await;
+    assert_eq!(
+        (status, error["error"]["code"].as_str()),
+        (400, Some("invalid_key"))
+    );
+
+    let (status, first) = note(
+        address,
+        "version",
+        "2026-01-01T00:00:00Z",
+        "decision",
+        Some("release version"),
+        "release version is 1.0",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(first["keys"][0]["key"], "release.version");
+    assert_eq!(first["keys"][0]["replaced"], 0);
+
+    let (_, alpha) = note(
+        address,
+        "alpha",
+        "2026-01-01T01:00:00Z",
+        "decision",
+        Some("Release_Codename"),
+        "the release codename is Alpha for zebra planning",
+    )
+    .await;
+    assert_eq!(alpha["keys"][0]["key"], "release.codename");
+    assert_eq!(alpha["keys"][0]["replaced"], 0);
+    assert_eq!(alpha["keys"][0]["similar"], json!(["release.version"]));
+
+    let (_, beta) = note(
+        address,
+        "beta",
+        "2026-01-01T02:00:00Z",
+        "constraint",
+        Some("release/codename"),
+        "the release codename is Beta",
+    )
+    .await;
+    assert_eq!(beta["keys"][0]["replaced"], 1);
+    assert_eq!(
+        beta["keys"][0]["replaced_preview"],
+        "the release codename is Alpha for zebra planning"
+    );
+    assert_eq!(beta["keys"][0]["similar"], json!(["release.version"]));
+
+    let (_, plain) = note(
+        address,
+        "plain",
+        "2026-01-01T03:00:00Z",
+        "decision",
+        None,
+        "unkeyed remark about codename",
+    )
+    .await;
+    assert!(plain.get("keys").is_none());
+
+    let hits = search(address, "release codename", 8, None).await;
+    let beta_position = hits
+        .iter()
+        .position(|hit| hit["text"] == "the release codename is Beta")
+        .unwrap();
+    let alpha_position = hits
+        .iter()
+        .position(|hit| hit["text"].as_str().unwrap().contains("Alpha"))
+        .unwrap();
+    assert!(beta_position < alpha_position);
+    assert_eq!(hits[beta_position]["key"], "release.codename");
+    assert!(hits[beta_position].get("superseded").is_none());
+    assert_eq!(hits[alpha_position]["superseded"], true);
+    let version = hits
+        .iter()
+        .find(|hit| hit["key"] == "release.version")
+        .unwrap();
+    assert!(version.get("superseded").is_none());
+    let unkeyed = hits
+        .iter()
+        .find(|hit| hit["text"] == "unkeyed remark about codename")
+        .unwrap();
+    assert!(unkeyed.get("key").is_none() && unkeyed.get("superseded").is_none());
+    assert!(alpha_position > hits.iter().position(|hit| hit == unkeyed).unwrap());
+
+    let historical = search(address, "zebra planning Alpha", 8, None).await;
+    let old = historical
+        .iter()
+        .find(|hit| hit["text"].as_str().unwrap().contains("Alpha"))
+        .unwrap();
+    assert_eq!(old["superseded"], true);
+
+    let promoted = search(address, "zebra", 4, Some(json!(["decision"]))).await;
+    assert_eq!(promoted.len(), 4);
+    assert_eq!(promoted[2]["text"], "the release codename is Beta");
+    assert_eq!(promoted[2]["kind"], "constraint");
+    assert!(promoted[2].get("superseded").is_none());
+    assert_eq!(promoted[3]["superseded"], true);
+    assert!(promoted[3]["text"].as_str().unwrap().contains("Alpha"));
+
+    let truncated = search(address, "zebra", 3, Some(json!(["decision"]))).await;
+    assert_eq!(truncated.len(), 3);
+    assert_eq!(truncated[2]["text"], "the release codename is Beta");
+    assert!(
+        truncated
+            .iter()
+            .all(|hit| !hit["text"].as_str().unwrap().contains("Alpha"))
+    );
+
+    let (status, digest) = request(
+        address,
+        "GET",
+        "/v1/digest?harness=h&project=p&session=notes",
+        None,
+        "",
+    )
+    .await;
+    assert_eq!(status, 200);
+    let text = digest["text"].as_str().unwrap();
+    assert!(text.contains("- [constraint] [key: release.codename] the release codename is Beta"));
+    assert!(text.contains("- [decision] [key: release.version] release version is 1.0"));
+    assert!(!text.contains("is Alpha"));
+    assert!(text.contains("- [decision] unkeyed remark about codename"));
+
+    let (_, restore) = note(
+        address,
+        "alpha-again",
+        "2026-01-01T04:00:00Z",
+        "decision",
+        Some("release.codename"),
+        "the release codename is Alpha for zebra planning",
+    )
+    .await;
+    assert_eq!(restore["keys"][0]["replaced"], 2);
+    assert_eq!(restore["segments"], 1);
+    let hits = search(address, "release codename", 8, None).await;
+    let current = hits.iter().find(|hit| {
+        hit["source_id"].is_null()
+            && hit["text"].as_str().unwrap().contains("Alpha")
+            && hit.get("superseded").is_none()
+    });
+    assert!(current.is_some());
+}
+
+#[tokio::test]
+async fn sqlite_keyed_notes_route_workflow() {
+    let store = Arc::new(
+        Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = router(AppState {
+        store,
+        config: key_test_config(address, "sqlite", String::new(), String::new()),
+        policy: Default::default(),
+        rerank: Default::default(),
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    run_key_route_scenarios(&address.to_string()).await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn qdrant_keyed_notes_route_workflow() {
+    let Ok(url) = std::env::var("MEMENTO_TEST_QDRANT_URL") else {
+        return;
+    };
+    let client = Qdrant::from_url(&url).build().unwrap();
+    let prefix = format!(
+        "memento_keyroutes_{}",
+        Uuid::new_v5(
+            &Uuid::NAMESPACE_OID,
+            format!("{:?}", std::time::SystemTime::now()).as_bytes()
+        )
+        .simple()
+    );
+    let store = Arc::new(Store::new(client.clone(), &prefix, Arc::new(FakeEmbedder)));
+    store.ensure_schema().await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = router(AppState {
+        store,
+        config: key_test_config(address, "qdrant", url, prefix.clone()),
+        policy: Default::default(),
+        rerank: Default::default(),
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let result = tokio::spawn({
+        let address = address.to_string();
+        async move { run_key_route_scenarios(&address).await }
+    })
+    .await;
+    server.abort();
+    for collection in [
+        format!("{prefix}_segments"),
+        format!("{prefix}_sessions"),
+        format!("{prefix}_continuations"),
+    ] {
+        client
+            .delete_collection(DeleteCollectionBuilder::new(collection))
+            .await
+            .unwrap();
+    }
+    result.unwrap();
+}

@@ -334,6 +334,7 @@ fn item(id: String, ts: DateTime<Utc>, role: Role, text: String, injected: bool)
         text,
         injected,
         recalled: false,
+        key: None,
         kind_hint: None,
         tool: None,
     }
@@ -2291,6 +2292,7 @@ fn import(
             segments: 0,
             skipped: 0,
             duplicates: None,
+            keys: Vec::new(),
         }
     } else {
         parse_response(&http(

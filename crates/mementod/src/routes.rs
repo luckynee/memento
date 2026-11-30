@@ -18,14 +18,15 @@ use axum::{
 use chrono::{DateTime, Duration, Utc};
 use memento_core::{
     digest::{DigestInput, DigestProfile, render_digest_with_profile},
+    key::{KeyLatest, latest_per_key, normalize_key, preview, similar_keys},
     lineage::{self, Ancestor, SessionKey, SessionLink},
     protocol::{
         ClaimRequest, ClaimResponse, ContinuationRecord, ContinuationRequest, DigestResponse,
         ErrorBody, ErrorDetail, ForgetRequest, ForgetResponse, ForgetScope, IngestRequest,
-        IngestResponse, Kind, ReleaseRequest, ReleaseResponse, Retention, Role, Scope,
-        SearchRequest, SearchResponse, SessionRecord, SweepRequest, SweepResponse,
+        IngestResponse, KeyedNote, Kind, ReleaseRequest, ReleaseResponse, Retention, Role, Scope,
+        SearchHit, SearchRequest, SearchResponse, SessionRecord, SweepRequest, SweepResponse,
     },
-    rerank::{Candidate, RerankConfig, rerank},
+    rerank::{Candidate, LatestKeys, RerankConfig, rerank_keyed},
     segment::{Segment, SegmentPolicy, segment_items},
 };
 use serde::{Deserialize, Serialize};
@@ -168,6 +169,14 @@ impl ApiError {
             status: StatusCode::BAD_REQUEST,
             code: "invalid_request",
             message,
+        }
+    }
+
+    fn invalid_key() -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            code: "invalid_key",
+            message: "key must be 1 to 64 characters of a-z, 0-9, '.' and '-' after normalization (whitespace, '_', '/' and ':' become '.')",
         }
     }
 
@@ -1166,10 +1175,15 @@ async fn ingest(
     State(state): State<RouterState>,
     body: Result<Json<IngestRequest>, JsonRejection>,
 ) -> ApiResult<IngestResponse> {
-    let request = json_body(body)?;
+    let mut request = json_body(body)?;
     required(&request.harness)?;
     required(&request.project)?;
     required(&request.session)?;
+    for item in &mut request.items {
+        if let Some(raw) = item.key.take() {
+            item.key = Some(normalize_key(&raw).map_err(|_| ApiError::invalid_key())?);
+        }
+    }
     let _operation = state.operation_lock.read().await;
     let key = SessionKey {
         harness: request.harness.clone(),
@@ -1202,6 +1216,7 @@ async fn ingest(
             segments: 0,
             skipped: request.items.len(),
             duplicates: 0,
+            keys: Vec::new(),
         }));
     }
     if existing
@@ -1240,6 +1255,7 @@ async fn ingest(
     let lineage = ancestors_with_cutoffs(&state, &request.harness, &request.session).await?;
     drop(_guard);
     let outcome = segment_items(&request, &state.app.policy);
+    let keyed_notes = keyed_note_infos(&state, &request, &outcome.segments).await?;
     let source_roles = request
         .items
         .iter()
@@ -1294,7 +1310,80 @@ async fn ingest(
         segments,
         skipped: outcome.skipped,
         duplicates,
+        keys: keyed_notes,
     }))
+}
+
+async fn keyed_note_infos(
+    state: &RouterState,
+    request: &IngestRequest,
+    segments: &[Segment],
+) -> Result<Vec<KeyedNote>, ApiError> {
+    let mut written_keys: Vec<&str> = segments
+        .iter()
+        .filter_map(|segment| segment.key.as_deref())
+        .collect();
+    written_keys.sort_unstable();
+    written_keys.dedup();
+    if written_keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let result = state.app.store.keyed_segments(&request.project, None).await;
+    let project_keyed = store_result(state, result).await?;
+    let mut all_keys: Vec<String> = project_keyed
+        .iter()
+        .filter_map(|segment| segment.key.clone())
+        .collect();
+    all_keys.sort();
+    all_keys.dedup();
+    let written_sources: std::collections::HashSet<(&str, &str, &str)> = segments
+        .iter()
+        .map(|segment| {
+            (
+                segment.harness.as_str(),
+                segment.session.as_str(),
+                segment.source_id.as_str(),
+            )
+        })
+        .collect();
+    let mut infos = Vec::new();
+    for key in written_keys {
+        let earlier: Vec<&Segment> = project_keyed
+            .iter()
+            .filter(|segment| segment.key.as_deref() == Some(key))
+            .filter(|segment| {
+                !written_sources.contains(&(
+                    segment.harness.as_str(),
+                    segment.session.as_str(),
+                    segment.source_id.as_str(),
+                ))
+            })
+            .collect();
+        let replaced = earlier
+            .iter()
+            .map(|segment| (&segment.harness, &segment.session, &segment.source_id))
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        let replaced_preview = latest_note_text(&earlier).map(|text| preview(&text, 80));
+        infos.push(KeyedNote {
+            key: key.to_owned(),
+            replaced,
+            replaced_preview,
+            similar: similar_keys(key, &all_keys),
+        });
+    }
+    Ok(infos)
+}
+
+fn latest_note_text(segments: &[&Segment]) -> Option<String> {
+    let latest = latest_per_key(segments.iter().copied())
+        .into_values()
+        .next()?;
+    segments
+        .iter()
+        .filter(|segment| latest.is_same_note(segment))
+        .min_by_key(|segment| segment.chunk_index)
+        .map(|segment| segment.text.clone())
 }
 
 async fn search(
@@ -1371,7 +1460,7 @@ async fn search(
         .store
         .hybrid_candidates(&request.query, &filter, 100)
         .await;
-    let candidates = store_result(&state, candidates)
+    let candidates: Vec<Candidate> = store_result(&state, candidates)
         .await?
         .into_iter()
         .filter(|(segment, _)| {
@@ -1385,9 +1474,116 @@ async fn search(
             fused_score,
         })
         .collect();
-    Ok(Json(SearchResponse {
-        hits: rerank(&request.query, candidates, &state.app.rerank, request.k),
-    }))
+    let keyed = latest_keyed_segments(&state, &candidates, &hidden).await?;
+    let latest: LatestKeys = keyed
+        .iter()
+        .map(|(key, segment)| (key.clone(), KeyLatest::from_segment(segment)))
+        .collect();
+    let mut projects: HashMap<uuid::Uuid, String> = candidates
+        .iter()
+        .map(|candidate| (candidate.segment.id, candidate.segment.project.clone()))
+        .collect();
+    let mut hits = rerank_keyed(
+        &request.query,
+        candidates,
+        &state.app.rerank,
+        request.k,
+        &latest,
+    );
+    promote_latest_notes(&mut hits, request.k, &mut projects, &keyed);
+    Ok(Json(SearchResponse { hits }))
+}
+
+async fn latest_keyed_segments(
+    state: &RouterState,
+    candidates: &[Candidate],
+    hidden: &std::collections::HashSet<SessionKey>,
+) -> Result<HashMap<(String, String), Segment>, ApiError> {
+    let mut keys_by_project: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for candidate in candidates {
+        if let Some(key) = &candidate.segment.key {
+            keys_by_project
+                .entry(&candidate.segment.project)
+                .or_default()
+                .insert(key.clone());
+        }
+    }
+    let mut latest = HashMap::new();
+    for (project, keys) in keys_by_project {
+        let keys: Vec<String> = keys.into_iter().collect();
+        let result = state.app.store.keyed_segments(project, Some(&keys)).await;
+        let mut segments = store_result(state, result).await?;
+        segments.retain(|segment| {
+            !hidden.contains(&SessionKey {
+                harness: segment.harness.clone(),
+                session: segment.session.clone(),
+            })
+        });
+        for (key, current) in latest_per_key(&segments) {
+            if let Some(segment) = segments
+                .iter()
+                .filter(|segment| segment.key.as_deref() == Some(key.as_str()))
+                .filter(|segment| current.is_same_note(segment))
+                .min_by_key(|segment| segment.chunk_index)
+            {
+                latest.insert((project.to_owned(), key), segment.clone());
+            }
+        }
+    }
+    Ok(latest)
+}
+
+fn promote_latest_notes(
+    hits: &mut Vec<SearchHit>,
+    k: usize,
+    projects: &mut HashMap<uuid::Uuid, String>,
+    latest: &HashMap<(String, String), Segment>,
+) {
+    let mut index = 0;
+    while index < hits.len() {
+        let promotion = {
+            let hit = &hits[index];
+            let project = projects.get(&hit.id);
+            match (hit.superseded, hit.key.as_ref(), project) {
+                (true, Some(key), Some(project)) => {
+                    let current_present = hits.iter().any(|other| {
+                        !other.superseded
+                            && other.key.as_ref() == Some(key)
+                            && projects.get(&other.id) == Some(project)
+                    });
+                    if current_present {
+                        None
+                    } else {
+                        latest.get(&(project.clone(), key.clone())).map(|segment| {
+                            (
+                                project.clone(),
+                                SearchHit {
+                                    id: segment.id,
+                                    score: hit.score,
+                                    kind: segment.kind,
+                                    text: segment.text.clone(),
+                                    harness: segment.harness.clone(),
+                                    session: segment.session.clone(),
+                                    ts: segment.ts,
+                                    path: segment.path.clone(),
+                                    key: segment.key.clone(),
+                                    superseded: false,
+                                },
+                            )
+                        })
+                    }
+                }
+                _ => None,
+            }
+        };
+        if let Some((project, promoted)) = promotion {
+            projects.insert(promoted.id, project);
+            hits.insert(index, promoted);
+            hits.truncate(k);
+            index += 1;
+        }
+        index += 1;
+    }
 }
 
 #[derive(Deserialize)]
@@ -1661,6 +1857,7 @@ mod tests {
             ts: recalled_at - Duration::minutes(30),
             tool: None,
             recalled: false,
+            key: None,
             path: None,
             paths: vec![],
         };

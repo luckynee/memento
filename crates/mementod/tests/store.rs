@@ -80,6 +80,7 @@ async fn qdrant_backfill_reembeds_legacy_points() {
         ts: "2026-11-18T10:00:00Z".parse().unwrap(),
         tool: None,
         recalled: false,
+        key: None,
         path: None,
         paths: vec![],
     };
@@ -175,6 +176,7 @@ async fn sqlite_mark_recalled_updates_cached_search_idempotently() {
         ts: "2026-11-18T10:00:00Z".parse().unwrap(),
         tool: None,
         recalled: false,
+        key: None,
         path: None,
         paths: vec![],
     };
@@ -228,6 +230,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
         ts: "2026-11-18T10:00:00Z".parse().unwrap(),
         tool: None,
         recalled: false,
+        key: None,
         path: None,
         paths: vec![],
     };
@@ -238,9 +241,11 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     drop(store);
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "DROP INDEX segments_vector_model;
+        "DROP INDEX segments_key;
+         DROP INDEX segments_vector_model;
          ALTER TABLE segments DROP COLUMN vector_model;
          ALTER TABLE segments DROP COLUMN recalled;
+         ALTER TABLE segments DROP COLUMN key;
          PRAGMA user_version=1;",
     )
     .unwrap();
@@ -316,9 +321,11 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
         .unwrap();
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "DROP INDEX segments_vector_model;
+        "DROP INDEX segments_key;
+         DROP INDEX segments_vector_model;
          ALTER TABLE segments DROP COLUMN vector_model;
          ALTER TABLE segments DROP COLUMN recalled;
+         ALTER TABLE segments DROP COLUMN key;
          PRAGMA user_version=1;",
     )
     .unwrap();
@@ -341,7 +348,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     let version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     let model: String = db
         .query_row("SELECT vector_model FROM segments", [], |row| row.get(0))
         .unwrap();
@@ -395,6 +402,7 @@ async fn sqlite_backfill_skips_changed_and_deleted_rows() {
         ts: "2026-11-18T10:00:00Z".parse().unwrap(),
         tool: None,
         recalled: false,
+        key: None,
         path: None,
         paths: vec![],
     };
@@ -455,6 +463,7 @@ async fn sqlite_dedup_only_uses_current_model() {
         ts: "2026-11-18T10:00:00Z".parse().unwrap(),
         tool: None,
         recalled: false,
+        key: None,
         path: None,
         paths: vec![],
     };
@@ -518,6 +527,7 @@ async fn run_test(store: &Store) -> anyhow::Result<()> {
         ts: "2026-11-18T10:00:00Z".parse().unwrap(),
         tool: Some("read".into()),
         recalled: false,
+        key: None,
         path: None,
         paths: Vec::new(),
     };
@@ -638,6 +648,7 @@ async fn sqlite_search_completes_while_a_large_ingest_is_embedding() {
             ts: "2026-11-18T10:00:00Z".parse().unwrap(),
             tool: None,
             recalled: false,
+            key: None,
             path: None,
             paths: Vec::new(),
         })
@@ -712,6 +723,7 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
         ts: "2026-11-18T10:00:00Z".parse().unwrap(),
         tool: None,
         recalled: true,
+        key: None,
         path: None,
         paths: vec![],
     };
@@ -719,6 +731,7 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
         id: uuid::Uuid::from_u128(77),
         source_id: "plain".into(),
         recalled: false,
+        key: None,
         ..flagged.clone()
     };
     flagged.recalled = true;
@@ -729,7 +742,9 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
     drop(store);
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "ALTER TABLE segments DROP COLUMN recalled;
+        "DROP INDEX segments_key;
+         ALTER TABLE segments DROP COLUMN recalled;
+         ALTER TABLE segments DROP COLUMN key;
          PRAGMA user_version=2;",
     )
     .unwrap();
@@ -752,7 +767,7 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        3
+        4
     );
     assert_eq!(
         db.query_row("SELECT sum(recalled) FROM segments", [], |row| row
@@ -775,5 +790,242 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
         .unwrap(),
         1
     );
+    store.ensure_schema().await.unwrap();
+}
+
+fn keyed_segment(
+    project: &str,
+    source: &str,
+    key: Option<&str>,
+    seconds: i64,
+    id: u128,
+    kind: Kind,
+) -> Segment {
+    Segment {
+        id: Uuid::from_u128(id),
+        harness: "h".into(),
+        project: project.into(),
+        session: "s".into(),
+        kind,
+        text: format!("text of {source}"),
+        source_id: source.into(),
+        chunk_index: 0,
+        ts: chrono::DateTime::from_timestamp(1_800_000_000 + seconds, 0).unwrap(),
+        tool: None,
+        recalled: false,
+        key: key.map(str::to_owned),
+        path: None,
+        paths: vec![],
+    }
+}
+
+async fn run_key_scenarios(store: &Store) -> anyhow::Result<()> {
+    store.ensure_schema().await?;
+    store
+        .upsert_segments(&[
+            keyed_segment(
+                "p",
+                "newest",
+                Some("release.codename"),
+                30,
+                1,
+                Kind::Constraint,
+            ),
+            keyed_segment(
+                "p",
+                "oldest",
+                Some("release.codename"),
+                10,
+                9,
+                Kind::Decision,
+            ),
+            keyed_segment(
+                "p",
+                "middle",
+                Some("release.codename"),
+                20,
+                5,
+                Kind::Decision,
+            ),
+            keyed_segment("p", "tie-low", Some("db.engine"), 5, 3, Kind::Decision),
+            keyed_segment("p", "tie-high", Some("db.engine"), 5, 4, Kind::Decision),
+            keyed_segment("p", "plain", None, 99, 7, Kind::Decision),
+            keyed_segment(
+                "other",
+                "foreign",
+                Some("release.codename"),
+                99,
+                8,
+                Kind::Decision,
+            ),
+        ])
+        .await?;
+    let keys = vec![
+        "release.codename".to_owned(),
+        "db.engine".to_owned(),
+        "absent".to_owned(),
+    ];
+    let latest = store.latest_by_keys("p", &keys).await?;
+    anyhow::ensure!(latest.len() == 2, "unexpected latest keys {latest:?}");
+    anyhow::ensure!(latest["release.codename"].source_id == "newest");
+    anyhow::ensure!(latest["release.codename"].id == Uuid::from_u128(1));
+    anyhow::ensure!(latest["db.engine"].source_id == "tie-high");
+    anyhow::ensure!(
+        store.latest_by_keys("other", &keys).await?["release.codename"].source_id == "foreign"
+    );
+    anyhow::ensure!(store.latest_by_keys("p", &[]).await?.is_empty());
+    anyhow::ensure!(store.keyed_segments("p", Some(&[])).await?.is_empty());
+    let all = store.keyed_segments("p", None).await?;
+    anyhow::ensure!(
+        all.len() == 5,
+        "expected 5 keyed segments, got {}",
+        all.len()
+    );
+    anyhow::ensure!(
+        all.iter()
+            .all(|segment| segment.key.is_some() && segment.project == "p")
+    );
+    let one = store
+        .keyed_segments("p", Some(&["db.engine".to_owned()]))
+        .await?;
+    anyhow::ensure!(one.len() == 2);
+    store
+        .upsert_segments(&[keyed_segment(
+            "p",
+            "late-arrival",
+            Some("release.codename"),
+            15,
+            2,
+            Kind::Decision,
+        )])
+        .await?;
+    let after = store.latest_by_keys("p", &keys).await?;
+    anyhow::ensure!(
+        after["release.codename"].source_id == "newest",
+        "out-of-order ingest changed the latest note"
+    );
+    store
+        .upsert_segments(&[keyed_segment("p", "newest", None, 30, 1, Kind::Constraint)])
+        .await?;
+    let cleared = store.latest_by_keys("p", &keys).await?;
+    anyhow::ensure!(cleared["release.codename"].source_id == "middle");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_latest_by_keys_orders_by_timestamp_then_id() {
+    let store = Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    run_key_scenarios(&store).await.unwrap();
+}
+
+#[tokio::test]
+async fn qdrant_latest_by_keys_orders_by_timestamp_then_id() {
+    let Ok(url) = std::env::var("MEMENTO_TEST_QDRANT_URL") else {
+        return;
+    };
+    let client = Qdrant::from_url(&url).build().unwrap();
+    let prefix = format!("memento_keys_{}", test_id().simple());
+    let store = Store::new(client.clone(), &prefix, Arc::new(FakeEmbedder));
+    let result = run_key_scenarios(&store).await;
+    for collection in [
+        format!("{prefix}_segments"),
+        format!("{prefix}_sessions"),
+        format!("{prefix}_continuations"),
+    ] {
+        if client.collection_exists(&collection).await.unwrap() {
+            client
+                .delete_collection(DeleteCollectionBuilder::new(collection))
+                .await
+                .unwrap();
+        }
+    }
+    result.unwrap();
+}
+
+#[tokio::test]
+async fn schema_v3_upgrades_to_v4_with_backup_and_keeps_existing_rows() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("memento.db");
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    store
+        .upsert_segments(&[keyed_segment("p", "old", None, 1, 11, Kind::Decision)])
+        .await
+        .unwrap();
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP INDEX segments_key;
+         ALTER TABLE segments DROP COLUMN key;
+         PRAGMA user_version=3;",
+    )
+    .unwrap();
+    drop(db);
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".v3-backup");
+    let backup = std::path::PathBuf::from(backup);
+    let backup_db = rusqlite::Connection::open(&backup).unwrap();
+    assert_eq!(
+        backup_db
+            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        3
+    );
+    assert_eq!(
+        backup_db
+            .query_row("SELECT count(*) FROM segments", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    drop(backup_db);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        4
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM segments WHERE key IS NULL",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    store
+        .upsert_segments(&[keyed_segment(
+            "p",
+            "new",
+            Some("a.b"),
+            2,
+            12,
+            Kind::Decision,
+        )])
+        .await
+        .unwrap();
+    let latest = store
+        .latest_by_keys("p", &["a.b".to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(latest["a.b"].source_id, "new");
     store.ensure_schema().await.unwrap();
 }

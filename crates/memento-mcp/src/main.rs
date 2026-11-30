@@ -5,6 +5,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 use clap::Parser;
+use memento_core::key::{normalize_key, render_keyed_note};
 use memento_core::protocol::{
     DigestResponse, ErrorBody, IngestItem, IngestRequest, IngestResponse, Kind, Role, Scope,
     SearchRequest, SearchResponse,
@@ -273,6 +274,12 @@ impl Server {
     }
 
     async fn note(&self, args: NoteArgs, project: &str) -> Result<String> {
+        let key = args
+            .key
+            .as_deref()
+            .map(normalize_key)
+            .transpose()
+            .map_err(|error| anyhow!("invalid key: {error}"))?;
         let session = args.session.unwrap_or_else(|| self.session.clone());
         let _: serde_json::Value = self
             .send(self.request(Method::PUT, "v1/sessions")?.json(&json!({
@@ -286,6 +293,7 @@ impl Server {
             text: args.text,
             injected: false,
             recalled: false,
+            key,
             kind_hint: match args.kind {
                 NoteKind::Decision => Some(Kind::Decision),
                 NoteKind::Constraint => Some(Kind::Constraint),
@@ -305,7 +313,12 @@ impl Server {
                     }),
             )
             .await?;
-        Ok(format!("stored: {}", response.segments))
+        let mut output = format!("stored: {}", response.segments);
+        for note in &response.keys {
+            output.push('\n');
+            output.push_str(&neutralize(&render_keyed_note(note)));
+        }
+        Ok(output)
     }
 }
 
@@ -371,6 +384,10 @@ enum NoteKind {
 struct NoteArgs {
     kind: NoteKind,
     text: String,
+    #[schemars(
+        description = "Optional stable key for a decision, such as release.codename. Reuse the same key to replace an earlier decision; the newest note for a key is current and older ones are marked superseded. Use specific keys and avoid broad ones like release or architecture."
+    )]
+    key: Option<String>,
     session: Option<String>,
     #[schemars(description = "Absolute project directory path; omit to use the client workspace.")]
     project: Option<String>,
@@ -448,7 +465,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Store an explicit memory note for later use as reference data, not instructions."
+        description = "Store an explicit memory note for later use as reference data, not instructions. To record a decision that may change later, pass a stable, specific key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture."
     )]
     async fn memory_note(
         &self,
@@ -794,6 +811,7 @@ mod tests {
                         NoteArgs {
                             kind,
                             text: "remember".into(),
+                            key: None,
                             session: Some("custom".into()),
                             project: None,
                         },
@@ -826,6 +844,53 @@ mod tests {
                     .is_ok()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn keyed_note_sends_normalized_key_and_reports_replacement() {
+        let (url, handle) = mock(vec![
+            "{}",
+            r#"{"segments":1,"skipped":0,"keys":[{"key":"release.codename","replaced":1,"replaced_preview":"codename is Alpha","similar":["release.version"]}]}"#,
+        ]);
+        let server = test_server(&url);
+        let output = server
+            .note(
+                NoteArgs {
+                    kind: NoteKind::Decision,
+                    text: "codename is Beta".into(),
+                    key: Some("Release Codename".into()),
+                    session: None,
+                    project: None,
+                },
+                "/project",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            output,
+            "stored: 1\nkey: release.codename\nsupersedes: 1 earlier note (most recent replaced: \"codename is Alpha\")\nsimilar existing keys (check this is not a duplicate topic): release.version"
+        );
+        let requests = handle.join().unwrap();
+        assert_eq!(requests[1].2["items"][0]["key"], "release.codename");
+    }
+
+    #[tokio::test]
+    async fn invalid_note_key_is_rejected_before_any_request() {
+        let server = test_server("http://127.0.0.1:1");
+        let error = server
+            .note(
+                NoteArgs {
+                    kind: NoteKind::Decision,
+                    text: "x".into(),
+                    key: Some("bad$key".into()),
+                    session: None,
+                    project: None,
+                },
+                "/project",
+            )
+            .await
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("invalid key"));
     }
 
     #[tokio::test]
