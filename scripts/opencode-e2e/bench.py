@@ -222,6 +222,39 @@ def ratio(numerator, denominator):
     return numerator / denominator
 
 
+def port_reservation_dir():
+    directory = RUNS_ROOT / ".ports"
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def reservation_is_live(path):
+    try:
+        owner = int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    try:
+        os.kill(owner, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def reserve_port(port):
+    path = port_reservation_dir() / str(port)
+    if path.exists() and not reservation_is_live(path):
+        path.unlink(missing_ok=True)
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        return False
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(str(os.getpid()))
+    return True
+
+
 def free_port():
     for port in range(BASE_PORT, BASE_PORT + 1000):
         if port == MANAGED_DAEMON_PORT:
@@ -231,7 +264,8 @@ def free_port():
                 probe.bind(("127.0.0.1", port))
             except OSError:
                 continue
-        return port
+        if reserve_port(port):
+            return port
     raise HarnessError("no free port found from 18400")
 
 
