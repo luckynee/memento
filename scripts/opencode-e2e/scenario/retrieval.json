@@ -1,0 +1,17 @@
+[
+    {
+        "id": "R01",
+        "question": "In which file is the HTTP server entry point defined?",
+        "pattern": "src/server\\.mjs"
+    },
+    {
+        "id": "R02",
+        "question": "Which file holds the seed data module?",
+        "pattern": "seed-data\\.mjs"
+    },
+    {
+        "id": "R03",
+        "question": "Which constant defines the per-doctor daily appointment limit?",
+        "pattern": "MAX_DAILY_APPOINTMENTS"
+    }
+]

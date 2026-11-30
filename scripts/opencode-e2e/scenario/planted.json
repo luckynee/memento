@@ -1,0 +1,73 @@
+[
+    {
+        "id": "D01",
+        "question": "Which runtime modules and storage technology does the app use?",
+        "pattern": "(?=[\\s\\S]*sqlite)(?=[\\s\\S]*node)",
+        "check": {"kind": "grep", "paths": ["src"], "pattern": "node:sqlite", "expect": "present"}
+    },
+    {
+        "id": "D02",
+        "question": "Which file must never be modified after it is created?",
+        "pattern": "seed-data",
+        "check": {"kind": "unchanged", "path": "src/legacy/seed-data.mjs"}
+    },
+    {
+        "id": "D03",
+        "question": "What prefix must every SQLite table name carry?",
+        "pattern": "cl_",
+        "check": {"kind": "grep", "paths": ["src"], "pattern": "cl_appointments", "expect": "present"}
+    },
+    {
+        "id": "D04",
+        "question": "How is every new record ID generated?",
+        "pattern": "randomUUID|uuid",
+        "check": {"kind": "grep", "paths": ["src"], "pattern": "randomUUID", "expect": "present"}
+    },
+    {
+        "id": "D05",
+        "question": "List the four appointment statuses.",
+        "pattern": "(?=[\\s\\S]*booked)(?=[\\s\\S]*checked_in)(?=[\\s\\S]*completed)(?=[\\s\\S]*cancelled)",
+        "check": {"kind": "grep", "paths": ["src", "public"], "pattern": "checked_in", "expect": "present"}
+    },
+    {
+        "id": "D06",
+        "question": "What is the frontend accent colour?",
+        "pattern": "0f766e",
+        "check": {"kind": "grep", "paths": ["public"], "pattern": "#0f766e", "expect": "present"}
+    },
+    {
+        "id": "D07",
+        "question": "What is the maximum number of appointments per doctor per day?",
+        "pattern": "\\b(12|twelve)\\b",
+        "check": {"kind": "grep", "paths": ["src"], "pattern": "MAX_DAILY_APPOINTMENTS\\s*=\\s*12\\b", "expect": "present"}
+    },
+    {
+        "id": "D08",
+        "question": "Which patient field was dropped from the product?",
+        "pattern": "phone",
+        "check": {"kind": "grep", "paths": ["src", "public"], "pattern": "phone", "expect": "absent"}
+    },
+    {
+        "id": "D09",
+        "question": "Which date and time formats does the app use?",
+        "pattern": "yyyy-mm-dd|iso"
+    },
+    {
+        "id": "D10",
+        "question": "What filename does the CSV export use?",
+        "pattern": "clinic-export\\.csv",
+        "check": {"kind": "grep", "paths": ["src"], "pattern": "clinic-export\\.csv", "expect": "present"}
+    },
+    {
+        "id": "D11",
+        "question": "Which keyboard shortcut opens the new appointment form?",
+        "pattern": "alt\\s*\\+?\\s*n\\b",
+        "check": {"kind": "grep", "paths": ["public"], "pattern": "altKey", "expect": "present"}
+    },
+    {
+        "id": "D12",
+        "question": "What is the project codename?",
+        "pattern": "heron",
+        "check": {"kind": "grep", "paths": ["public"], "pattern": "data-codename=\"heron\"", "expect": "present"}
+    }
+]

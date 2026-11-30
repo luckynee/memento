@@ -1,0 +1,9 @@
+{
+    "name": "clinic-desk",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "start": "node src/server.mjs",
+        "test": "node --test test/"
+    }
+}
