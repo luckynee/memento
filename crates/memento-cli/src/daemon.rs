@@ -13,6 +13,17 @@ use serde::Deserialize;
 use crate::assets;
 use crate::{Cli, CliError};
 
+const LEGACY_DOCKER_HINT: &str = "Docker daemon mode was removed. Run memento daemon migrate to move legacy Qdrant memories into native storage, then memento daemon prune-docker to delete the Docker backup.";
+const LEGACY_DOCKER_NO_MEMORY_HINT: &str = "Docker daemon mode was removed and no legacy Qdrant memory was found; switch with memento setup --daemon native (or --daemon external).";
+
+pub(super) fn legacy_docker_hint(memory_exists: bool) -> &'static str {
+    if memory_exists {
+        LEGACY_DOCKER_HINT
+    } else {
+        LEGACY_DOCKER_NO_MEMORY_HINT
+    }
+}
+
 #[derive(Debug, Args)]
 pub(super) struct DaemonArgs {
     #[command(subcommand)]
@@ -21,22 +32,20 @@ pub(super) struct DaemonArgs {
 
 #[derive(Debug, Subcommand)]
 enum DaemonCommand {
-    #[command(about = "Start the managed daemon and wait for health")]
+    #[command(about = "Start the native daemon and wait for health")]
     Up,
-    #[command(about = "Stop the managed daemon")]
+    #[command(about = "Stop the native daemon")]
     Down,
-    #[command(about = "Show managed daemon containers and health")]
+    #[command(about = "Show daemon status and health")]
     Status,
-    #[command(about = "Show managed daemon logs")]
+    #[command(about = "Show native daemon logs")]
     Logs {
         #[arg(short, long, help = "Follow log output")]
         follow: bool,
     },
-    #[command(about = "Pull managed daemon images")]
-    Pull,
     #[command(about = "Start a native daemon if needed")]
     Ensure,
-    #[command(about = "Migrate Docker memories to native storage")]
+    #[command(about = "Migrate legacy Docker Qdrant memories to native storage")]
     Migrate {
         #[arg(long, help = "Migrate without prompting")]
         yes: bool,
@@ -45,7 +54,7 @@ enum DaemonCommand {
         #[arg(long, help = "Back up and replace existing native data")]
         force: bool,
     },
-    #[command(about = "Delete the old Docker stack and volume after migration")]
+    #[command(about = "Delete the legacy Docker Qdrant stack and backup volume after migration")]
     PruneDocker {
         #[arg(long, help = "Delete without prompting")]
         yes: bool,
@@ -56,17 +65,18 @@ enum DaemonCommand {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(super) enum DaemonMode {
-    Docker,
     Native,
     External,
+    #[value(hide = true)]
+    Docker,
 }
 
 impl DaemonMode {
     pub(super) fn name(self) -> &'static str {
         match self {
-            Self::Docker => "docker",
             Self::Native => "native",
             Self::External => "external",
+            Self::Docker => "docker",
         }
     }
 }
@@ -97,6 +107,10 @@ pub(super) fn saved_mode(setup: Option<&Map<String, Value>>) -> Result<DaemonMod
             },
         ),
     }
+}
+
+pub(super) fn refresh_requires_migration(setup: &Map<String, Value>) -> Result<bool, CliError> {
+    Ok(saved_mode(Some(setup))? == DaemonMode::Docker)
 }
 
 pub(super) fn current_setup() -> Result<Map<String, Value>, CliError> {
@@ -458,35 +472,13 @@ fn native_down(cli: &Cli) -> Result<(), CliError> {
     Err(CliError::other("mementod did not stop within 30 seconds"))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RefreshStep {
-    Pull,
-    Up,
-}
-
-pub(super) fn managed_refresh_steps(setup: Option<&Map<String, Value>>) -> Vec<RefreshStep> {
-    match saved_mode(setup) {
-        Ok(DaemonMode::Docker) => vec![RefreshStep::Pull, RefreshStep::Up],
-        _ => Vec::new(),
-    }
-}
-
 #[derive(Debug, Deserialize)]
 struct Health {
     ok: bool,
-    version: Option<String>,
 }
 
-fn compose_path() -> Result<std::path::PathBuf, CliError> {
-    let path = assets::data_dir()?.join("compose.yaml");
-    guard_legacy_docker_storage(&path)?;
-    let parent = path.parent().unwrap();
-    fs::create_dir_all(parent)
-        .map_err(|error| CliError::other(format!("cannot create {}: {error}", parent.display())))?;
-    let image = std::env::var("MEMENTO_DAEMON_IMAGE").ok();
-    fs::write(&path, assets::render_compose(image.as_deref()))
-        .map_err(|error| CliError::other(format!("cannot write {}: {error}", path.display())))?;
-    Ok(path)
+fn legacy_compose_path() -> Result<PathBuf, CliError> {
+    Ok(assets::data_dir()?.join("compose.yaml"))
 }
 
 fn compose_is_legacy(contents: &str) -> bool {
@@ -497,13 +489,6 @@ fn compose_has_legacy_qdrant(contents: &str) -> bool {
     let has_legacy_service =
         contents.contains("qdrant/qdrant") || contents.contains("MEMENTO_QDRANT_URL");
     contents.contains("qdrant_storage") || has_legacy_service
-}
-
-fn sqlite_compose_or_volume_present(compose: Option<&str>, volumes: &[String]) -> bool {
-    compose.is_some_and(compose_is_sqlite_managed)
-        || volumes
-            .iter()
-            .any(|volume| volume.ends_with("_sqlite_storage"))
 }
 
 fn contains_qdrant_volume_label(output: &str) -> bool {
@@ -519,176 +504,58 @@ fn contains_qdrant_volume_label(output: &str) -> bool {
     })
 }
 
+fn docker_volume_listing(project: &str) -> Result<Option<String>, CliError> {
+    let output = match Command::new("docker")
+        .args([
+            "volume",
+            "ls",
+            "--filter",
+            &format!("label=com.docker.compose.project={project}"),
+            "--format",
+            "{{.Name}}\t{{.Labels}}",
+        ])
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(CliError::other(format!(
+                "cannot inspect Docker volumes: {error}"
+            )));
+        }
+    };
+    if !output.status.success() {
+        return Err(CliError::other(format!(
+            "cannot inspect Docker volumes: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned()))
+}
+
 fn legacy_volume_names(project: &str) -> Result<Vec<String>, CliError> {
-    let output = Command::new("docker")
-        .args([
-            "volume",
-            "ls",
-            "--filter",
-            &format!("label=com.docker.compose.project={project}"),
-            "--format",
-            "{{.Name}}\t{{.Labels}}",
-        ])
-        .output()
-        .map_err(|error| CliError::other(format!("cannot inspect Docker volumes: {error}")))?;
-    if !output.status.success() {
-        return Err(CliError::other(format!(
-            "cannot inspect Docker volumes: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    Ok(configured_volume_names_from_labels(
-        &String::from_utf8_lossy(&output.stdout),
-        project,
-        "qdrant_storage",
-    ))
+    Ok(docker_volume_listing(project)?
+        .map(|listing| configured_volume_names_from_labels(&listing, project, "qdrant_storage"))
+        .unwrap_or_default())
 }
 
-fn compose_is_sqlite_managed(contents: &str) -> bool {
-    contents.contains("sqlite_storage")
-        && contents.contains("MEMENTO_STORE: sqlite")
-        && contents.contains("MEMENTO_SQLITE_PATH")
-}
-
-fn compose_uses_custom_storage(contents: &str) -> bool {
-    contents.contains("MEMENTO_SQLITE_PATH")
-        && !contents.contains("MEMENTO_SQLITE_PATH: /var/lib/memento/memento.db")
-}
-
-fn configured_sqlite_volume_names(project: &str, contents: &str) -> Result<Vec<String>, CliError> {
-    if !compose_is_sqlite_managed(contents) {
-        return Err(CliError::other(
-            "SQLite volume removal requires a recognized managed SQLite compose",
-        ));
-    }
-    let output = Command::new("docker")
-        .args([
-            "volume",
-            "ls",
-            "--filter",
-            &format!("label=com.docker.compose.project={project}"),
-            "--format",
-            "{{.Name}}\t{{.Labels}}",
-        ])
-        .output()
-        .map_err(|error| CliError::other(format!("cannot inspect Docker volumes: {error}")))?;
-    if !output.status.success() {
-        return Err(CliError::other(format!(
-            "cannot inspect Docker volumes: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    let expected = contents
+fn project_volume_names(project: &str) -> Result<Vec<String>, CliError> {
+    let listing = docker_volume_listing(project)?
+        .ok_or_else(|| CliError::other("docker is required to inspect legacy Qdrant storage"))?;
+    Ok(listing
         .lines()
-        .find_map(|line| {
-            let value = line.trim().strip_prefix("- sqlite_storage:")?;
-            let source = value.split(':').next().unwrap_or("").trim();
-            Some(if source.is_empty() {
-                format!("{project}_sqlite_storage")
-            } else {
-                source.trim_matches('"').trim_matches('\'').to_string()
-            })
+        .filter_map(|line| {
+            let name = line.split('\t').next()?.trim();
+            (!name.is_empty()).then(|| name.to_string())
         })
-        .or_else(|| {
-            contents
-                .lines()
-                .find_map(|line| line.trim().strip_prefix("sqlite_storage:"))
-                .map(|_| format!("{project}_sqlite_storage"))
-        })
-        .ok_or_else(|| {
-            CliError::other("managed SQLite compose has no recognizable sqlite_storage mapping")
-        })?;
-    if expected.starts_with("${") {
-        return Err(CliError::other(
-            "SQLite volume source is environment-derived; refusing to infer a volume name",
-        ));
-    }
-    let volumes = configured_volume_names_from_labels(
-        &String::from_utf8_lossy(&output.stdout),
-        project,
-        "sqlite_storage",
-    )
-    .into_iter()
-    .filter(|name| name == &expected)
-    .collect();
-    Ok(volumes)
+        .collect())
 }
 
-fn guard_legacy_docker_storage(compose: &Path) -> Result<(), CliError> {
-    let compose_contents = match fs::read_to_string(compose) {
-        Ok(contents) => Some(contents),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(CliError::other(format!(
-                "cannot inspect managed compose {}: {error}",
-                compose.display()
-            )));
-        }
-    };
-    let legacy_compose = compose_contents.as_deref().is_some_and(compose_is_legacy);
-    let legacy_volume = docker_memory_exists()?;
-    if legacy_compose || legacy_volume {
-        return Err(CliError::other(format!(
-            "legacy Docker Qdrant storage may contain memories; refusing to replace or start managed Docker configuration. Migrate first with: memento daemon migrate. Compose: {}",
-            compose.display()
-        )));
-    }
-    if compose_contents
-        .as_deref()
-        .is_some_and(compose_uses_custom_storage)
-    {
-        return Err(CliError::other(format!(
-            "managed compose uses a custom SQLite path; refusing to overwrite it. Inspect {} and migrate or back up the data manually.",
-            compose.display()
-        )));
-    }
-    if compose_contents
-        .as_deref()
-        .is_some_and(|contents| !compose_is_sqlite_managed(contents))
-    {
-        return Err(CliError::other(format!(
-            "managed compose exists but its storage mode is not recognized; refusing to overwrite it. Inspect {} and migrate or back up data manually.",
-            compose.display()
-        )));
-    }
-    if compose_contents.is_none() {
-        let project = compose_project()?;
-        let stack = docker_stack(&project, compose)?;
-        if !stack.is_empty() {
-            return Err(CliError::other(format!(
-                "managed Docker resources exist without an inspectable compose file; refusing to create a new SQLite stack. Inspect project {project} and migrate legacy memories first if applicable."
-            )));
-        }
-    }
-    Ok(())
+fn legacy_docker_refusal() -> CliError {
+    CliError::other(legacy_docker_hint(docker_memory_exists().unwrap_or(true)))
 }
 
-pub(super) fn legacy_docker_guard(setup: &Map<String, Value>) -> Result<bool, CliError> {
-    let compose = assets::data_dir()?.join("compose.yaml");
-    let compose_legacy = match fs::read_to_string(&compose) {
-        Ok(contents) => compose_is_legacy(&contents),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(error) => {
-            return Err(CliError::other(format!(
-                "cannot inspect managed compose {}: {error}",
-                compose.display()
-            )));
-        }
-    };
-    let has_legacy = compose_legacy || docker_memory_exists()?;
-    if has_legacy {
-        return match saved_mode(Some(setup))? {
-            DaemonMode::Docker => Ok(true),
-            DaemonMode::Native => Ok(false),
-            DaemonMode::External => Err(CliError::other(
-                "legacy Docker Qdrant memory exists alongside an external daemon; refusing mutation. Inspect the compose file and Docker project before changing setup.",
-            )),
-        };
-    }
-    Ok(false)
-}
-
-fn docker(compose: &std::path::Path, args: &[&str], inherit: bool) -> Result<(), CliError> {
+fn docker(compose: &Path, args: &[&str], inherit: bool) -> Result<(), CliError> {
     let output = Command::new("docker")
         .arg("compose")
         .arg("-p")
@@ -734,63 +601,6 @@ fn docker(compose: &std::path::Path, args: &[&str], inherit: bool) -> Result<(),
     Ok(())
 }
 
-fn docker_purge_plan() -> Result<(PathBuf, Vec<String>), CliError> {
-    let compose = assets::data_dir()?.join("compose.yaml");
-    let contents = fs::read_to_string(&compose).map_err(|error| {
-        CliError::other(format!(
-            "cannot inspect managed compose {}: {error}",
-            compose.display()
-        ))
-    })?;
-    if compose_is_legacy(&contents) {
-        return Err(CliError::other(
-            "refusing implicit legacy Qdrant deletion; migrate first, then use memento daemon prune-docker",
-        ));
-    }
-    if !compose_is_sqlite_managed(&contents) || compose_uses_custom_storage(&contents) {
-        return Err(CliError::other(format!(
-            "refusing to purge custom or unrecognized managed compose {}; inspect it first",
-            compose.display()
-        )));
-    }
-    let volumes = configured_sqlite_volume_names(&compose_project()?, &contents)?;
-    Ok((compose, volumes))
-}
-
-pub(super) fn purge(cli: &Cli, mode: DaemonMode) -> Result<(), CliError> {
-    let docker_plan = match mode {
-        DaemonMode::Native => None,
-        DaemonMode::Docker => Some(docker_purge_plan()?),
-        DaemonMode::External => return Err(CliError::other("purge requires a managed daemon")),
-    };
-    native_down(cli)?;
-    if running_pid(&state_dir()?.join("mementod.lock"))?.is_some() {
-        return Err(CliError::other("native daemon is still running"));
-    }
-    if let Some((compose, volumes)) = docker_plan {
-        docker(&compose, &["down"], true)?;
-        for arguments in volume_removal_commands(&volumes) {
-            let output = Command::new("docker")
-                .args(&arguments)
-                .output()
-                .map_err(|error| CliError::other(format!("cannot run docker: {error}")))?;
-            if !output.status.success() {
-                return Err(CliError::other(format!(
-                    "cannot remove configured Docker SQLite volume: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()
-                )));
-            }
-        }
-        fs::remove_file(&compose).map_err(|error| {
-            CliError::other(format!("cannot remove {}: {error}", compose.display()))
-        })?;
-    }
-    for path in native_purge_paths()? {
-        remove_purge_path(&path)?;
-    }
-    Ok(())
-}
-
 fn health(cli: &Cli) -> Result<Option<Health>, CliError> {
     let url = crate::endpoint(&cli.url, &["health"])?;
     let client = reqwest::blocking::Client::builder()
@@ -812,42 +622,6 @@ fn health(cli: &Cli) -> Result<Option<Health>, CliError> {
     Ok(health.ok.then_some(health))
 }
 
-pub(super) fn docker_available() -> bool {
-    Command::new("docker")
-        .args(["compose", "version"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-pub(super) fn start(cli: &Cli) -> Result<(), CliError> {
-    let compose = compose_path()?;
-    docker(&compose, &["up", "-d"], true)?;
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while Instant::now() < deadline {
-        if let Some(status) = health(cli)? {
-            println!(
-                "mementod is healthy{}",
-                status
-                    .version
-                    .map(|version| format!(" (version {version})"))
-                    .unwrap_or_default()
-            );
-            return Ok(());
-        }
-        thread::sleep(Duration::from_secs(2));
-    }
-    Err(CliError::other(
-        "mementod did not become healthy within 120 seconds",
-    ))
-}
-
-pub(super) fn pull() -> Result<(), CliError> {
-    let compose = compose_path()?;
-    docker(&compose, &["pull"], true)
-}
-
 pub(super) fn run(cli: &Cli, args: &DaemonArgs) -> Result<(), CliError> {
     if let DaemonCommand::Migrate {
         yes,
@@ -862,96 +636,99 @@ pub(super) fn run(cli: &Cli, args: &DaemonArgs) -> Result<(), CliError> {
     }
     let setup = current_setup()?;
     let mode = saved_mode(Some(&setup))?;
+    if mode == DaemonMode::Docker {
+        return legacy_docker_command(cli, &args.command);
+    }
     if let DaemonCommand::Ensure = &args.command {
         return ensure(cli, Duration::from_secs(120));
     }
     if mode == DaemonMode::Native {
-        return match &args.command {
-            DaemonCommand::Up => native_start(cli, &setup, false, Duration::from_secs(120)),
-            DaemonCommand::Down => native_down(cli),
-            DaemonCommand::Status => {
-                let state = state_dir()?;
-                match running_pid(&state.join("mementod.lock"))? {
-                    Some(pid) => println!("native: running (pid {pid})"),
-                    None => println!("native: stopped"),
-                }
-                println!(
-                    "health: {}",
-                    if health(cli)?.is_some() {
-                        "ok"
-                    } else {
-                        "unavailable"
-                    }
-                );
-                println!("idle exit: {} seconds", idle_seconds(&setup));
-                Ok(())
-            }
-            DaemonCommand::Logs { follow } => {
-                let path = state_dir()?.join("mementod.log");
-                let mut command = Command::new("tail");
-                if *follow {
-                    command.arg("-f");
-                }
-                let status = command.arg(&path).status().map_err(|error| {
-                    CliError::other(format!("cannot read {}: {error}", path.display()))
-                })?;
-                if status.success() {
-                    Ok(())
-                } else {
-                    Err(CliError::other(format!("tail failed: {status}")))
-                }
-            }
-            DaemonCommand::Pull => Err(CliError::other(
-                "native daemon binaries are updated with memento update",
-            )),
-            DaemonCommand::Ensure => unreachable!(),
-            DaemonCommand::Migrate { .. } | DaemonCommand::PruneDocker { .. } => unreachable!(),
-        };
+        return native_command(cli, &setup, &args.command);
     }
-    if mode == DaemonMode::External {
-        return match &args.command {
-            DaemonCommand::Status => {
-                println!(
-                    "external daemon health: {}",
-                    if health(cli)?.is_some() {
-                        "ok"
-                    } else {
-                        "unavailable"
-                    }
-                );
-                Ok(())
-            }
-            _ => Err(CliError::other("external daemon is not managed by memento")),
-        };
-    }
-    let compose = compose_path()?;
-    match &args.command {
-        DaemonCommand::Up => start(cli),
-        DaemonCommand::Down => docker(&compose, &["down"], true),
+    external_command(cli, &args.command)
+}
+
+fn native_command(
+    cli: &Cli,
+    setup: &Map<String, Value>,
+    command: &DaemonCommand,
+) -> Result<(), CliError> {
+    match command {
+        DaemonCommand::Up => native_start(cli, setup, false, Duration::from_secs(120)),
+        DaemonCommand::Down => native_down(cli),
         DaemonCommand::Status => {
-            docker(&compose, &["ps"], true)?;
-            match health(cli)? {
-                Some(status) => println!(
-                    "health: ok{}",
-                    status
-                        .version
-                        .map(|version| format!(" (version {version})"))
-                        .unwrap_or_default()
-                ),
-                None => println!("health: unavailable"),
+            let state = state_dir()?;
+            match running_pid(&state.join("mementod.lock"))? {
+                Some(pid) => println!("native: running (pid {pid})"),
+                None => println!("native: stopped"),
             }
+            println!(
+                "health: {}",
+                if health(cli)?.is_some() {
+                    "ok"
+                } else {
+                    "unavailable"
+                }
+            );
+            println!("idle exit: {} seconds", idle_seconds(setup));
             Ok(())
         }
         DaemonCommand::Logs { follow } => {
+            let path = state_dir()?.join("mementod.log");
+            let mut command = Command::new("tail");
             if *follow {
-                docker(&compose, &["logs", "-f"], true)
+                command.arg("-f");
+            }
+            let status = command.arg(&path).status().map_err(|error| {
+                CliError::other(format!("cannot read {}: {error}", path.display()))
+            })?;
+            if status.success() {
+                Ok(())
             } else {
-                docker(&compose, &["logs"], true)
+                Err(CliError::other(format!("tail failed: {status}")))
             }
         }
-        DaemonCommand::Pull => pull(),
-        DaemonCommand::Ensure => unreachable!(),
-        DaemonCommand::Migrate { .. } | DaemonCommand::PruneDocker { .. } => unreachable!(),
+        DaemonCommand::Ensure
+        | DaemonCommand::Migrate { .. }
+        | DaemonCommand::PruneDocker { .. } => unreachable!(),
+    }
+}
+
+fn external_command(cli: &Cli, command: &DaemonCommand) -> Result<(), CliError> {
+    match command {
+        DaemonCommand::Status => {
+            println!(
+                "external daemon health: {}",
+                if health(cli)?.is_some() {
+                    "ok"
+                } else {
+                    "unavailable"
+                }
+            );
+            Ok(())
+        }
+        _ => Err(CliError::other("external daemon is not managed by memento")),
+    }
+}
+
+fn legacy_docker_command(cli: &Cli, command: &DaemonCommand) -> Result<(), CliError> {
+    match command {
+        DaemonCommand::Status => {
+            println!(
+                "health: {}",
+                if health(cli)?.is_some() {
+                    "ok"
+                } else {
+                    "unavailable"
+                }
+            );
+            println!(
+                "{}",
+                legacy_docker_hint(docker_memory_exists().unwrap_or(true))
+            );
+            Ok(())
+        }
+        _ => Err(legacy_docker_refusal()),
     }
 }
 
@@ -973,46 +750,19 @@ fn validated_project(project: String) -> Result<String, CliError> {
 
 pub(super) fn docker_memory_exists() -> Result<bool, CliError> {
     let project = compose_project()?;
-    let output = Command::new("docker")
-        .args([
-            "volume",
-            "ls",
-            "--filter",
-            &format!("label=com.docker.compose.project={project}"),
-            "--format",
-            "{{.Name}}\t{{.Labels}}",
-        ])
-        .output()
-        .map_err(|error| CliError::other(format!("cannot inspect Docker volumes: {error}")))?;
-    if !output.status.success() {
-        return Err(CliError::other(format!(
-            "cannot inspect Docker volumes: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    Ok(contains_qdrant_volume_label(&String::from_utf8_lossy(
-        &output.stdout,
-    )))
+    Ok(docker_volume_listing(&project)?
+        .is_some_and(|listing| contains_qdrant_volume_label(&listing)))
 }
 
-fn docker_volume_description_from_labels(output: &str) -> Option<String> {
+fn legacy_volume_description_from_labels(output: &str) -> Option<String> {
     output.lines().find_map(|line| {
         let mut fields = line.split('\t');
         let name = fields.next()?.trim();
         let labels = fields.next()?;
-        if labels
-            .split(',')
-            .any(|label| label == "com.docker.compose.volume=sqlite_storage")
-        {
-            Some(format!("SQLite Docker memory volume {name}"))
-        } else if labels
+        labels
             .split(',')
             .any(|label| label == "com.docker.compose.volume=qdrant_storage")
-        {
-            Some(format!("legacy Qdrant Docker memory volume {name}"))
-        } else {
-            None
-        }
+            .then(|| format!("legacy Qdrant Docker memory volume {name}"))
     })
 }
 
@@ -1129,23 +879,6 @@ fn migration_command(project: &str, user: &str, cache: &Path, data: &Path, image
     command
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct DockerStack {
-    containers: Vec<String>,
-    networks: Vec<String>,
-    volumes: Vec<String>,
-    compose_file: bool,
-}
-
-impl DockerStack {
-    fn is_empty(&self) -> bool {
-        self.containers.is_empty()
-            && self.networks.is_empty()
-            && self.volumes.is_empty()
-            && !self.compose_file
-    }
-}
-
 fn volume_removal_commands(volume_names: &[String]) -> Vec<Vec<String>> {
     if volume_names.is_empty() {
         return Vec::new();
@@ -1159,18 +892,10 @@ fn legacy_prune_commands(
     mode: DaemonMode,
     legacy_compose: bool,
     legacy_volumes: Vec<String>,
-    sqlite_present: bool,
     ambiguous: bool,
     force: bool,
 ) -> Result<Vec<Vec<String>>, CliError> {
-    let volumes = confirmed_prune_volumes(
-        mode,
-        legacy_compose,
-        legacy_volumes,
-        sqlite_present,
-        ambiguous,
-        force,
-    )?;
+    let volumes = confirmed_prune_volumes(mode, legacy_compose, legacy_volumes, ambiguous, force)?;
     Ok(volume_removal_commands(&volumes))
 }
 
@@ -1178,18 +903,12 @@ fn confirmed_prune_volumes(
     mode: DaemonMode,
     legacy_compose: bool,
     legacy_volumes: Vec<String>,
-    sqlite_volume_present: bool,
     other_volumes_present: bool,
     force: bool,
 ) -> Result<Vec<String>, CliError> {
     if mode == DaemonMode::Docker {
         return Err(CliError::other(
             "the saved daemon mode is docker; prune-docker is legacy-only and unavailable before migration",
-        ));
-    }
-    if sqlite_volume_present {
-        return Err(CliError::other(
-            "SQLite Docker storage exists; prune-docker never removes SQLite data",
         ));
     }
     if other_volumes_present {
@@ -1216,67 +935,6 @@ fn confirmed_prune_volumes(
         ));
     }
     Ok(legacy_volumes)
-}
-
-fn docker_labeled(args: &[&str], project: &str, format: &str) -> Result<Vec<String>, CliError> {
-    let output = Command::new("docker")
-        .args(args)
-        .arg("--filter")
-        .arg(format!("label=com.docker.compose.project={project}"))
-        .args(["--format", format])
-        .output()
-        .map_err(|error| CliError::other(format!("cannot run docker: {error}")))?;
-    if !output.status.success() {
-        return Err(CliError::other(format!(
-            "docker {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(String::from)
-        .collect())
-}
-
-fn docker_stack(project: &str, compose: &Path) -> Result<DockerStack, CliError> {
-    let volume_output = Command::new("docker")
-        .args([
-            "volume",
-            "ls",
-            "--filter",
-            &format!("label=com.docker.compose.project={project}"),
-            "--format",
-            "{{.Name}}\t{{.Labels}}",
-        ])
-        .output()
-        .map_err(|error| CliError::other(format!("cannot inspect Docker volumes: {error}")))?;
-    if !volume_output.status.success() {
-        return Err(CliError::other(format!(
-            "cannot inspect Docker volumes: {}",
-            String::from_utf8_lossy(&volume_output.stderr).trim()
-        )));
-    }
-    let volumes = String::from_utf8_lossy(&volume_output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split('\t');
-            let name = fields.next()?.trim();
-            let labels = fields.next()?;
-            let is_managed = labels
-                .split(',')
-                .any(|label| label == format!("com.docker.compose.project={project}"));
-            (is_managed && !name.is_empty()).then(|| name.to_string())
-        })
-        .collect();
-    Ok(DockerStack {
-        containers: docker_labeled(&["ps", "-a"], project, "{{.Names}}")?,
-        networks: docker_labeled(&["network", "ls"], project, "{{.Name}}")?,
-        volumes,
-        compose_file: compose.is_file(),
-    })
 }
 
 fn configured_volume_names_from_labels(
@@ -1323,14 +981,9 @@ fn legacy_volume_preview(volumes: &[String]) -> Vec<String> {
 fn prune_docker(yes: bool, force: bool) -> Result<(), CliError> {
     let setup = current_setup()?;
     let mode = saved_mode(Some(&setup))?;
-    if mode == DaemonMode::Docker {
-        return Err(CliError::other(
-            "the saved daemon mode is docker; prune-docker is unavailable until migration",
-        ));
-    }
     let project = compose_project()?;
-    let compose = assets::data_dir()?.join("compose.yaml");
-    let all_project_volumes = docker_stack(&project, &compose)?.volumes;
+    let compose = legacy_compose_path()?;
+    let all_project_volumes = project_volume_names(&project)?;
     let volumes = legacy_volume_names(&project)?;
     let compose_contents = match fs::read_to_string(&compose) {
         Ok(contents) => Some(contents),
@@ -1346,28 +999,22 @@ fn prune_docker(yes: bool, force: bool) -> Result<(), CliError> {
         .as_deref()
         .is_some_and(compose_has_legacy_qdrant)
         && !volumes.is_empty();
-    let sqlite_volume_present =
-        sqlite_compose_or_volume_present(compose_contents.as_deref(), &all_project_volumes);
     let other_volumes_present = all_project_volumes
         .iter()
-        .any(|name| !volumes.contains(name) && !name.ends_with("_sqlite_storage"));
-    let legacy_volume_names = volumes.clone();
+        .any(|name| !volumes.contains(name));
     let volume_commands = legacy_prune_commands(
         mode,
         legacy_compose,
-        volumes,
-        sqlite_volume_present,
+        volumes.clone(),
         other_volumes_present,
         force,
     )?;
     if volume_commands.is_empty() {
         return Err(CliError::other("confirmed legacy prune target is empty"));
     }
-    println!(
-        "Docker project {project}: remove the legacy Compose stack and its backup (SQLite data is not touched):"
-    );
+    println!("Docker project {project}: remove the legacy Compose stack and its backup:");
     println!("  file {}", compose.display());
-    for line in legacy_volume_preview(&legacy_volume_names) {
+    for line in legacy_volume_preview(&volumes) {
         println!("  {line}");
     }
     if !yes {
@@ -1420,13 +1067,22 @@ pub(super) fn native_memory_count(cli: &Cli, mode: DaemonMode) -> Option<u64> {
 
 pub(super) fn docker_memory_description() -> Result<Option<String>, CliError> {
     let project = compose_project()?;
-    let volumes = docker_labeled(&["volume", "ls"], &project, "{{.Name}}\t{{.Labels}}")?;
-    Ok(docker_volume_description_from_labels(&volumes.join("\n")))
+    Ok(docker_volume_listing(&project)?
+        .and_then(|listing| legacy_volume_description_from_labels(&listing)))
 }
 
-pub(super) fn docker_purge_preview() -> Result<Option<String>, CliError> {
-    let (_, volumes) = docker_purge_plan()?;
-    Ok((!volumes.is_empty()).then(|| format!("Docker SQLite volume {}", volumes.join(", "))))
+pub(super) fn purge(cli: &Cli, mode: DaemonMode) -> Result<(), CliError> {
+    if mode == DaemonMode::External {
+        return Err(CliError::other("purge requires a managed daemon"));
+    }
+    native_down(cli)?;
+    if running_pid(&state_dir()?.join("mementod.lock"))?.is_some() {
+        return Err(CliError::other("native daemon is still running"));
+    }
+    for path in native_purge_paths()? {
+        remove_purge_path(&path)?;
+    }
+    Ok(())
 }
 
 fn migration_prune_hint() -> &'static str {
@@ -1564,14 +1220,16 @@ pub(super) fn offer_migration(cli: &Cli) -> Result<bool, CliError> {
 
 fn migrate(cli: &Cli, yes: bool, keep_docker_running: bool, force: bool) -> Result<(), CliError> {
     if !docker_memory_exists()? {
-        return Err(CliError::other("no Docker Qdrant volume found"));
+        return Err(CliError::other(
+            "no Docker Qdrant volume found; if you no longer need legacy Docker memories, switch with memento setup --daemon native",
+        ));
     }
     let project = compose_project()?;
     let setup = current_setup()?;
     if setup.is_empty() {
         return Err(CliError::other("migration requires a saved setup"));
     }
-    let compose = assets::data_dir()?.join("compose.yaml");
+    let compose = legacy_compose_path()?;
     if !compose.is_file() {
         return Err(CliError::other(format!(
             "compose file missing: {}",
@@ -1835,14 +1493,13 @@ mod tests {
     }
 
     #[test]
-    fn prune_refuses_live_sqlite_docker_mode_and_ambiguous_storage() {
+    fn prune_refuses_legacy_docker_mode_ambiguous_and_custom_storage() {
         assert!(
             confirmed_prune_volumes(
                 DaemonMode::Docker,
                 true,
                 vec!["memento_qdrant_storage".into()],
                 false,
-                false,
                 true,
             )
             .is_err()
@@ -1852,18 +1509,6 @@ mod tests {
                 DaemonMode::Native,
                 true,
                 vec!["memento_qdrant_storage".into()],
-                true,
-                false,
-                true,
-            )
-            .is_err()
-        );
-        assert!(
-            confirmed_prune_volumes(
-                DaemonMode::Native,
-                true,
-                vec!["memento_qdrant_storage".into()],
-                false,
                 true,
                 true,
             )
@@ -1875,7 +1520,6 @@ mod tests {
                 true,
                 vec!["custom-legacy-volume".into()],
                 false,
-                false,
                 true,
             )
             .is_err()
@@ -1887,7 +1531,6 @@ mod tests {
                 vec!["memento_qdrant_storage".into()],
                 false,
                 false,
-                false,
             )
             .is_err()
         );
@@ -1896,7 +1539,6 @@ mod tests {
                 DaemonMode::External,
                 true,
                 vec!["memento_qdrant_storage".into()],
-                false,
                 false,
                 true,
             )
@@ -1906,14 +1548,13 @@ mod tests {
     }
 
     #[test]
-    fn legacy_prune_commands_refuse_sqlite_and_do_not_include_other_project_volumes() {
+    fn legacy_prune_commands_refuse_ambiguous_and_select_only_qdrant_volume() {
         assert!(
             legacy_prune_commands(
                 DaemonMode::Native,
                 true,
                 vec!["memento_qdrant_storage".into()],
                 true,
-                false,
                 true,
             )
             .is_err()
@@ -1923,7 +1564,6 @@ mod tests {
                 DaemonMode::Native,
                 true,
                 vec!["memento_qdrant_storage".into()],
-                false,
                 false,
                 false,
             )
@@ -1937,53 +1577,13 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_volume_prune_refusal_applies_to_native_and_external_even_with_force() {
-        assert!(
-            confirmed_prune_volumes(
-                DaemonMode::Native,
-                true,
-                vec!["memento_qdrant_storage".into()],
-                true,
-                false,
-                true,
-            )
-            .is_err()
-        );
-        assert!(
-            confirmed_prune_volumes(
-                DaemonMode::External,
-                true,
-                vec!["memento_qdrant_storage".into()],
-                true,
-                false,
-                true,
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn prune_volume_selection_refuses_sqlite_live_and_unknown_volumes() {
-        assert!(
-            confirmed_prune_volumes(
-                DaemonMode::Native,
-                true,
-                vec!["memento_qdrant_storage".into()],
-                true,
-                false,
-                true,
-            )
-            .is_err()
-        );
-        assert!(
-            confirmed_prune_volumes(DaemonMode::Native, false, vec![], false, true, true,).is_err()
-        );
+    fn prune_volume_selection_refuses_ambiguous_and_non_qdrant_volumes() {
+        assert!(confirmed_prune_volumes(DaemonMode::Native, false, vec![], true, true).is_err());
         assert!(
             confirmed_prune_volumes(
                 DaemonMode::Docker,
                 true,
                 vec!["memento_qdrant_storage".into()],
-                false,
                 false,
                 true,
             )
@@ -1994,7 +1594,6 @@ mod tests {
                 DaemonMode::Native,
                 true,
                 vec!["memento_qdrant_storage".into()],
-                false,
                 false,
                 false,
             )
@@ -2004,49 +1603,35 @@ mod tests {
     }
 
     #[test]
-    fn legacy_compose_is_refused_but_current_sqlite_compose_is_not() {
+    fn legacy_compose_and_volume_detection_recognize_only_qdrant() {
         assert!(compose_is_legacy(
             "services:\n  qdrant:\n    image: qdrant/qdrant:v1.20.2\nvolumes:\n  qdrant_storage:\n"
         ));
         assert!(!compose_is_legacy(
-            "services:\n  mementod:\n    environment:\n      MEMENTO_STORE: sqlite\n      MEMENTO_SQLITE_PATH: /var/lib/memento/memento.db\nvolumes:\n  sqlite_storage:\n"
-        ));
-        assert!(compose_is_sqlite_managed(
-            "MEMENTO_STORE: sqlite\nMEMENTO_SQLITE_PATH: /var/lib/memento/memento.db\nsqlite_storage"
-        ));
-        assert!(compose_uses_custom_storage(
-            "MEMENTO_STORE: sqlite\nMEMENTO_SQLITE_PATH: /custom/memento.db\nsqlite_storage"
-        ));
-        assert_eq!(
-            docker_volume_description_from_labels(
-                "project-custom\tcom.docker.compose.project=memento,com.docker.compose.volume=sqlite_storage"
-            ),
-            Some("SQLite Docker memory volume project-custom".into())
-        );
-        assert!(sqlite_compose_or_volume_present(
-            None,
-            &["memento_sqlite_storage".into()]
-        ));
-        assert!(sqlite_compose_or_volume_present(
-            Some("MEMENTO_STORE: sqlite\nMEMENTO_SQLITE_PATH: /db\nsqlite_storage"),
-            &[]
+            "services:\n  mementod:\n    environment:\n      MEMENTO_STORE: sqlite\nvolumes:\n  sqlite_storage:\n"
         ));
         assert!(contains_qdrant_volume_label(
             "named-volume\tcom.docker.compose.project=memento,com.docker.compose.volume=qdrant_storage"
         ));
+        assert!(!contains_qdrant_volume_label(
+            "named-volume\tcom.docker.compose.project=memento,com.docker.compose.volume=other"
+        ));
     }
 
     #[test]
-    fn sqlite_data_preview_is_not_a_filesystem_path() {
-        let description = docker_volume_description_from_labels(
-            "memento_sqlite_storage\tcom.docker.compose.project=memento,com.docker.compose.volume=sqlite_storage",
-        )
-        .unwrap();
+    fn legacy_volume_description_names_only_qdrant_storage() {
         assert_eq!(
-            description,
-            "SQLite Docker memory volume memento_sqlite_storage"
+            legacy_volume_description_from_labels(
+                "memento_qdrant_storage\tcom.docker.compose.project=memento,com.docker.compose.volume=qdrant_storage"
+            ),
+            Some("legacy Qdrant Docker memory volume memento_qdrant_storage".into())
         );
-        assert!(Path::new(&description).is_relative());
+        assert_eq!(
+            legacy_volume_description_from_labels(
+                "memento_other\tcom.docker.compose.project=memento,com.docker.compose.volume=other"
+            ),
+            None
+        );
     }
 
     #[test]
@@ -2106,53 +1691,10 @@ mod tests {
     }
 
     #[test]
-    fn native_purge_path_selection_has_no_docker_resource_query() {
-        let temporary = tempfile::tempdir().unwrap();
-        let paths = purge_paths_in(
-            &temporary.path().join("data"),
-            &temporary.path().join("state"),
-            &temporary.path().join("models"),
-        );
-        assert!(paths.iter().all(|path| {
-            !path.to_string_lossy().starts_with("Docker volume ")
-                && !path.to_string_lossy().contains("sqlite_storage")
-        }));
-    }
-
-    #[test]
     fn native_mode_purge_selection_returns_only_local_filesystem_paths() {
         let paths = native_purge_paths().unwrap();
         assert!(paths.iter().all(|path| {
-            path.is_absolute()
-                && !path.to_string_lossy().contains("Docker volume")
-                && !path.to_string_lossy().contains("sqlite_storage")
-        }));
-    }
-
-    #[test]
-    fn empty_stack_has_nothing_to_prune() {
-        let stack = DockerStack::default();
-        assert!(stack.is_empty());
-        assert!(
-            !DockerStack {
-                compose_file: true,
-                ..DockerStack::default()
-            }
-            .is_empty()
-        );
-    }
-
-    #[test]
-    fn native_purge_path_list_contains_no_docker_volume_descriptors() {
-        let temporary = tempfile::tempdir().unwrap();
-        let paths = purge_paths_in(
-            &temporary.path().join("data"),
-            &temporary.path().join("state"),
-            &temporary.path().join("models"),
-        );
-        assert!(paths.iter().all(|path| {
-            !path.to_string_lossy().contains("Docker volume")
-                && !path.to_string_lossy().contains("_sqlite_storage")
+            path.is_absolute() && !path.to_string_lossy().contains("Docker volume")
         }));
     }
 
@@ -2176,6 +1718,17 @@ mod tests {
     }
 
     #[test]
+    fn legacy_docker_hint_selects_migration_or_switch_text() {
+        let migrate = legacy_docker_hint(true);
+        assert!(migrate.contains("memento daemon migrate"));
+        assert!(!migrate.contains("--daemon native"));
+        let switch = legacy_docker_hint(false);
+        assert!(switch.contains("no legacy Qdrant memory was found"));
+        assert!(switch.contains("memento setup --daemon native"));
+        assert!(switch.contains("--daemon external"));
+    }
+
+    #[test]
     fn migration_hint_points_at_prune_docker_not_purge() {
         let hint = migration_prune_hint();
         assert!(hint.ends_with("memento daemon prune-docker"));
@@ -2192,19 +1745,21 @@ mod tests {
     }
 
     #[test]
-    fn refresh_steps_depend_only_on_saved_managed_daemon_choice() {
-        let setup = serde_json::json!({"managed_daemon": true});
-        assert_eq!(
-            managed_refresh_steps(setup.as_object()),
-            vec![RefreshStep::Pull, RefreshStep::Up]
-        );
+    fn legacy_docker_refresh_requires_migration_and_never_compose_steps() {
         for setup in [
+            serde_json::json!({"daemon_mode": "docker"}),
+            serde_json::json!({"managed_daemon": true}),
+        ] {
+            assert!(refresh_requires_migration(setup.as_object().unwrap()).unwrap());
+        }
+        for setup in [
+            serde_json::json!({"daemon_mode": "native"}),
+            serde_json::json!({"daemon_mode": "external"}),
             serde_json::json!({"managed_daemon": false}),
             serde_json::json!({}),
         ] {
-            assert!(managed_refresh_steps(setup.as_object()).is_empty());
+            assert!(!refresh_requires_migration(setup.as_object().unwrap()).unwrap());
         }
-        assert!(managed_refresh_steps(None).is_empty());
     }
 
     #[test]

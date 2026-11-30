@@ -16,7 +16,7 @@
 
 - The release installer supports x86_64 or aarch64 Linux (musl) and macOS.
 - Native mode, the default for new setups, needs no Docker. It downloads the embedding model during setup.
-- Docker mode requires Docker with Compose.
+- Docker with Compose is used only once, to migrate memories from a pre-SQLite Qdrant install. There is no native Windows binary; Windows users can run memento under WSL.
 
 Alternatively, install the packages with Rust and Cargo:
 
@@ -48,13 +48,13 @@ For non-interactive setup, specify `--yes`, `--harness`, and `--scope`; add `--s
 memento setup --yes --harness opencode --scope project --start-daemon
 ```
 
-Native mode is the default for new setups. Both native and Docker mode use SQLite, as does a directly launched `mementod`. To select a mode explicitly, choose it in the wizard or pass `--daemon native|docker|external`:
+Native mode is the default for new setups. It uses SQLite, as does a directly launched `mementod`. To select a mode explicitly, choose it in the wizard or pass `--daemon native|external`:
 
 ```sh
 memento setup --yes --harness opencode --scope project --daemon native
 ```
 
-Use `--daemon docker` for a containerized daemon with its own persistent SQLite volume, or `--daemon external` to connect to an independently managed daemon.
+Use `--daemon external` to connect to an independently managed daemon. Docker daemon mode was removed, so `--daemon docker` is rejected.
 
 Native setup warms the embedding model and enables OpenCode plugin autostart. The daemon starts on demand for CLI, MCP, and configured OpenCode plugin requests and exits after 30 minutes without requests by default. For data still in Qdrant, see [moving legacy Qdrant data to SQLite](#moving-legacy-qdrant-data-to-sqlite).
 
@@ -102,11 +102,11 @@ curl -fsSL https://github.com/luckynee/memento/releases/latest/download/install.
 memento update --refresh
 ```
 
-The installer keeps your saved setup. From v0.3 on, `memento update` works normally. If refresh asks you to migrate Qdrant data or refuses to replace the old stack, follow the steps below.
+The installer keeps your saved setup. From v0.3 on, `memento update` works normally. If refresh asks you to migrate Qdrant data, follow the steps below.
 
 ## Moving legacy Qdrant data to SQLite
 
-Existing SQLite databases do not need a backend migration. If your memories are still in Qdrant, don't replace the legacy Compose file or delete its volume. For a managed installation (Compose project `memento`, or the project set in `MEMENTO_COMPOSE_PROJECT`), use:
+Existing SQLite databases do not need a backend migration. If your memories are still in Qdrant, don't replace the legacy Compose file or delete its volume. Docker with Compose is needed only for this one-time migration. For a managed installation (Compose project `memento`, or the project set in `MEMENTO_COMPOSE_PROJECT`), use:
 
 ```sh
 memento daemon migrate
@@ -181,10 +181,10 @@ memento doctor
 memento daemon up|down|status|logs [-f]|pull|ensure
 ```
 
-- `memento update --check` checks for an update; `--version <x.y.z>` selects a release; `--refresh` reapplies saved setup without replacing binaries. Refresh also pulls and starts Docker mode or restarts native mode.
+- `memento update --check` checks for an update; `--version <x.y.z>` selects a release; `--refresh` reapplies saved setup without replacing binaries. Refresh restarts native mode; a legacy Docker install is offered migration instead.
 - Binary replacement is for installer-managed installs. For Cargo installs, use `cargo install --path crates/memento-cli` or the installer.
 - `memento doctor --offline` skips the latest-release check.
-- `memento daemon` manages Docker or native mode; `logs -f` follows its logs, `pull` is Docker-only, and `ensure` starts native mode if needed. External mode supports health status but is not managed. `memento daemon migrate [--yes] [--keep-docker-running] [--force]` moves legacy Qdrant memories to native SQLite. `memento daemon prune-docker [--yes] [--force]` removes an old Qdrant backup, not a current SQLite Docker deployment.
+- `memento daemon` manages the native daemon; `logs -f` follows its logs, and `ensure` starts it if needed. External mode supports health status but is not managed. A legacy Docker install is refused with the migration hint. `memento daemon migrate [--yes] [--keep-docker-running] [--force]` moves legacy Qdrant memories to native SQLite. `memento daemon prune-docker [--yes] [--force]` removes the legacy Qdrant Docker stack and its backup volume.
 
 ## Removing memento
 

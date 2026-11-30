@@ -158,19 +158,23 @@ fn refresh(cli: &Cli) -> Result<(), CliError> {
     let receipt = crate::receipt::read().map_err(CliError::other)?;
     if receipt.get("setup").is_some() {
         if let Some(setup) = receipt.get("setup").and_then(serde_json::Value::as_object)
+            && crate::daemon::refresh_requires_migration(setup)?
+        {
+            if crate::daemon::offer_migration(cli)? {
+                return refresh(cli);
+            }
+            println!(
+                "{}",
+                crate::daemon::legacy_docker_hint(crate::daemon::docker_memory_exists()?)
+            );
+            return Ok(());
+        }
+        if let Some(setup) = receipt.get("setup").and_then(serde_json::Value::as_object)
             && crate::daemon::saved_mode(Some(setup))? == crate::daemon::DaemonMode::Native
         {
             crate::daemon::require_configured_native_url(cli, setup)?;
         }
         crate::setup::reapply_saved_setup(cli)?;
-        for step in crate::daemon::managed_refresh_steps(
-            receipt.get("setup").and_then(serde_json::Value::as_object),
-        ) {
-            match step {
-                crate::daemon::RefreshStep::Pull => crate::daemon::pull()?,
-                crate::daemon::RefreshStep::Up => crate::daemon::start(cli)?,
-            }
-        }
         if let Some(setup) = receipt.get("setup").and_then(serde_json::Value::as_object)
             && crate::daemon::saved_mode(Some(setup))? == crate::daemon::DaemonMode::Native
         {

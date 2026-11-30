@@ -17,7 +17,7 @@ Session-continuation memory for coding-agent harnesses (OpenCode, Claude Code, C
 - `adapters/opencode`: OpenCode V2 plugin (Bun, TypeScript).
 - `adapters/claude-code`, `adapters/codex`, `adapters/agy`: native plugin bundles.
 - `skills/`: canonical skills; adapter copies are generated.
-- `deploy/`: Docker image and compose files. `install.sh`: release installer.
+- `install.sh`: release installer.
 
 ## Adapter maintenance
 
@@ -55,4 +55,4 @@ scripts/sync-adapter-skills.sh --check
 
 ## Releasing
 
-Bump `[workspace.package] version` in `Cargo.toml` (then `cargo update -w`) and the `version` in `adapters/agy/plugin.json`, `adapters/codex/plugin.json`, and `adapters/claude-code/.claude-plugin/plugin.json`. Commit as `chore: release vX.Y.Z`, tag `vX.Y.Z`, push `main` and the tag; `.github/workflows/release.yml` publishes tarballs, `install.sh`, and the GHCR image.
+Bump `[workspace.package] version` in `Cargo.toml` (then `cargo update -w`) and the `version` in `adapters/agy/plugin.json`, `adapters/codex/plugin.json`, and `adapters/claude-code/.claude-plugin/plugin.json`. Commit as `chore: release vX.Y.Z`, tag `vX.Y.Z`, push `main` and the tag; `.github/workflows/release.yml` publishes tarballs and `install.sh`.

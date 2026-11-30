@@ -25,7 +25,6 @@ body:
           label: Install mode
           options:
               - Native
-              - Docker
               - External
       validations:
           required: true

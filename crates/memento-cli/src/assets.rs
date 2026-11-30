@@ -58,25 +58,10 @@ pub(super) fn write_opencode_plugin(data_dir: &Path) -> Result<PathBuf, CliError
     Ok(directory)
 }
 
-pub(super) fn daemon_image(image_override: Option<&str>) -> &str {
-    image_override
-        .filter(|image| !image.trim().is_empty())
-        .unwrap_or(concat!(
-            "ghcr.io/luckynee/mementod:",
-            env!("CARGO_PKG_VERSION")
-        ))
-}
-
 pub(super) fn migration_image(image_override: Option<&str>) -> &str {
     image_override
         .filter(|image| !image.trim().is_empty())
         .unwrap_or("ghcr.io/luckynee/mementod:0.5.0")
-}
-
-pub(super) fn render_compose(image_override: Option<&str>) -> String {
-    let image = daemon_image(image_override);
-    include_str!("../assets/compose.yaml")
-        .replace("__MEMENTO_IMAGE__", &serde_json::to_string(image).unwrap())
 }
 
 #[cfg(test)]
@@ -90,20 +75,7 @@ mod tests {
     }
 
     #[test]
-    fn compose_rendering_substitutes_default_and_override() {
-        assert!(render_compose(None).contains(&format!(
-            "\"ghcr.io/luckynee/mementod:{}\"",
-            env!("CARGO_PKG_VERSION")
-        )));
-        assert!(
-            render_compose(Some("example/mementod:test"))
-                .contains("image: \"example/mementod:test\"")
-        );
-        let compose = render_compose(None);
-        assert!(compose.contains("MEMENTO_STORE: sqlite"));
-        assert!(compose.contains("MEMENTO_SQLITE_PATH: /var/lib/memento/memento.db"));
-        assert!(compose.contains("sqlite_storage:/var/lib/memento"));
-        assert!(!compose.contains("qdrant"));
+    fn migration_image_defaults_to_released_legacy_image() {
         assert_eq!(migration_image(None), "ghcr.io/luckynee/mementod:0.5.0");
         assert_eq!(
             migration_image(Some("example/legacy-mementod:test")),

@@ -9,7 +9,7 @@ cargo build
 cd adapters/opencode && bun install
 ```
 
-Run `memento setup` from the checkout. Override embedded assets with `--opencode-plugin /path/to/memento/adapters/opencode` and `--skills-source /path/to/memento/skills`, or with `MEMENTO_OPENCODE_PLUGIN` and `MEMENTO_SKILLS_DIR`. Setup preserves supported JSONC comments and trailing commas; if it cannot safely parse a config, it leaves the file unchanged and prints a snippet for manual insertion. See the [deployment guide](deploy/README.md) for a source-built Docker setup.
+Run `memento setup` from the checkout. Override embedded assets with `--opencode-plugin /path/to/memento/adapters/opencode` and `--skills-source /path/to/memento/skills`, or with `MEMENTO_OPENCODE_PLUGIN` and `MEMENTO_SKILLS_DIR`. Setup preserves supported JSONC comments and trailing commas; if it cannot safely parse a config, it leaves the file unchanged and prints a snippet for manual insertion.
 
 ## Checks
 
@@ -49,4 +49,4 @@ Use the bug report template and include your memento and harness versions, OS, i
 2. Bump `version` in `adapters/agy/plugin.json`, `adapters/codex/plugin.json`, and `adapters/claude-code/.claude-plugin/plugin.json`.
 3. Commit as `chore: release vX.Y.Z`, tag `vX.Y.Z`, and push `main` and the tag.
 
-`.github/workflows/release.yml` publishes release tarballs, `install.sh`, and the multi-architecture GHCR daemon image.
+`.github/workflows/release.yml` publishes release tarballs and `install.sh`.

@@ -689,59 +689,28 @@ fn default_daemon_mode(
     }
 }
 
-#[cfg(test)]
-mod docker_migration_guard_tests {
-    use super::*;
+#[derive(Debug, PartialEq, Eq)]
+enum LegacyDockerGate {
+    NotLegacy,
+    Rejected,
+    OfferMigration,
+}
 
-    #[test]
-    fn docker_guard_detects_explicit_docker_and_saved_docker_refresh() {
-        let explicit = SetupArgs {
-            harness: Vec::new(),
-            scope: None,
-            project: None,
-            subagent_memory: Vec::new(),
-            resume: None,
-            primer: None,
-            compaction: None,
-            skills: false,
-            no_skills: false,
-            skills_source: None,
-            opencode_plugin: None,
-            yes: true,
-            start_daemon: false,
-            daemon: Some(crate::daemon::DaemonMode::Docker),
-            dry_run: true,
-        };
-        assert!(daemon_mode_is_docker_candidate(
-            &explicit,
-            false,
-            false,
-            crate::daemon::DaemonMode::Native
-        ));
-        assert!(daemon_mode_is_docker_candidate(
-            &SetupArgs {
-                daemon: None,
-                ..explicit
-            },
-            false,
-            false,
-            crate::daemon::DaemonMode::Docker
-        ));
+fn legacy_docker_gate(
+    explicit: Option<crate::daemon::DaemonMode>,
+    previous_mode: crate::daemon::DaemonMode,
+) -> LegacyDockerGate {
+    match (explicit, previous_mode) {
+        (Some(crate::daemon::DaemonMode::Docker), _) => LegacyDockerGate::Rejected,
+        (None, crate::daemon::DaemonMode::Docker) => LegacyDockerGate::OfferMigration,
+        _ => LegacyDockerGate::NotLegacy,
     }
 }
 
-fn daemon_mode_is_docker_candidate(
-    args: &SetupArgs,
-    interactive: bool,
-    no_previous_setup: bool,
-    previous_mode: crate::daemon::DaemonMode,
-) -> bool {
-    match args.daemon {
-        Some(crate::daemon::DaemonMode::Docker) => true,
-        Some(_) => false,
-        None if interactive && no_previous_setup => false,
-        None => previous_mode == crate::daemon::DaemonMode::Docker,
-    }
+fn docker_mode_removed_error() -> CliError {
+    CliError::other(
+        "Docker daemon mode was removed; choose --daemon native or --daemon external. Legacy Qdrant memories move with: memento daemon migrate",
+    )
 }
 
 pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
@@ -767,13 +736,20 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
         .is_ok_and(|response| response.status().is_success());
     let previous_setup = crate::daemon::current_setup()?;
     let previous_mode = crate::daemon::saved_mode(Some(&previous_setup))?;
-    if daemon_mode_is_docker_candidate(args, interactive, previous_setup.is_empty(), previous_mode)
-        && crate::daemon::docker_available()
-        && crate::daemon::legacy_docker_guard(&previous_setup)?
-    {
-        return Err(CliError::other(
-            "legacy Docker Qdrant memory was found; setup will not replace the managed compose or start a fresh SQLite volume. Migrate first with: memento daemon migrate",
-        ));
+    match legacy_docker_gate(args.daemon, previous_mode) {
+        LegacyDockerGate::NotLegacy => {}
+        LegacyDockerGate::Rejected => return Err(docker_mode_removed_error()),
+        LegacyDockerGate::OfferMigration => {
+            if crate::daemon::offer_migration(cli)? {
+                return run(cli, args);
+            }
+            if crate::daemon::docker_memory_exists()? {
+                return Err(docker_mode_removed_error());
+            }
+            if !interactive {
+                return Err(CliError::other(crate::daemon::legacy_docker_hint(false)));
+            }
+        }
     }
     if matches!(
         &cli.command,
@@ -786,19 +762,17 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
         Some(mode) => mode,
         None if interactive => match Select::new()
             .with_prompt("Daemon mode")
-            .items(["Native (default, Docker-free)", "Docker", "External"])
+            .items(["Native (default)", "External"])
             .default(
                 match default_daemon_mode(previous_setup.is_empty(), previous_mode) {
-                    crate::daemon::DaemonMode::Native => 0,
-                    crate::daemon::DaemonMode::Docker => 1,
-                    crate::daemon::DaemonMode::External => 2,
+                    crate::daemon::DaemonMode::Native | crate::daemon::DaemonMode::Docker => 0,
+                    crate::daemon::DaemonMode::External => 1,
                 },
             )
             .interact()
             .map_err(prompt_error)?
         {
             0 => crate::daemon::DaemonMode::Native,
-            1 => crate::daemon::DaemonMode::Docker,
             _ => crate::daemon::DaemonMode::External,
         },
         None => default_daemon_mode(previous_setup.is_empty(), previous_mode),
@@ -1165,21 +1139,12 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
         if !daemon_healthy || previous_mode != crate::daemon::DaemonMode::Native {
             crate::daemon::start_native(cli, crate::daemon::idle_seconds(&previous_setup))?;
         }
-    } else if !daemon_healthy && daemon_mode == crate::daemon::DaemonMode::Docker {
-        crate::daemon::legacy_docker_guard(&previous_setup)?;
-        let should_start = args.start_daemon
-            || (interactive
-                && crate::daemon::docker_available()
-                && Confirm::new()
-                    .with_prompt("Daemon is unavailable. Start the managed daemon?")
-                    .default(true)
-                    .interact()
-                    .map_err(prompt_error)?);
-        if should_start {
-            crate::daemon::start(cli)?;
-        } else {
-            eprintln!("warning: daemon health check failed; start it with memento daemon up");
-        }
+    } else if previous_mode == crate::daemon::DaemonMode::Docker
+        && crate::daemon::docker_memory_exists()?
+    {
+        return Err(CliError::other(
+            "legacy Docker Qdrant memory exists; migrate it with memento daemon migrate before selecting external mode",
+        ));
     }
     if context.embedded_plugin {
         crate::assets::write_opencode_plugin(&crate::assets::data_dir()?)?;
@@ -1233,7 +1198,7 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
         "opencode_primer": opencode_options.as_ref().map(|options| options.primer),
         "opencode_compaction": opencode_options.as_ref().map(|options| options.compaction),
         "skills": install_skills,
-        "managed_daemon": daemon_mode == crate::daemon::DaemonMode::Docker,
+        "managed_daemon": false,
         "daemon_mode": daemon_mode.name(),
         "daemon_url": cli.url,
         "native_idle_exit_secs": crate::daemon::idle_seconds(&previous_setup),
@@ -1851,28 +1816,10 @@ pub fn remove(cli: &Cli, args: &RemoveArgs) -> Result<(), CliError> {
         .then(|| crate::daemon::saved_mode(setup.as_ref()))
         .transpose()?;
     if let Some(mode) = purge_mode {
-        if mode == crate::daemon::DaemonMode::Native {
-            println!("{PRUNE_DOCKER_TIP}");
-        }
+        println!("{PRUNE_DOCKER_TIP}");
         let database = crate::daemon::native_database_path()?;
-        let docker_project = (mode == crate::daemon::DaemonMode::Docker)
-            .then(crate::daemon::compose_project)
-            .transpose()?;
-        let docker_volume = docker_project
-            .as_ref()
-            .map(|_| crate::daemon::docker_purge_preview())
-            .transpose()?
-            .flatten();
         let count = crate::daemon::native_memory_count(cli, mode);
-        for line in purge_warning_lines(
-            docker_project.as_deref(),
-            &database,
-            database.is_file(),
-            count,
-            docker_volume,
-            &data.join("compose.yaml"),
-            &embedded,
-        ) {
+        for line in purge_warning_lines(&database, database.is_file(), count, &embedded) {
             println!("{line}");
         }
         for path in crate::daemon::native_purge_paths()? {
@@ -1950,12 +1897,9 @@ const PRUNE_DOCKER_TIP: &str =
     "To delete only the legacy Qdrant Docker backup, use memento daemon prune-docker.";
 
 fn purge_warning_lines(
-    docker_project: Option<&str>,
     database: &Path,
     database_exists: bool,
     memory_count: Option<u64>,
-    docker_volume: Option<String>,
-    compose_file: &Path,
     embedded_plugin: &Path,
 ) -> Vec<String> {
     let mut lines = Vec::new();
@@ -1971,14 +1915,8 @@ fn purge_warning_lines(
             ),
         });
     }
-    if let Some(description) = docker_volume {
-        lines.push(format!("This also permanently deletes {description}."));
-    }
-    let compose = docker_project.map_or(String::new(), |project| {
-        format!("Compose project {project}, {}, ", compose_file.display())
-    });
     lines.push(format!(
-        "WARNING: purge will destroy {compose}{}, native database, state, and model cache:",
+        "WARNING: purge will destroy {}, native database, state, and model cache:",
         embedded_plugin.display()
     ));
     lines
@@ -1989,43 +1927,64 @@ mod tests {
     use super::*;
 
     #[test]
-    fn purge_warning_states_memory_count_and_docker_volume() {
+    fn purge_warning_states_memory_count_and_plugin_path() {
         let lines = purge_warning_lines(
-            Some("memento"),
             Path::new("/data/memento.db"),
             true,
             Some(10),
-            Some("Docker SQLite volume memento_sqlite_storage".into()),
-            Path::new("/data/compose.yaml"),
             Path::new("/data/opencode-plugin"),
         );
         assert_eq!(
             lines[0],
             "This permanently deletes 10 memories in the native database (/data/memento.db)."
         );
-        assert!(lines[1].contains("Docker SQLite volume"));
-        assert!(lines[2].starts_with("WARNING: purge will destroy"));
-        let bare = purge_warning_lines(
-            None,
-            Path::new("/data/memento.db"),
-            false,
-            None,
-            None,
-            Path::new("/c"),
-            Path::new("/p"),
+        assert_eq!(
+            lines[1],
+            "WARNING: purge will destroy /data/opencode-plugin, native database, state, and model cache:"
         );
+        let bare = purge_warning_lines(Path::new("/data/memento.db"), false, None, Path::new("/p"));
         assert_eq!(bare.len(), 1);
         assert!(!bare[0].contains("Compose"));
-        let unknown = purge_warning_lines(
-            None,
-            Path::new("/data/memento.db"),
-            true,
-            None,
-            None,
-            Path::new("/c"),
-            Path::new("/p"),
-        );
+        let unknown =
+            purge_warning_lines(Path::new("/data/memento.db"), true, None, Path::new("/p"));
         assert!(unknown[0].contains("could not be read"));
+    }
+
+    #[test]
+    fn legacy_docker_gate_rejects_explicit_docker_and_offers_migration_for_saved_docker() {
+        use crate::daemon::DaemonMode::{Docker, External, Native};
+        assert_eq!(
+            legacy_docker_gate(Some(Docker), Native),
+            LegacyDockerGate::Rejected
+        );
+        assert_eq!(
+            legacy_docker_gate(Some(Docker), Docker),
+            LegacyDockerGate::Rejected
+        );
+        assert_eq!(
+            legacy_docker_gate(None, Docker),
+            LegacyDockerGate::OfferMigration
+        );
+        assert_eq!(
+            legacy_docker_gate(Some(Native), Docker),
+            LegacyDockerGate::NotLegacy
+        );
+        assert_eq!(
+            legacy_docker_gate(Some(External), Docker),
+            LegacyDockerGate::NotLegacy
+        );
+        assert_eq!(
+            legacy_docker_gate(None, Native),
+            LegacyDockerGate::NotLegacy
+        );
+    }
+
+    #[test]
+    fn docker_mode_rejection_points_to_native_external_and_migration() {
+        let message = docker_mode_removed_error().message;
+        assert!(message.contains("--daemon native"));
+        assert!(message.contains("--daemon external"));
+        assert!(message.contains("memento daemon migrate"));
     }
 
     #[test]

@@ -698,11 +698,11 @@ pub(super) fn run(cli: &Cli, args: &DoctorArgs) -> Result<(), CliError> {
     let mut native_binary_present = false;
     println!("ok: daemon mode {}", mode.name());
     let docker = docker_check(&["--version"]);
-    println!(
-        "{}: docker {}",
-        if docker { "ok" } else { "warn" },
-        if docker { "present" } else { "not found" }
-    );
+    if docker {
+        println!("ok: docker present (only needed to migrate legacy Qdrant memories)");
+    } else {
+        println!("ok: docker not required; it is only used to migrate legacy Qdrant memories");
+    }
     let compose = docker && docker_check(&["compose", "version"]);
     if docker {
         println!(

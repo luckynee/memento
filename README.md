@@ -28,7 +28,7 @@ memento setup
 memento doctor
 ```
 
-The installer may offer setup automatically. SQLite is the only storage backend, whether the daemon runs natively or in Docker. See the [user guide](docs/GUIDE.md) for requirements and installation, or [migrate an older Qdrant setup](docs/GUIDE.md#moving-legacy-qdrant-data-to-sqlite).
+The installer may offer setup automatically. SQLite is the only storage backend, and the daemon runs natively on the host. There is no native Windows binary; Windows users can run memento under WSL. See the [user guide](docs/GUIDE.md) for requirements and installation, or [migrate an older Qdrant setup](docs/GUIDE.md#moving-legacy-qdrant-data-to-sqlite).
 
 ## Supported agents
 
@@ -57,7 +57,6 @@ Memory is not a complete transcript, and recall is not guaranteed. See the [benc
 - [Benchmarks and caveats](docs/BENCHMARKS.md)
 - [Design](docs/DESIGN.md)
 - Agent guides: [OpenCode](adapters/opencode/README.md), [Claude Code](adapters/claude-code/README.md), [Codex](adapters/codex/README.md), [agy](adapters/agy/README.md)
-- [Deployment](deploy/README.md)
 
 ## Contributing
 
