@@ -24,7 +24,7 @@ Use when earlier session context may answer a question or guide continued work.
 
 ## Record decisions
 
-Record a decision that may change later with a specific, stable key: OpenCode or Claude Code `memory_note` (kind `decision`, `key`), MCP `memory_note`, or `memento note --kind decision --key release.codename "..."`. Reusing a key replaces the earlier decision; older notes are marked superseded in searches and omitted from digests. Avoid broad keys such as `release` or `architecture`. In a message you type, a line `decision <key>: <value>` (for example `decision release.codename: Falcon`) records the same keyed decision with no tool call.
+Record a decision that may change later with a specific, stable key: OpenCode or Claude Code `memory_note` (kind `decision`, `key`), MCP `memory_note`, or `memento note --kind decision --key release.codename "..."`. Reusing a key replaces the earlier decision; older notes are marked superseded in searches and omitted from digests. Avoid broad keys such as `release` or `architecture`, and record one decision per note and key (for example `release.codename` and `release.port` separately). In a message you type, a line `decision <key>: <value>` (for example `decision release.codename: Falcon`) records the same keyed decision with no tool call.
 
 ## Verify
 

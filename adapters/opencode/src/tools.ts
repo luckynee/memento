@@ -95,7 +95,7 @@ export function createMemoryNoteTool(deps: {
 }) {
     return {
         name: "memory_note",
-        description: "Record a decision, constraint, or task in memory for later sessions. For a decision that may change later, pass a specific stable key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture. If the response names a possible earlier version, re-record with that key when it is the same decision.",
+        description: "Record a decision, constraint, or task in memory for later sessions. For a decision that may change later, pass a specific stable key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture. Record one decision per note and key (for example release.codename and release.port separately). If the response names a possible earlier version, re-record with that key when it is the same decision.",
         input: {
             type: "object",
             properties: {

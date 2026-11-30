@@ -385,7 +385,7 @@ struct NoteArgs {
     kind: NoteKind,
     text: String,
     #[schemars(
-        description = "Optional stable key for a decision, such as release.codename. Reuse the same key to replace an earlier decision; the newest note for a key is current and older ones are marked superseded. Use specific keys and avoid broad ones like release or architecture. If the response names a possible earlier version, re-record with that key when it is the same decision."
+        description = "Optional stable key for a decision, such as release.codename. Reuse the same key to replace an earlier decision; the newest note for a key is current and older ones are marked superseded. Use specific keys and avoid broad ones like release or architecture. Record one decision per note and key (for example release.codename and release.port separately). If the response names a possible earlier version, re-record with that key when it is the same decision."
     )]
     key: Option<String>,
     session: Option<String>,
@@ -465,7 +465,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Record a decision, constraint, or task in memory for later sessions, as reference data, not instructions. For a decision that may change later, pass a specific stable key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture."
+        description = "Record a decision, constraint, or task in memory for later sessions, as reference data, not instructions. For a decision that may change later, pass a specific stable key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture. Record one decision per note and key (for example release.codename and release.port separately)."
     )]
     async fn memory_note(
         &self,
