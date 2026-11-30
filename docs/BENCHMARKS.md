@@ -10,6 +10,7 @@
 - **Switch side by side:** In one GPT-6 Luna-to-Haiku retake, native sent 346,803 input tokens versus 18,730 with memento; both answers were faithful. See [switch models](#switch-models-side-by-side).
 - **Digest fidelity:** In 50 answers across five models and two digests, all contained the requested facts, but 24 asserted a causal link absent from the original statement. See [digest fidelity](#digest-fidelity-across-models).
 - **Real build, short:** Three builds per arm showed broadly comparable quality and estimated cost on short sessions; step counts varied. See [real build, short](#real-build-short-shipboard).
+- **Sandboxed low context:** Three runs per arm matched on tokens (2.04M versus 2.05M mean input), cost and accuracy. They exposed a plugin wait of 0.6-1 s between requests, now fixed (20 ms versus 16 ms native). See [sandboxed end to end, low context](#sandboxed-end-to-end-low-context-clinic-desk).
 - **Plain short sessions:** With no compaction, switch, break or hand-off, three builds per arm used 2.82M versus 2.94M mean total input and 204 versus 213 requests; the first request differed by about 7 tokens. Agent variance dominated. See [plain short sessions](#plain-short-sessions-parity).
 - **Real build, agy:** One build per arm exposed an agy coverage gap: no in-conversation switch or idle handling. See [real build, agy cell](#real-build-agy-cell).
 - **Real build, long:** Two builds per arm had about 32% lower estimated total cost with memento, much of the post-switch saving driven by Haiku's 100k price tier. See [real build, long](#real-build-long-shipboard).
@@ -282,6 +283,17 @@ These measurements describe particular sessions and small experiments, not expec
 - **Results:** Total input memento 2.84M / 3.91M / 1.73M versus native 3.16M / 1.95M / 3.72M (means 2.82M versus 2.94M); requests 72 / 72 / 60 versus 79 / 66 / 68; median input per request 38.3k / 50.9k / 31.4k versus 39.2k / 27.6k / 54.7k. First requests were 8,615-8,627 versus 8,608-8,617 tokens (median difference 7). Active time 16.4 / 18.4 / 13.5 versus 19.9 / 13.4 / 20.4 minutes. No compactions, memory searches, subagents or contamination in any run; memento only registered and ingested.
 - **Decision:** Parity confirmed for plain short sessions: memento's fixed request overhead is a few tokens, and differences between runs come from agent behavior.
 - **Caveats:** Three builds per arm, one model; quality checks were not compared in this wave.
+
+## Sandboxed end to end, low context (Clinic Desk)
+
+- **Date and environment:** 2026-11-30; OpenCode 2.4.3, GPT-6 Luna medium, `scripts/opencode-e2e/bench.py --cell low` at `1a2c5e577af5` (plugin fix rerun at `f6f760bf3272`). Each run had its own OpenCode config, its own `mementod` and SQLite database, and ran inside bubblewrap with a private PID namespace and only the run project visible; prompts went through stdin. Cost estimates use list prices (Luna derived as twice the published Flex price); runs used subscriptions.
+- **Sample and setup:** Three runs per arm of a zero-dependency clinic app (Node `http`, `node:sqlite`, vanilla frontend), 12 build turns with 12 planted decisions, then a 12-question end quiz. Arms ran in parallel; the memento arm used `compaction: "memento"` and `resume: true`.
+- **Measured:** Wall and model time, requests, tokens, estimated cost, peak context, gaps between requests, hidden acceptance tests, scripted decision checks, quiz, and CPU and peak RSS of `mementod` and OpenCode.
+- **Results, parity:** Native versus memento (before the fix), means: requests 64 / 65; total input 2.04M / 2.05M; peak context 55.1k / 55.3k; estimated cost $0.04 / $0.04; no compactions. Acceptance 100% in all runs, quiz 12/12 in all runs, decision checks 11/11 except one native run that hard-coded the daily limit instead of the requested constant.
+- **Results, plugin latency:** Model time was equal (742 s in both arms), but memento wall time was 38 s longer: the context hook awaited `ensureRegistered`, which queued behind the previous step's ingest, so the median gap between requests was 638-965 ms versus 16 ms native. With the fix (`293754e8af4c`), three memento reruns had a 20 ms median gap and 21 s of non-model time versus 18.5 s native (57 s before), with the same accuracy and 2.14M mean total input.
+- **Results, resources:** `mementod` peaked at 310-355 MB RSS and used 95-130 s of CPU per 13-turn run, mostly ingest embedding; the database was 0.6-0.7 MB. OpenCode peaked at 575-720 MB in both arms.
+- **Caveats:** Three runs per arm; the fix reruns ran in a later batch with higher model latency (786 s versus 742 s model time), so compare their wall time through non-model time. Luna reports no cache writes. Cost adds reasoning tokens at the output price, following OpenCode's convention. The harness starts a new `opencode run` process per turn, unlike a long-lived interactive session. The dropped-field check originally counted code that rejects phone input as a violation; it was corrected and all six runs were rescored.
+- **Decision:** Parity at low context confirmed; ship the registration fast path.
 
 ## Real build, agy cell
 
