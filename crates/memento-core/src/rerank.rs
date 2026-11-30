@@ -59,10 +59,21 @@ fn is_superseded(segment: &Segment, latest: &LatestKeys) -> bool {
 
 pub fn rerank_keyed(
     query: &str,
+    candidates: Vec<Candidate>,
+    config: &RerankConfig,
+    k: usize,
+    latest: &LatestKeys,
+) -> Vec<SearchHit> {
+    rerank_with_currents(query, candidates, config, k, latest, &HashMap::new())
+}
+
+pub fn rerank_with_currents(
+    query: &str,
     mut candidates: Vec<Candidate>,
     config: &RerankConfig,
     k: usize,
     latest: &LatestKeys,
+    currents: &HashMap<(String, String), Segment>,
 ) -> Vec<SearchHit> {
     if config.drop_progress_narration {
         candidates.retain(|candidate| {
@@ -159,11 +170,8 @@ pub fn rerank_keyed(
                 || !is_progress_narration(&segment.text))
     });
     scored.sort_by(|(left_score, left), (right_score, right)| {
-        is_superseded(left, latest)
-            .cmp(&is_superseded(right, latest))
-            .then_with(|| {
-                (demote_recalled && left.recalled).cmp(&(demote_recalled && right.recalled))
-            })
+        (demote_recalled && left.recalled)
+            .cmp(&(demote_recalled && right.recalled))
             .then_with(|| right_score.total_cmp(left_score))
             .then_with(|| right.ts.cmp(&left.ts))
             .then_with(|| left.source_id.cmp(&right.source_id))
@@ -175,7 +183,7 @@ pub fn rerank_keyed(
             .then_with(|| kind_order(left.kind).cmp(&kind_order(right.kind)))
     });
     let mut seen_sources = HashSet::new();
-    scored
+    let deduplicated: Vec<(f32, Segment)> = scored
         .into_iter()
         .filter(|(_, segment)| {
             segment.source_id.is_empty()
@@ -185,6 +193,9 @@ pub fn rerank_keyed(
                     segment.source_id.clone(),
                 ))
         })
+        .collect();
+    arrange_keyed(deduplicated, latest, currents)
+        .into_iter()
         .take(k)
         .map(|(score, segment)| {
             let superseded = is_superseded(&segment, latest);
@@ -202,6 +213,88 @@ pub fn rerank_keyed(
             }
         })
         .collect()
+}
+
+fn group_of(segment: &Segment, latest: &LatestKeys) -> Option<(String, String)> {
+    let key = segment.key.as_ref()?;
+    let group = (segment.project.clone(), key.clone());
+    latest.contains_key(&group).then_some(group)
+}
+
+fn arrange_keyed(
+    ordered: Vec<(f32, Segment)>,
+    latest: &LatestKeys,
+    currents: &HashMap<(String, String), Segment>,
+) -> Vec<(f32, Segment)> {
+    if latest.is_empty() {
+        return ordered;
+    }
+    let mut groups: HashMap<(String, String), (bool, Option<usize>)> = HashMap::new();
+    for (index, (_, segment)) in ordered.iter().enumerate() {
+        let Some(group) = group_of(segment, latest) else {
+            continue;
+        };
+        let entry = groups.entry(group.clone()).or_insert((false, None));
+        if !is_superseded(segment, latest) {
+            entry.0 = true;
+        } else {
+            let newer = match entry.1 {
+                None => true,
+                Some(best) => {
+                    let best = &ordered[best].1;
+                    (segment.ts, segment.id) > (best.ts, best.id)
+                }
+            };
+            if newer {
+                entry.1 = Some(index);
+            }
+        }
+    }
+    let mut placed: HashSet<(String, String)> = HashSet::new();
+    let mut arranged = Vec::with_capacity(ordered.len());
+    let mut tail = Vec::new();
+    for (index, (score, segment)) in ordered.iter().enumerate() {
+        let Some(group) = group_of(segment, latest) else {
+            arranged.push((*score, segment.clone()));
+            continue;
+        };
+        let (current_is_candidate, newest_superseded) = groups[&group];
+        let current_known = current_is_candidate || currents.contains_key(&group);
+        if !current_known {
+            if is_superseded(segment, latest) {
+                tail.push((*score, segment.clone()));
+            } else {
+                arranged.push((*score, segment.clone()));
+            }
+            continue;
+        }
+        if placed.insert(group.clone()) {
+            let current = ordered
+                .iter()
+                .find(|(_, candidate)| {
+                    group_of(candidate, latest).as_ref() == Some(&group)
+                        && !is_superseded(candidate, latest)
+                })
+                .map(|(current_score, candidate)| (*current_score, candidate.clone()))
+                .or_else(|| {
+                    currents
+                        .get(&group)
+                        .map(|fetched| (*score, fetched.clone()))
+                });
+            if let Some(current) = current {
+                arranged.push(current);
+            }
+            if let Some(superseded_index) = newest_superseded {
+                let (superseded_score, superseded) = &ordered[superseded_index];
+                arranged.push((*superseded_score, superseded.clone()));
+            }
+        }
+        if is_superseded(segment, latest) && newest_superseded != Some(index) {
+            tail.push((*score, segment.clone()));
+        }
+    }
+    arranged.extend(tail);
+    arranged
 }
 
 fn is_question(text: &str) -> bool {
@@ -826,13 +919,13 @@ mod tests {
             &latest,
         );
         let order: Vec<&str> = hits.iter().map(|hit| hit.text.as_str()).collect();
-        assert_eq!(order, ["new", "plain", "old"]);
+        assert_eq!(order, ["new", "old", "plain"]);
         assert_eq!(
             hits.iter().map(|hit| hit.superseded).collect::<Vec<_>>(),
-            [false, false, true]
+            [false, true, false]
         );
         assert_eq!(hits[0].key.as_deref(), Some("release.codename"));
-        assert_eq!(hits[1].key, None);
+        assert_eq!(hits[2].key, None);
     }
 
     #[test]
@@ -902,5 +995,112 @@ mod tests {
         let json = serde_json::to_value(&baseline[0]).unwrap();
         assert!(json.get("key").is_none());
         assert!(json.get("superseded").is_none());
+    }
+
+    fn currents_of(items: &[&Candidate]) -> HashMap<(String, String), Segment> {
+        let latest = latest_of(items);
+        let mut currents = HashMap::new();
+        for item in items {
+            let key = item.segment.key.clone().unwrap();
+            let group = ("p".to_owned(), key);
+            if latest[&group].is_same_note(&item.segment) {
+                currents.insert(group, item.segment.clone());
+            }
+        }
+        currents
+    }
+
+    fn texts(hits: &[SearchHit]) -> Vec<&str> {
+        hits.iter().map(|hit| hit.text.as_str()).collect()
+    }
+
+    fn arranged(
+        query: &str,
+        candidates: Vec<Candidate>,
+        all: &[&Candidate],
+        k: usize,
+    ) -> Vec<SearchHit> {
+        rerank_with_currents(
+            query,
+            candidates,
+            &RerankConfig::default(),
+            k,
+            &latest_of(all),
+            &currents_of(all),
+        )
+    }
+
+    #[test]
+    fn wording_drift_inserts_current_at_the_old_notes_position() {
+        let old = keyed("old", "k.v", Kind::AssistantNote, 0, 0.9);
+        let new = keyed("new", "k.v", Kind::AssistantNote, 5, 0.1);
+        let others = [
+            candidate("a", 0, 1.0),
+            candidate("b", 0, 0.8),
+            candidate("c", 0, 0.7),
+        ];
+        let mut candidates = vec![old.clone()];
+        candidates.extend(others);
+        let hits = arranged("q", candidates, &[&old, &new], 3);
+        assert_eq!(texts(&hits), ["a", "new", "old"]);
+        assert_eq!(
+            hits.iter().map(|hit| hit.superseded).collect::<Vec<_>>(),
+            [false, false, true]
+        );
+    }
+
+    #[test]
+    fn historical_query_puts_current_first_then_old() {
+        let old = keyed("old", "k.v", Kind::AssistantNote, 0, 1.0);
+        let new = keyed("new", "k.v", Kind::AssistantNote, 5, 0.1);
+        let hits = arranged(
+            "q",
+            vec![old.clone(), candidate("a", 0, 0.5)],
+            &[&old, &new],
+            2,
+        );
+        assert_eq!(texts(&hits), ["new", "old"]);
+    }
+
+    #[test]
+    fn only_newest_superseded_version_sits_next_to_current() {
+        let v1 = keyed("v1", "k.v", Kind::AssistantNote, 0, 1.0);
+        let v2 = keyed("v2", "k.v", Kind::AssistantNote, 1, 0.9);
+        let v3 = keyed("v3", "k.v", Kind::AssistantNote, 2, 0.8);
+        let current = keyed("cur", "k.v", Kind::AssistantNote, 9, 0.1);
+        let hits = arranged(
+            "q",
+            vec![v1.clone(), v2.clone(), v3.clone(), candidate("a", 0, 0.5)],
+            &[&v1, &v2, &v3, &current],
+            6,
+        );
+        assert_eq!(texts(&hits), ["cur", "v3", "a", "v1", "v2"]);
+    }
+
+    #[test]
+    fn current_that_outranks_its_group_keeps_its_position() {
+        let old = keyed("old", "k.v", Kind::AssistantNote, 0, 0.2);
+        let new = keyed("new", "k.v", Kind::AssistantNote, 1, 1.0);
+        let hits = arranged(
+            "q",
+            vec![old.clone(), new.clone(), candidate("a", 1, 0.9)],
+            &[&old, &new],
+            6,
+        );
+        assert_eq!(texts(&hits), ["new", "old", "a"]);
+    }
+
+    #[test]
+    fn recalled_current_is_placed_by_the_group_rule() {
+        let old = keyed("old", "k.v", Kind::AssistantNote, 0, 1.0);
+        let mut new = keyed("new", "k.v", Kind::AssistantNote, 5, 0.2);
+        new.segment.recalled = true;
+        let hits = arranged(
+            "q",
+            vec![old.clone(), new.clone(), candidate("a", 0, 0.5)],
+            &[&old, &new],
+            6,
+        );
+        assert_eq!(texts(&hits)[..2], ["new", "old"]);
     }
 }

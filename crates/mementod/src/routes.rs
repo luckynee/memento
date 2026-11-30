@@ -24,9 +24,9 @@ use memento_core::{
         ClaimRequest, ClaimResponse, ContinuationRecord, ContinuationRequest, DigestResponse,
         ErrorBody, ErrorDetail, ForgetRequest, ForgetResponse, ForgetScope, IngestRequest,
         IngestResponse, KeyedNote, Kind, ReleaseRequest, ReleaseResponse, Retention, Role, Scope,
-        SearchHit, SearchRequest, SearchResponse, SessionRecord, SweepRequest, SweepResponse,
+        SearchRequest, SearchResponse, SessionRecord, SweepRequest, SweepResponse,
     },
-    rerank::{Candidate, LatestKeys, RerankConfig, rerank_keyed},
+    rerank::{Candidate, LatestKeys, RerankConfig, rerank_with_currents},
     segment::{Segment, SegmentPolicy, base_source_id, segment_items},
 };
 use serde::{Deserialize, Serialize};
@@ -1487,18 +1487,14 @@ async fn search(
         .iter()
         .map(|(key, segment)| (key.clone(), KeyLatest::from_segment(segment)))
         .collect();
-    let mut projects: HashMap<uuid::Uuid, String> = candidates
-        .iter()
-        .map(|candidate| (candidate.segment.id, candidate.segment.project.clone()))
-        .collect();
-    let mut hits = rerank_keyed(
+    let hits = rerank_with_currents(
         &request.query,
         candidates,
         &state.app.rerank,
         request.k,
         &latest,
+        &keyed,
     );
-    promote_latest_notes(&mut hits, request.k, &mut projects, &keyed);
     Ok(Json(SearchResponse { hits }))
 }
 
@@ -1539,59 +1535,6 @@ async fn latest_keyed_segments(
         }
     }
     Ok(latest)
-}
-
-fn promote_latest_notes(
-    hits: &mut Vec<SearchHit>,
-    k: usize,
-    projects: &mut HashMap<uuid::Uuid, String>,
-    latest: &HashMap<(String, String), Segment>,
-) {
-    let mut index = 0;
-    while index < hits.len() {
-        let promotion = {
-            let hit = &hits[index];
-            let project = projects.get(&hit.id);
-            match (hit.superseded, hit.key.as_ref(), project) {
-                (true, Some(key), Some(project)) => {
-                    let current_present = hits.iter().any(|other| {
-                        !other.superseded
-                            && other.key.as_ref() == Some(key)
-                            && projects.get(&other.id) == Some(project)
-                    });
-                    if current_present {
-                        None
-                    } else {
-                        latest.get(&(project.clone(), key.clone())).map(|segment| {
-                            (
-                                project.clone(),
-                                SearchHit {
-                                    id: segment.id,
-                                    score: hit.score,
-                                    kind: segment.kind,
-                                    text: segment.text.clone(),
-                                    harness: segment.harness.clone(),
-                                    session: segment.session.clone(),
-                                    ts: segment.ts,
-                                    path: segment.path.clone(),
-                                    key: segment.key.clone(),
-                                    superseded: false,
-                                },
-                            )
-                        })
-                    }
-                }
-                _ => None,
-            }
-        };
-        if let Some((project, promoted)) = promotion {
-            projects.insert(promoted.id, project);
-            hits.insert(index, promoted);
-            hits.truncate(k);
-            index += 1;
-        }
-        index += 1;
-    }
 }
 
 #[derive(Deserialize)]

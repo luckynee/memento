@@ -2154,7 +2154,6 @@ async fn run_key_route_scenarios(address: &str) {
         .find(|hit| hit["text"] == "unkeyed remark about codename")
         .unwrap();
     assert!(unkeyed.get("key").is_none() && unkeyed.get("superseded").is_none());
-    assert!(alpha_position > hits.iter().position(|hit| hit == unkeyed).unwrap());
 
     let historical = search(address, "zebra planning Alpha", 8, None).await;
     let old = historical
@@ -2165,20 +2164,15 @@ async fn run_key_route_scenarios(address: &str) {
 
     let promoted = search(address, "zebra", 4, Some(json!(["decision"]))).await;
     assert_eq!(promoted.len(), 4);
-    assert_eq!(promoted[2]["text"], "the release codename is Beta");
-    assert_eq!(promoted[2]["kind"], "constraint");
-    assert!(promoted[2].get("superseded").is_none());
-    assert_eq!(promoted[3]["superseded"], true);
-    assert!(promoted[3]["text"].as_str().unwrap().contains("Alpha"));
+    assert_eq!(promoted[0]["text"], "the release codename is Beta");
+    assert_eq!(promoted[0]["kind"], "constraint");
+    assert!(promoted[0].get("superseded").is_none());
+    assert_eq!(promoted[1]["superseded"], true);
+    assert!(promoted[1]["text"].as_str().unwrap().contains("Alpha"));
 
-    let truncated = search(address, "zebra", 3, Some(json!(["decision"]))).await;
-    assert_eq!(truncated.len(), 3);
-    assert_eq!(truncated[2]["text"], "the release codename is Beta");
-    assert!(
-        truncated
-            .iter()
-            .all(|hit| !hit["text"].as_str().unwrap().contains("Alpha"))
-    );
+    let truncated = search(address, "zebra", 1, Some(json!(["decision"]))).await;
+    assert_eq!(truncated.len(), 1);
+    assert_eq!(truncated[0]["text"], "the release codename is Beta");
 
     let (status, digest) = request(
         address,
