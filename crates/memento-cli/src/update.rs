@@ -2,11 +2,15 @@ use std::env;
 use std::fs;
 use std::path::{Component, Path};
 use std::process::Command;
+use std::time::Duration;
 
 use clap::Args;
 use serde::Deserialize;
 
 use crate::{Cli, CliError};
+
+const ASSET_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const ASSET_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(900);
 
 #[derive(Debug, Args)]
 pub(super) struct UpdateArgs {
@@ -75,13 +79,19 @@ fn download_asset(base: &str, name: &str) -> Result<Vec<u8>, CliError> {
         return fs::read(path)
             .map_err(|error| CliError::other(format!("cannot read asset {name}: {error}")));
     }
-    reqwest::blocking::Client::new()
-        .get(source)
-        .header(
-            "User-Agent",
-            format!("memento-cli/{}", env!("CARGO_PKG_VERSION")),
-        )
-        .send()
+    reqwest::blocking::Client::builder()
+        .connect_timeout(ASSET_CONNECT_TIMEOUT)
+        .timeout(ASSET_DOWNLOAD_TIMEOUT)
+        .build()
+        .and_then(|client| {
+            client
+                .get(source)
+                .header(
+                    "User-Agent",
+                    format!("memento-cli/{}", env!("CARGO_PKG_VERSION")),
+                )
+                .send()
+        })
         .and_then(reqwest::blocking::Response::error_for_status)
         .and_then(reqwest::blocking::Response::bytes)
         .map(|bytes| bytes.to_vec())
