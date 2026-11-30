@@ -189,12 +189,73 @@ test("global ownership normalizes trailing backslashes and missing directories",
     }
 });
 
-test("non-global ownership ignores the session directory", async () => {
-    const ownsSession = createSessionOwnership({
-        async getSession() { return { projectID: "project", location: { directory: "/other" } }; },
+test("non-global ownership matches the session directory and preserves missing-location behavior", async () => {
+    const sessions: Record<string, { projectID: string; location?: { directory?: string } }> = {
+        same: { projectID: "project", location: { directory: "/project/" } },
+        other: { projectID: "project", location: { directory: "/other" } },
+        subfolder: { projectID: "project", location: { directory: "/project/sub" } },
+        missingLocation: { projectID: "project" },
+        missingDirectory: { projectID: "project", location: {} },
+        emptyDirectory: { projectID: "project", location: { directory: "" } },
+        otherProject: { projectID: "other", location: { directory: "/project" } },
+    };
+    const root = createSessionOwnership({
+        async getSession(sessionID) { return sessions[sessionID]; },
         projectID: "project",
         directory: "/project",
         log() {},
     });
-    expect(await ownsSession("session")).toBe(true);
+    const subfolder = createSessionOwnership({
+        async getSession(sessionID) { return sessions[sessionID]; },
+        projectID: "project",
+        directory: "/project/sub",
+        log() {},
+    });
+    for (const sessionID of ["same", "missingLocation", "missingDirectory", "emptyDirectory"]) {
+        expect(await root(sessionID)).toBe(true);
+    }
+    for (const sessionID of ["other", "subfolder", "otherProject"]) {
+        expect(await root(sessionID)).toBe(false);
+    }
+    expect(await subfolder("subfolder")).toBe(true);
+    expect(await subfolder("same")).toBe(false);
+});
+
+test("non-global ownership resolves symlink aliases", async () => {
+    const temporaryDirectory = mkdtempSync(join(tmpdir(), "memento-ownership-"));
+    try {
+        const directory = join(temporaryDirectory, "project");
+        const alias = join(temporaryDirectory, "alias");
+        mkdirSync(directory);
+        symlinkSync(directory, alias, "dir");
+        const ownsSession = createSessionOwnership({
+            async getSession() { return { projectID: "project", location: { directory: alias } }; },
+            projectID: "project",
+            directory,
+            log() {},
+        });
+        expect(await ownsSession("alias")).toBe(true);
+    } finally {
+        rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+});
+
+test("child root resolution requires matching directories for every ancestor", async () => {
+    const sessions: Record<string, { projectID: string; parentID?: string; location: { directory: string } }> = {
+        root: { projectID: "project", location: { directory: "/project" } },
+        child: { projectID: "project", parentID: "root", location: { directory: "/project" } },
+        foreignChild: { projectID: "project", parentID: "root", location: { directory: "/other" } },
+        foreignRoot: { projectID: "project", location: { directory: "/other" } },
+        crossDirectoryChild: { projectID: "project", parentID: "foreignRoot", location: { directory: "/project" } },
+    };
+    const ownsSession = createSessionOwnership({
+        async getSession(sessionID) { return sessions[sessionID]; },
+        projectID: "project",
+        directory: "/project",
+        log() {},
+    });
+    expect(await ownsSession("child")).toBe(false);
+    expect(await ownsSession.root("child")).toBe("root");
+    expect(await ownsSession.root("foreignChild")).toBeUndefined();
+    expect(await ownsSession.root("crossDirectoryChild")).toBeUndefined();
 });

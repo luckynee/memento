@@ -31,12 +31,11 @@ export function createSessionOwnership(deps: {
         if (session.projectID !== deps.projectID) {
             return false;
         }
-        if (deps.projectID !== "global") {
-            return true;
-        }
         const directory = session.location?.directory;
-        return typeof directory === "string" && directory.length > 0
-            && normalizeDirectory(directory) === normalizeDirectory(deps.directory);
+        if (typeof directory !== "string" || directory.length === 0) {
+            return deps.projectID !== "global";
+        }
+        return normalizeDirectory(directory) === normalizeDirectory(deps.directory);
     };
 
     const lookupSession = async (sessionID: string): Promise<SessionOwnership | undefined> => {
