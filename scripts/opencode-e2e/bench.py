@@ -8,6 +8,7 @@ import shutil
 import signal
 import socket
 import statistics
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -646,6 +647,7 @@ def discard_first_turn(run_dir, config, daemon):
         remove_database_files(daemon.database_path())
         if config["memory_pool"]:
             copy_memory_pool(config["memory_pool"], daemon.database_path())
+            rewrite_memory_pool_project(daemon.database_path(), str((run_dir / "project").resolve()))
         daemon.start()
 
 
@@ -838,6 +840,68 @@ def copy_memory_pool(pool, database_path):
         sidecar = Path(str(source) + suffix)
         if sidecar.exists():
             shutil.copy2(sidecar, Path(str(database_path) + suffix))
+
+
+def rewrite_memory_pool_project(database_path, project):
+    connection = sqlite3.connect(database_path)
+    try:
+        original_count = connection.execute("SELECT COUNT(*) FROM segments").fetchone()[0]
+        placeholder_count_before = connection.execute(
+            "SELECT COUNT(*) FROM segments WHERE project = ?",
+            ("__e2e_pool_project__",),
+        ).fetchone()[0]
+        session_placeholder_count_before = connection.execute(
+            "SELECT COUNT(*) FROM sessions WHERE project = ?",
+            ("__e2e_pool_project__",),
+        ).fetchone()[0] if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'").fetchone() else 0
+        connection.execute("PRAGMA foreign_keys = ON")
+        tables = {
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        }
+        for table in ("segments", "sessions", "continuations"):
+            if table in tables:
+                columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+                if "project" in columns:
+                    connection.execute(f"UPDATE {table} SET project = ? WHERE project = ?", (project, "__e2e_pool_project__"))
+        connection.commit()
+        project_tables = {
+            table: {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+            for table in tables
+        }
+        mismatched = sum(
+            connection.execute(f"SELECT COUNT(*) FROM {table} WHERE project = ?", ("__e2e_pool_project__",)).fetchone()[0]
+            for table, columns in project_tables.items()
+            if "project" in columns and table != "segments_fts"
+        )
+        if mismatched:
+            raise HarnessError(f"memory pool project rewrite left {mismatched} rows at placeholder project")
+        fts_count = connection.execute(
+            "SELECT COUNT(*) FROM segments_fts WHERE segments_fts MATCH ?",
+            ('"clinic" AND "appointments"',),
+        ).fetchone()[0]
+        segment_count = connection.execute("SELECT COUNT(*) FROM segments").fetchone()[0]
+        if segment_count and not fts_count:
+            searchable_terms = connection.execute("SELECT COUNT(*) FROM segments_fts").fetchone()[0]
+            if searchable_terms and connection.execute("SELECT COUNT(*) FROM segments WHERE text LIKE '%clinic%' AND text LIKE '%appointment%'").fetchone()[0]:
+                raise HarnessError("memory pool FTS index does not return expected clinic appointment distractors")
+        project_count = connection.execute(
+            "SELECT COUNT(*) FROM segments WHERE project = ?",
+            (project,),
+        ).fetchone()[0]
+        if placeholder_count_before and project_count != original_count:
+            raise HarnessError(f"memory pool project rewrite assigned {project_count} of {segment_count} segments")
+        session_project_count = connection.execute(
+            "SELECT COUNT(*) FROM sessions WHERE project = ?",
+            (project,),
+        ).fetchone()[0] if "sessions" in tables else 0
+        if session_placeholder_count_before and session_project_count != session_placeholder_count_before:
+            raise HarnessError(f"memory pool project rewrite assigned {session_project_count} of {session_placeholder_count_before} sessions")
+    except sqlite3.Error as error:
+        connection.rollback()
+        raise HarnessError(f"rewriting memory pool project in {database_path} failed: {error}") from error
+    finally:
+        connection.close()
 
 
 def scratch_config_path(run_dir):
@@ -1279,6 +1343,7 @@ def command_run(args):
             daemon = Daemon(run_dir, meta["port"])
             if config["memory_pool"] and not daemon.database_path().exists():
                 copy_memory_pool(config["memory_pool"], daemon.database_path())
+                rewrite_memory_pool_project(daemon.database_path(), str((run_dir / "project").resolve()))
             daemon.start()
             if not meta.get("setup_done"):
                 setup_memento(run_dir, meta["port"])
