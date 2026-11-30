@@ -37,6 +37,8 @@ SWITCH_AT_DEFAULT = 180_000
 GROWTH_TURNS_BY_CELL = {"switch": 50, "long": 80}
 TURN_TIMEOUT_DEFAULT = 3600
 TURN_ATTEMPTS = 2
+USAGE_LIMIT_POLL_SECONDS = 600
+USAGE_LIMIT_MAX_WAIT_SECONDS = 8 * 3600
 RESUME_MESSAGE = "Your previous turn was interrupted. Continue the same task from where it stopped."
 REVIEW_EVERY = 4
 SMOKE_QUIZ_COUNT = 2
@@ -54,6 +56,8 @@ REPORT_METRICS = [
     ("turns", "turns"),
     ("failed_attempts", "failed turn attempts"),
     ("retried_turns", "turns that needed a retry"),
+    ("usage_limited_attempts", "attempts stopped by the usage limit"),
+    ("usage_limit_wait_s", "usage-limit wait (s)"),
     ("wall_s", "wall time (s)"),
     ("llm_wall_s", "LLM wall time (s)"),
     ("requests", "requests"),
@@ -394,10 +398,10 @@ def write_prompt_file(run_dir, stem, message):
     return prompt_path
 
 
-def execute_turn(run_dir, config, turn, index, attempt, model, session_id):
+def execute_turn(run_dir, config, turn, index, attempt, model, session_id, label):
     turn_dir = run_dir / "metrics" / "turns"
     turn_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{index:03d}-a{attempt}"
+    stem = f"{index:03d}-{label}"
     stdout_path = turn_dir / f"{stem}.jsonl"
     stderr_path = turn_dir / f"{stem}.err"
     prompt_path = write_prompt_file(run_dir, stem, turn["message"])
@@ -645,12 +649,43 @@ def discard_first_turn(run_dir, config, daemon):
         daemon.start()
 
 
+def attempt_hit_usage_limit(run_dir, record):
+    stdout_path = run_dir / record["stdout"]
+    texts = [path.read_text(encoding="utf-8", errors="replace") if path.exists() else "" for path in (stdout_path, stdout_path.with_suffix(".err"))]
+    lowered = "\n".join(texts).lower()
+    return "usage limit" in lowered or ("429" in lowered and ("usage" in lowered or "quota" in lowered))
+
+
 def run_turn_with_retries(run_dir, config, turn, index, model, session_id, turns_path, daemon):
-    record = None
-    for attempt in range(1, TURN_ATTEMPTS + 1):
-        attempt_turn = turn if attempt == 1 or session_id is None else resume_turn(turn)
-        record = execute_turn(run_dir, config, attempt_turn, index, attempt, model, session_id)
+    attempt = 1
+    usage_limit_hits = 0
+    usage_limit_wait_total = 0
+    needs_resume = False
+    while True:
+        attempt_turn = resume_turn(turn) if needs_resume and session_id else turn
+        label = f"a{attempt}" if usage_limit_hits == 0 else f"a{attempt}-u{usage_limit_hits}"
+        record = execute_turn(run_dir, config, attempt_turn, index, attempt, model, session_id, label)
         failed = record["exit_code"] != 0
+        if failed and attempt_hit_usage_limit(run_dir, record):
+            kill_leftover_processes(run_dir)
+            record["usage_limited"] = True
+            usage_limit_hits += 1
+            if usage_limit_wait_total + USAGE_LIMIT_POLL_SECONDS > USAGE_LIMIT_MAX_WAIT_SECONDS:
+                record["discarded"] = False
+                append_jsonl(turns_path, record)
+                print(f"[{run_dir.name}] turn {index} usage limit persisted past {USAGE_LIMIT_MAX_WAIT_SECONDS}s, giving up", file=sys.stderr)
+                return record
+            record["usage_limit_wait_s"] = USAGE_LIMIT_POLL_SECONDS
+            usage_limit_wait_total += USAGE_LIMIT_POLL_SECONDS
+            session_id = session_id or record["session_id"]
+            record["discarded"] = index == 0 and session_id is None
+            append_jsonl(turns_path, record)
+            print(f"[{run_dir.name}] turn {index} {turn['kind']} usage limit reached, waiting {USAGE_LIMIT_POLL_SECONDS}s before retrying the same turn ({usage_limit_wait_total}s waited)", file=sys.stderr)
+            time.sleep(USAGE_LIMIT_POLL_SECONDS)
+            if record["discarded"]:
+                discard_first_turn(run_dir, config, daemon)
+            needs_resume = True
+            continue
         retry_follows = failed and attempt < TURN_ATTEMPTS
         record["discarded"] = retry_follows and index == 0
         append_jsonl(turns_path, record)
@@ -658,10 +693,13 @@ def run_turn_with_retries(run_dir, config, turn, index, model, session_id, turns
         if not failed:
             return record
         kill_leftover_processes(run_dir)
-        if retry_follows and index == 0:
+        if not retry_follows:
+            return record
+        if index == 0:
             discard_first_turn(run_dir, config, daemon)
             session_id = None
-    return record
+        attempt += 1
+        needs_resume = True
 
 
 def drive(run_dir, config, scenario, daemon=None):
@@ -1116,6 +1154,8 @@ def collect_run(run_dir):
     meta = read_json(run_dir / "run.json", {})
     records = read_jsonl(run_dir / "metrics" / "turns.jsonl")
     successes = [record for record in records if record["exit_code"] == 0]
+    usage_limited = [record for record in records if record.get("usage_limited")]
+    attempts = [record for record in records if not record.get("usage_limited")]
     session_id = latest_session(successes)
     discarded_sessions = sorted({record["session_id"] for record in records if record.get("discarded") and record.get("session_id")})
     activity = read_jsonl(run_dir / "metrics" / "activity.jsonl")
@@ -1148,9 +1188,11 @@ def collect_run(run_dir):
         "first_after_events": after,
         "metrics": {
             "turns": len(successes),
-            "failed_attempts": len(records) - len(successes),
+            "failed_attempts": len(attempts) - len(successes),
             "retried_turns": sum(1 for record in successes if record["attempt"] > 1),
-            "wall_s": round(sum(record["wall_s"] for record in records), 1),
+            "usage_limited_attempts": len(usage_limited),
+            "usage_limit_wait_s": sum(record.get("usage_limit_wait_s", 0) for record in usage_limited),
+            "wall_s": round(sum(record["wall_s"] for record in attempts), 1),
             "llm_wall_s": round(sum(max(row["completed"] - row["created"], 0) for row in rows) / 1000, 1),
             "requests": len(rows),
             "input_total": sum(row["total_input"] for row in rows),
