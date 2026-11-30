@@ -633,7 +633,7 @@ fn activity_lines(path: &Path, now: i64) -> Vec<String> {
             messages.push_str(&format!("; +{} more", groups.len() - 3));
         }
         lines.push(format!(
-            "warn: opencode activity errors(24h)={} latest: {messages}",
+            "warn: opencode activity warnings(24h)={} latest: {messages}",
             errors.len()
         ));
     }
@@ -911,7 +911,7 @@ mod tests {
         assert_eq!(
             lines[1],
             format!(
-                "warn: opencode activity errors(24h)=2 latest: {} (x1); first (x1)",
+                "warn: opencode activity warnings(24h)=2 latest: {} (x1); first (x1)",
                 "x".repeat(300)
             )
         );
@@ -946,7 +946,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             activity_lines(&path, now)[1],
-            "warn: opencode activity errors(24h)=6 latest: first (x2); second (x2); third (x1); +1 more"
+            "warn: opencode activity warnings(24h)=6 latest: first (x2); second (x2); third (x1); +1 more"
         );
     }
 
