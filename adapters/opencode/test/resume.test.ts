@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { ActivityEntry } from "../src/activity-log";
 import { createCompactionTrigger } from "../src/compaction-trigger";
-import { createResumeController, shouldCompactOnResume } from "../src/resume";
+import { shouldCompactOnResume } from "../src/compaction-policy";
+import { createResumeController } from "../src/resume";
 
 test("resume decision requires a previous request, strictly more idle time, and enough context", () => {
     const input = { now: 120000, idleMinutes: 1, minContextTokens: 100, estimatedTokens: 100 };

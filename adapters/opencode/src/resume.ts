@@ -1,21 +1,10 @@
 import { recordActivity, type ActivitySink } from "./activity-log";
 import type { CompactionTrigger } from "./compaction-trigger";
+import { shouldCompactOnResume } from "./compaction-policy";
 import { partSize } from "./switch";
 
 type ResumeOptions = { idleMinutes: number; minContextTokens: number };
 type ResumeState = { lastRequestAt: number };
-
-export function shouldCompactOnResume(input: {
-    now: number;
-    lastRequestAt?: number;
-    idleMinutes: number;
-    estimatedTokens: number;
-    minContextTokens: number;
-}): boolean {
-    return typeof input.lastRequestAt === "number" && Number.isFinite(input.lastRequestAt)
-        && input.now - input.lastRequestAt > input.idleMinutes * 60000
-        && input.estimatedTokens >= input.minContextTokens;
-}
 
 function estimateContextTokens(messages: unknown[]): number {
     let size = 0;

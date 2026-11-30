@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Message } from "@opencode/ai";
 import { createSwitchController } from "../src/switch-controller";
 import { createCompactionTrigger } from "../src/compaction-trigger";
+import { chooseCompactionPolicy, planCompactionSummary } from "../src/compaction-policy";
 import type { ActivityEntry } from "../src/activity-log";
 import { buildDigestText, cloneMessage, dedupeCompactionSummary, renderCurrentTurn, renderRecentTail, rewriteForSwitch, sameModel, type ConversationMessage, type ModelRef, type SystemText } from "../src/switch";
 
@@ -23,6 +24,39 @@ const history = (): ConversationMessage[] => [
     message("a4", "assistant", "after"),
 ];
 const options = { tailUserTurns: 3, tailCharBudget: 40000, cloneMessage };
+
+describe("compaction policy", () => {
+    test("chooses native same-model, memento same-model, and cross-model sources and triggers", () => {
+        expect(chooseCompactionPolicy({ requestedByResume: false, currentModel: a, previousModel: a }))
+            .toEqual({ sameModel: true, trigger: "opencode", useMemento: false });
+        expect(chooseCompactionPolicy({ mode: "memento", requestedByResume: true, currentModel: a, previousModel: a }))
+            .toEqual({ sameModel: true, trigger: "resume", useMemento: true });
+        expect(chooseCompactionPolicy({ requestedByResume: false, currentModel: b, previousModel: a }))
+            .toEqual({ sameModel: false, trigger: "switch", useMemento: true });
+        expect(chooseCompactionPolicy({ mode: "native", requestedByResume: false, currentModel: a }))
+            .toEqual({ sameModel: true, trigger: "opencode", useMemento: false });
+    });
+
+    test("plans a digest-only cross-model summary and independently bounded ordered turns", () => {
+        const messages: ConversationMessage[] = [
+            message("older", "user", "older prompt"),
+            message("older-answer", "assistant", "older answer"),
+            message("current", "user", "current prompt"),
+            message("current-answer", "assistant", "current answer"),
+        ];
+        const crossModel = planCompactionSummary({
+            digest: "digest", messages, syntheticIDs: new Set(), sameModel: false, tailUserTurns: 1, tailCharBudget: 512,
+        });
+        expect(crossModel).toBe(buildDigestText("digest"));
+        const sameModelSummary = planCompactionSummary({
+            digest: "digest", messages, syntheticIDs: new Set(), sameModel: true, tailUserTurns: 1, tailCharBudget: 512,
+        });
+        expect(sameModelSummary.indexOf("<memento-recent-turns>")).toBeLessThan(sameModelSummary.indexOf("<memento-current-turn>"));
+        expect(sameModelSummary).toContain("[user] older prompt");
+        expect(sameModelSummary).toContain("[user] current prompt");
+        expect(sameModelSummary.match(/<memento-(?:recent|current)-turns?>/g)).not.toBeNull();
+    });
+});
 
 describe("snapshot rewriting", () => {
     test("frames and neutralizes digest text byte-stably", () => {

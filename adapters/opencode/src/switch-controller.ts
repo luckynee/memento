@@ -1,7 +1,8 @@
 import { recordActivity, type ActivitySink } from "./activity-log";
 import type { MementoClient } from "./client";
 import type { CompactionTrigger } from "./compaction-trigger";
-import { buildDigestText, cloneMessage, dedupeCompactionSummary, isUserTurn, partSize, renderCurrentTurn, renderRecentTail, rewriteForSwitch, sameModel, type ConversationMessage, type ModelRef, type SwitchSnapshot, type SwitchState, type SystemText } from "./switch";
+import { chooseCompactionPolicy, planCompactionSummary } from "./compaction-policy";
+import { cloneMessage, dedupeCompactionSummary, partSize, rewriteForSwitch, sameModel, type ConversationMessage, type ModelRef, type SwitchSnapshot, type SwitchState, type SystemText } from "./switch";
 
 const SNAPSHOT_CACHE_TTL_MS = 300000;
 
@@ -123,9 +124,13 @@ export function createSwitchController(deps: {
                 throw new Error(`Failed to load context for compaction of session ${event.sessionID}`, { cause: error });
             }
             const previous = state.lastModel ?? historyModel(context) ?? state.origin;
-            const sameModelCompaction = !previous || sameModel(event.model, previous);
-            const trigger = resumeRequested ? "resume" : sameModelCompaction ? "opencode" : "switch";
-            if (sameModelCompaction && deps.compactionMode !== "memento") {
+            const policy = chooseCompactionPolicy({
+                mode: deps.compactionMode,
+                requestedByResume: resumeRequested,
+                currentModel: event.model,
+                previousModel: previous,
+            });
+            if (!policy.useMemento) {
                 return;
             }
             await deps.flush(event.sessionID);
@@ -144,28 +149,22 @@ export function createSwitchController(deps: {
                 }
                 return [message.id];
             }));
-            let lastUserIndex = messages.length;
-            for (let index = messages.length - 1; index >= 0; index--) {
-                if (isUserTurn(messages[index], syntheticIDs)) {
-                    lastUserIndex = index;
-                    break;
-                }
-            }
-            const tail = sameModelCompaction ? renderRecentTail(messages.slice(0, lastUserIndex), {
+            const summary = planCompactionSummary({
+                digest: digest.text,
+                messages,
+                syntheticIDs,
+                sameModel: policy.sameModel,
                 tailUserTurns: deps.tailUserTurns,
                 tailCharBudget: deps.compactionTailCharBudget,
-                syntheticIDs,
-            }) : "";
-            const currentTurn = sameModelCompaction ? renderCurrentTurn(messages.slice(lastUserIndex), deps.compactionTailCharBudget, syntheticIDs) : "";
-            const summary = [buildDigestText(digest.text), tail, currentTurn].filter(Boolean).join("\n\n");
+            });
             await persist(event.sessionID, {
                 ...state,
                 origin: state.origin ?? previous ?? model,
                 lastModel: model,
                 snapshots: { ...state.snapshots, [modelKey]: { cutMessageID: null, digest: digest.text, compacted: true } },
             });
-            event.result = { summary, metadata: sameModelCompaction ? { source: "memento", mode: "same-model", trigger } : { source: "memento", trigger } };
-            recordActivity(deps.activity, { level: "info", event: "compaction", session: event.sessionID, project: deps.project, detail: { mode: sameModelCompaction ? "same-model" : "switch", trigger, model: modelKey, chars: summary.length, durationMs: Date.now() - started } });
+            event.result = { summary, metadata: policy.sameModel ? { source: "memento", mode: "same-model", trigger: policy.trigger } : { source: "memento", trigger: policy.trigger } };
+            recordActivity(deps.activity, { level: "info", event: "compaction", session: event.sessionID, project: deps.project, detail: { mode: policy.sameModel ? "same-model" : "switch", trigger: policy.trigger, model: modelKey, chars: summary.length, durationMs: Date.now() - started } });
         });
     }
 
