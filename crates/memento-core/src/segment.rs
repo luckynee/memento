@@ -218,9 +218,29 @@ fn is_recall_framing(text: &str) -> bool {
         "do you remember",
         "check memory",
         "check your memory",
+        "memory_search",
+        "memory_digest",
+        "memory_continue",
+        "memento search",
+        "memento digest",
+        "search memory",
+        "search your memory",
+        "look up in memory",
+        "look up in your memory",
+        "recall what",
+        "remind me",
     ]
     .iter()
     .any(|phrase| text.contains(phrase))
+}
+
+fn inside_embedded_question(sentence: &str, phrase: &str) -> bool {
+    let Some(position) = sentence.find(phrase) else {
+        return false;
+    };
+    sentence[..position]
+        .split(|character: char| !character.is_alphanumeric() && character != '\'')
+        .any(|word| matches!(word, "what" | "which" | "whether" | "how" | "why" | "if"))
 }
 
 fn detect_user_kind(text: &str) -> Option<Kind> {
@@ -268,21 +288,21 @@ fn detect_user_kind(text: &str) -> Option<Kind> {
             }
             continue;
         }
-        if decision_prefixes
-            .iter()
-            .any(|prefix| sentence.contains(prefix))
-            || [
-                "record these decisions",
-                "record this decision",
-                "record these agreed decisions",
-                "record this agreed decision",
-                "record these project decisions",
-                "record this project decision",
-                "record these agreed project decisions",
-                "record this agreed project decision",
-            ]
-            .iter()
-            .any(|phrase| sentence.contains(phrase))
+        if decision_prefixes.iter().any(|prefix| {
+            sentence.contains(prefix)
+                && !(prefix.starts_with("we ") && inside_embedded_question(sentence, prefix))
+        }) || [
+            "record these decisions",
+            "record this decision",
+            "record these agreed decisions",
+            "record this agreed decision",
+            "record these project decisions",
+            "record this project decision",
+            "record these agreed project decisions",
+            "record this agreed project decision",
+        ]
+        .iter()
+        .any(|phrase| sentence.contains(phrase))
             || sentence.starts_with("decision for the record:")
             || sentence.starts_with("decision correction:")
         {
@@ -1066,6 +1086,39 @@ mod tests {
             run(vec![unsupported_hint], &SegmentPolicy::default()).segments[0].kind,
             Kind::UserRequest
         );
+    }
+
+    #[test]
+    fn memory_lookup_instructions_and_embedded_questions_are_not_decisions() {
+        for text in [
+            "First call memory_search to find what retry limit we decided for payment webhooks and state it. Then create src/webhook.py",
+            "Run memento search for the queue we decided on",
+            "Please search your memory for the database we chose",
+            "Look up in memory the cache we agreed on",
+            "Recall what we agreed about retries",
+            "Remind me which option we chose",
+            "Tell me which option we chose",
+            "Check whether we agreed on a limit",
+            "Find what retry limit we decided",
+            "Tell me why we chose SQLite",
+            "Explain how we agreed on the schema",
+        ] {
+            let outcome = run(vec![item(Role::User, text)], &SegmentPolicy::default());
+            assert_ne!(outcome.segments[0].kind, Kind::Decision, "{text}");
+        }
+    }
+
+    #[test]
+    fn plain_decision_statements_stay_decisions() {
+        for text in [
+            "We decided to use SQLite because it is simple.",
+            "Record these project decisions: use SQLite, retry 5 times.",
+            "Given the load, we chose Postgres.",
+            "Okay. We agreed on five retries.",
+        ] {
+            let outcome = run(vec![item(Role::User, text)], &SegmentPolicy::default());
+            assert_eq!(outcome.segments[0].kind, Kind::Decision, "{text}");
+        }
     }
 
     #[test]
