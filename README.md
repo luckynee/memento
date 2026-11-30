@@ -28,9 +28,11 @@ memento setup
 memento doctor
 ```
 
-The installer may offer setup automatically. New setups use local SQLite by default; Docker is optional. See the [user guide](docs/GUIDE.md) for requirements, Cargo installation, and upgrades.
+The installer may offer setup automatically. SQLite is the only storage backend, whether the daemon runs natively or in Docker. See the [user guide](docs/GUIDE.md) for requirements and installation, or [migrate an older Qdrant setup](docs/GUIDE.md#moving-legacy-qdrant-data-to-sqlite).
 
 ## Supported agents
+
+OpenCode is the flagship adapter and the main focus of new context-management work. Claude Code, Codex, and agy are maintained for baseline memory and handoff, with their existing features retained. Contributions that bring deeper integrations to other harnesses are welcome where their APIs support them; feature parity is not promised.
 
 | Agent | What it gets |
 | --- | --- |

@@ -1,6 +1,6 @@
 # memento
 
-Session-continuation memory for coding-agent harnesses (OpenCode, Claude Code, Codex, agy). A Rust daemon (`mementod`) stores filtered session segments with hybrid search, in Qdrant (Docker mode) or SQLite (native mode, started on demand); the `memento` CLI, `memento-mcp`, and per-harness adapters ingest sessions and inject digests.
+Session-continuation memory for coding-agent harnesses (OpenCode, Claude Code, Codex, agy). A Rust daemon (`mementod`) stores filtered session segments in SQLite with hybrid search; the `memento` CLI, `memento-mcp`, and per-harness adapters ingest sessions and inject digests.
 
 ## Read first
 
@@ -11,13 +11,19 @@ Session-continuation memory for coding-agent harnesses (OpenCode, Claude Code, C
 ## Layout
 
 - `crates/memento-core`: wire protocol, segmentation, lineage, rerank, digest rendering (shared by everything).
-- `crates/mementod`: HTTP daemon, Qdrant and SQLite stores, Candle embedder (fastembed Snowflake Arctic Embed S), Qdrant-to-SQLite `migrate`.
+- `crates/mementod`: HTTP daemon, SQLite store, Candle embedder (fastembed Snowflake Arctic Embed S).
 - `crates/memento-cli`: `memento` CLI (setup, hooks, importers, daemon management, update, doctor).
 - `crates/memento-mcp`: stdio MCP server exposing memory tools.
 - `adapters/opencode`: OpenCode V2 plugin (Bun, TypeScript).
 - `adapters/claude-code`, `adapters/codex`, `adapters/agy`: native plugin bundles.
 - `skills/`: canonical skills; adapter copies are generated.
 - `deploy/`: Docker image and compose files. `install.sh`: release installer.
+
+## Adapter maintenance
+
+- OpenCode is the flagship adapter and the primary target for new context-management features.
+- Claude Code, Codex, and agy are maintained for baseline memory, transcript import, and handoff. Preserve their existing capabilities. Contributions that deepen these integrations are welcome when supported by verified harness APIs; feature parity with OpenCode is not a maintainer commitment.
+- Keep native events, transcript normalization, and context injection in the adapters. Put reusable memory selection and orchestration in `mementod` and pure memory-domain logic in `memento-core`.
 
 ## Checks
 
@@ -31,14 +37,6 @@ cd adapters/opencode && bun test && bun run typecheck
 scripts/sync-adapter-skills.sh --check
 ```
 
-Live Qdrant tests are gated on `MEMENTO_TEST_QDRANT_URL`. Run them against a throwaway container only:
-
-```sh
-docker run -d --rm --name memento-test-qdrant -p 16334:6334 qdrant/qdrant:v1.20.2
-MEMENTO_TEST_QDRANT_URL=http://127.0.0.1:16334 cargo test -p mementod
-docker stop memento-test-qdrant
-```
-
 ## Conventions
 
 - Four-space indentation, no tabs. No code comments; use descriptive names and put explanations in commit messages.
@@ -47,7 +45,7 @@ docker stop memento-test-qdrant
 - Changes to `memento-core` protocol types affect the daemon, CLI, MCP server, and every adapter; keep them backward compatible.
 - Digest output must stay byte-stable for identical stored data (prompt caching depends on it).
 - Never change `POINT_NAMESPACE` in `crates/memento-core/src/ids.rs`; it changes every stored point id.
-- Never commit secrets, model caches, Qdrant storage, or `.opencode/` (local, per-developer OpenCode settings).
+- Never commit secrets, model caches, memory databases, or `.opencode/` (local, per-developer OpenCode settings).
 
 ## Safety when testing
 
