@@ -3,6 +3,7 @@ import { Plugin } from "@opencode/plugin";
 import { createActivityLog, recordActivity } from "./activity-log";
 import { MementoClient } from "./client";
 import { createContinueCommand, createHandoffCommand } from "./commands";
+import { createCompactionTrigger } from "./compaction-trigger";
 import { createIngestor } from "./ingest";
 import { injectMemoryHint } from "./memory-hint";
 import { resolveOptions } from "./options";
@@ -122,6 +123,7 @@ export default Plugin.define({
             activity,
             log,
         });
+        const compactionTrigger = createCompactionTrigger(Date.now);
         const switchController = createSwitchController({
             client,
             storage: ctx.storage,
@@ -132,6 +134,7 @@ export default Plugin.define({
             activity,
             digestBudget: options.digestBudget,
             compactionMode: options.compaction,
+            compactionTrigger,
             tailUserTurns: options.tailUserTurns,
             tailCharBudget: options.tailCharBudget,
             log,
@@ -141,6 +144,7 @@ export default Plugin.define({
             storage: ctx.storage,
             loadContext: (sessionID) => ctx.session.context({ sessionID }),
             compact: (input) => ctx.session.compact(input),
+            compactionTrigger,
             now: Date.now,
             project,
             activity,

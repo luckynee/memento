@@ -1,5 +1,6 @@
 import { recordActivity, type ActivitySink } from "./activity-log";
 import type { MementoClient } from "./client";
+import type { CompactionTrigger } from "./compaction-trigger";
 import { buildDigestText, cloneMessage, dedupeCompactionSummary, isUserTurn, partSize, renderCurrentTurn, renderRecentTail, rewriteForSwitch, sameModel, type ConversationMessage, type ModelRef, type SwitchSnapshot, type SwitchState, type SystemText } from "./switch";
 
 const SNAPSHOT_CACHE_TTL_MS = 300000;
@@ -19,6 +20,7 @@ export function createSwitchController(deps: {
     activity?: ActivitySink;
     digestBudget: number;
     compactionMode?: "native" | "memento";
+    compactionTrigger?: CompactionTrigger;
     tailUserTurns: number;
     tailCharBudget: number;
     now?(): number;
@@ -109,6 +111,7 @@ export function createSwitchController(deps: {
     }
 
     function onCompaction(event: { sessionID: string; model: ModelRef; messages?: ReadonlyArray<ConversationMessage>; result?: { summary: string; metadata?: Record<string, unknown> } }): Promise<void> {
+        const resumeRequested = deps.compactionTrigger?.consume(event.sessionID) ?? false;
         return serialize(event.sessionID, async () => {
             const started = Date.now();
             const state = await load(event.sessionID);
@@ -120,6 +123,7 @@ export function createSwitchController(deps: {
             }
             const previous = state.lastModel ?? historyModel(context) ?? state.origin;
             const sameModelCompaction = !previous || sameModel(event.model, previous);
+            const trigger = resumeRequested ? "resume" : sameModelCompaction ? "opencode" : "switch";
             if (sameModelCompaction && deps.compactionMode !== "memento") {
                 return;
             }
@@ -159,8 +163,8 @@ export function createSwitchController(deps: {
                 lastModel: model,
                 snapshots: { ...state.snapshots, [modelKey]: { cutMessageID: null, digest: digest.text, compacted: true } },
             });
-            event.result = { summary, metadata: sameModelCompaction ? { source: "memento", mode: "same-model" } : { source: "memento" } };
-            recordActivity(deps.activity, { level: "info", event: "compaction", session: event.sessionID, project: deps.project, detail: { mode: sameModelCompaction ? "same-model" : "switch", model: modelKey, chars: summary.length, durationMs: Date.now() - started } });
+            event.result = { summary, metadata: sameModelCompaction ? { source: "memento", mode: "same-model", trigger } : { source: "memento", trigger } };
+            recordActivity(deps.activity, { level: "info", event: "compaction", session: event.sessionID, project: deps.project, detail: { mode: sameModelCompaction ? "same-model" : "switch", trigger, model: modelKey, chars: summary.length, durationMs: Date.now() - started } });
         });
     }
 

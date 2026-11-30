@@ -1,4 +1,5 @@
 import { recordActivity, type ActivitySink } from "./activity-log";
+import type { CompactionTrigger } from "./compaction-trigger";
 import { partSize } from "./switch";
 
 type ResumeOptions = { idleMinutes: number; minContextTokens: number };
@@ -85,6 +86,7 @@ export function createResumeController(deps: {
     storage: { get(key: string): Promise<unknown>; set(key: string, value: ResumeState): Promise<unknown> };
     loadContext(sessionID: string): Promise<unknown[]>;
     compact(input: { sessionID: string; delivery: "steer" }): Promise<unknown>;
+    compactionTrigger?: CompactionTrigger;
     now(): number;
     project?: string;
     activity?: ActivitySink;
@@ -135,7 +137,13 @@ export function createResumeController(deps: {
                 return;
             }
             deps.log(`resume compaction for ${sessionID} after ${Math.floor((now - lastRequestAt!) / 60000)} min idle, ~${Math.round(estimatedTokens)} tokens (source: ${source})`);
-            await deps.compact({ sessionID, delivery: "steer" });
+            const clearMarker = deps.compactionTrigger?.mark(sessionID);
+            try {
+                await deps.compact({ sessionID, delivery: "steer" });
+            } catch (error) {
+                clearMarker?.();
+                throw new Error(`Failed to request resume compaction for session ${sessionID}`, { cause: error });
+            }
             recordActivity(deps.activity, { level: "info", event: "resume", session: sessionID, project: deps.project, detail: { idleMinutes: (now - lastRequestAt!) / 60000, estimatedTokens, source } });
             await persist(sessionID, now);
         });
@@ -146,6 +154,7 @@ export function createResumeController(deps: {
             await chains.get(sessionID);
         }
         states.delete(sessionID);
+        deps.compactionTrigger?.clear(sessionID);
     }
 
     return { onContext, onPrompt, forget };

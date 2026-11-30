@@ -31,9 +31,9 @@ export type ActivityLogOptions = {
 const detailFields = new Set([
     "count", "items", "segments", "skipped", "bytes", "chars", "durationMs",
     "idleMinutes", "estimatedTokens", "model", "fromModel", "toModel", "mode",
-    "source", "reason", "outcome", "errorClass", "success", "claimed", "reused",
+    "source", "trigger", "reason", "outcome", "errorClass", "success", "claimed", "reused",
 ]);
-const stringDetailFields = new Set(["model", "fromModel", "toModel", "mode", "source", "reason", "outcome", "errorClass"]);
+const stringDetailFields = new Set(["model", "fromModel", "toModel", "mode", "source", "trigger", "reason", "outcome", "errorClass"]);
 const safeIdentifier = /^[\w./:@+-]{1,200}$/;
 
 function safeString(value: string): string | undefined {

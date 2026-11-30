@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Message } from "@opencode/ai";
 import { createSwitchController } from "../src/switch-controller";
+import { createCompactionTrigger } from "../src/compaction-trigger";
 import type { ActivityEntry } from "../src/activity-log";
 import { buildDigestText, cloneMessage, dedupeCompactionSummary, renderCurrentTurn, renderRecentTail, rewriteForSwitch, sameModel, type ConversationMessage, type ModelRef, type SystemText } from "../src/switch";
 
@@ -309,18 +310,20 @@ describe("switch controller", () => {
         let context: unknown[] = [];
         let calls = 0;
         let currentTime = 1000;
+        const compactionTrigger = createCompactionTrigger(() => currentTime);
         const controller = createSwitchController({
             client: { async digest() { order.push("digest"); calls++; if (failFirst && calls === 1) { throw new Error("offline"); } return { text: `digest-${calls}`, segments: 1 }; } },
             storage: { async get(key) { return values.get(key); }, async set(key, value) { values.set(key, value); } },
             async flush() { order.push("flush"); if (failFlush) { throw new Error("flush failed"); } await Promise.resolve(); order.push("flushed"); },
             async loadContext() { return context; },
             harness: "opencode", project: "p", digestBudget: 100, compactionMode, tailUserTurns: 3, tailCharBudget: 40000,
+            compactionTrigger,
             activity: { record(entry) { activity.push(entry); } },
             now: () => currentTime,
             log(_message, error) { errors.push(error); },
         });
         const event = (model: ModelRef) => ({ sessionID: "s", model, system: system(), messages: history() });
-        return { controller, values, errors, activity, order, event, calls: () => calls, setContext(messages: unknown[]) { context = messages; }, setTime(value: number) { currentTime = value; } };
+        return { controller, compactionTrigger, values, errors, activity, order, event, calls: () => calls, setContext(messages: unknown[]) { context = messages; }, setTime(value: number) { currentTime = value; } };
     }
 
     test("detects a fork's first switch from the most recent assistant model", async () => {
@@ -518,8 +521,8 @@ describe("switch controller", () => {
             sessionID: "s", model: b,
         };
         await fake.controller.onCompaction(event);
-        expect(event.result).toEqual({ summary: buildDigestText("digest-1"), metadata: { source: "memento" } });
-        expect(fake.activity).toEqual([{ level: "info", event: "compaction", session: "s", project: "p", detail: { mode: "switch", model: "p/b", chars: event.result!.summary.length, durationMs: expect.any(Number) } }]);
+        expect(event.result).toEqual({ summary: buildDigestText("digest-1"), metadata: { source: "memento", trigger: "switch" } });
+        expect(fake.activity).toEqual([{ level: "info", event: "compaction", session: "s", project: "p", detail: { mode: "switch", trigger: "switch", model: "p/b", chars: event.result!.summary.length, durationMs: expect.any(Number) } }]);
         expect(fake.order).toEqual(["flush", "flushed", "digest"]);
         expect(fake.values.get("memento/switch/s")).toEqual({
             origin: a,
@@ -558,9 +561,9 @@ describe("switch controller", () => {
         await fake.controller.onCompaction(event);
         expect(event.result).toEqual({
             summary: buildDigestText("digest-1") + "\n\n" + renderRecentTail(event.messages.slice(0, 8), options) + "\n\n" + renderCurrentTurn(event.messages.slice(8), options.tailCharBudget),
-            metadata: { source: "memento", mode: "same-model" },
+            metadata: { source: "memento", mode: "same-model", trigger: "opencode" },
         });
-        expect(fake.activity).toEqual([{ level: "info", event: "compaction", session: "s", project: "p", detail: { mode: "same-model", model: "p/a", chars: event.result!.summary.length, durationMs: expect.any(Number) } }]);
+        expect(fake.activity).toEqual([{ level: "info", event: "compaction", session: "s", project: "p", detail: { mode: "same-model", trigger: "opencode", model: "p/a", chars: event.result!.summary.length, durationMs: expect.any(Number) } }]);
         expect(event.result!.summary).toContain("[user] three");
         expect(event.result!.summary).toContain("[user] four");
         expect(event.result!.summary).toContain("[assistant] after");
@@ -605,8 +608,38 @@ describe("switch controller", () => {
                 sessionID: "s", model: b, messages: history(),
             };
             await fake.controller.onCompaction(event);
-            expect(event.result).toEqual({ summary: buildDigestText("digest-1"), metadata: { source: "memento" } });
+            expect(event.result).toEqual({ summary: buildDigestText("digest-1"), metadata: { source: "memento", trigger: "switch" } });
         }
+    });
+
+    test("resume markers take precedence over switches and are consumed once per session", async () => {
+        const fake = setup(false, "memento");
+        fake.setContext([{ type: "assistant", model: a }]);
+        fake.compactionTrigger.mark("s");
+        const other: { sessionID: string; model: ModelRef; result?: { summary: string; metadata?: Record<string, unknown> } } = { sessionID: "other", model: a };
+        await fake.controller.onCompaction(other);
+        expect(other.result?.metadata?.trigger).toBe("opencode");
+        const first: { sessionID: string; model: ModelRef; result?: { summary: string; metadata?: Record<string, unknown> } } = { sessionID: "s", model: b };
+        await fake.controller.onCompaction(first);
+        expect(first.result?.metadata).toEqual({ source: "memento", trigger: "resume" });
+        expect(fake.activity.at(-1)?.detail?.trigger).toBe("resume");
+        const second: typeof first = { sessionID: "s", model: b };
+        await fake.controller.onCompaction(second);
+        expect(second.result?.metadata).toEqual({ source: "memento", mode: "same-model", trigger: "opencode" });
+    });
+
+    test("resume markers expire strictly after 60 seconds", async () => {
+        const fake = setup(false, "memento");
+        fake.compactionTrigger.mark("s");
+        fake.setTime(61000);
+        const valid: { sessionID: string; model: ModelRef; result?: { summary: string; metadata?: Record<string, unknown> } } = { sessionID: "s", model: a };
+        await fake.controller.onCompaction(valid);
+        expect(valid.result?.metadata?.trigger).toBe("resume");
+        fake.compactionTrigger.mark("s");
+        fake.setTime(121001);
+        const stale: typeof valid = { sessionID: "s", model: a };
+        await fake.controller.onCompaction(stale);
+        expect(stale.result?.metadata?.trigger).toBe("opencode");
     });
 
     test("overflow compaction preserves the dropped current prompt and prior turns", async () => {

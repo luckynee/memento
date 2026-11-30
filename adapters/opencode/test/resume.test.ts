@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ActivityEntry } from "../src/activity-log";
+import { createCompactionTrigger } from "../src/compaction-trigger";
 import { createResumeController, shouldCompactOnResume } from "../src/resume";
 
 test("resume decision requires a previous request, strictly more idle time, and enough context", () => {
@@ -170,4 +171,52 @@ test("resume controller logs and swallows storage, context, and compaction error
         expect(errors).toHaveLength(1);
         expect(String(errors[0])).toContain(failing);
     }
+});
+
+test("resume requests mark before compact and clear the marker on failure", async () => {
+    let now = 100000;
+    let fail = false;
+    const compactionTrigger = createCompactionTrigger(() => now);
+    const controller = createResumeController({
+        options: { idleMinutes: 1, minContextTokens: 1 },
+        storage: {
+            async get() { return { lastRequestAt: 0 }; },
+            async set() {},
+        },
+        async loadContext() { return [{ type: "user", text: "1234" }]; },
+        async compact({ sessionID }) {
+            expect(compactionTrigger.consume(sessionID)).toBe(true);
+            compactionTrigger.mark(sessionID);
+            if (fail) {
+                throw new Error("offline");
+            }
+        },
+        compactionTrigger,
+        now: () => now,
+        log() {},
+    });
+    await controller.onPrompt("s");
+    expect(compactionTrigger.consume("s")).toBe(true);
+    now = 200001;
+    fail = true;
+    await controller.onPrompt("s");
+    expect(compactionTrigger.consume("s")).toBe(true);
+});
+
+test("a failed resume request clears its own marker", async () => {
+    const compactionTrigger = createCompactionTrigger(() => 100000);
+    const controller = createResumeController({
+        options: { idleMinutes: 1, minContextTokens: 1 },
+        storage: {
+            async get() { return { lastRequestAt: 0 }; },
+            async set() {},
+        },
+        async loadContext() { return [{ type: "user", text: "1234" }]; },
+        async compact() { throw new Error("offline"); },
+        compactionTrigger,
+        now: () => 100000,
+        log() {},
+    });
+    await controller.onPrompt("s");
+    expect(compactionTrigger.consume("s")).toBe(false);
 });
