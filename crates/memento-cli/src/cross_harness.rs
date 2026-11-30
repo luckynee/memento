@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
 use clap::{Args, ValueEnum};
+use memento_core::echo::is_recall_echo;
 use memento_core::lineage::SessionKey;
 use memento_core::protocol::{
     ClaimRequest, ClaimResponse, ContinuationRecord, ContinuationRequest, DigestResponse,
@@ -1332,28 +1333,60 @@ fn turn_end(items: &[IngestItem], start: usize) -> usize {
         .map_or(items.len(), |index| start + 1 + index)
 }
 
-fn mark_assistant_recalled(items: &mut [IngestItem]) {
+fn mark_assistant_recalled(items: &mut [IngestItem], reference: Option<&str>) {
     for item in items {
-        if item.role == Role::Assistant {
+        if item.role == Role::Assistant
+            && reference.is_none_or(|recalled| is_recall_echo(&item.text, recalled))
+        {
             item.recalled = true;
         }
     }
+}
+
+fn is_injected_memory_text(text: &str) -> bool {
+    let lowered = text.to_ascii_lowercase();
+    lowered.contains("<memento-digest") || lowered.contains("<memento-continuation")
+}
+
+fn recalled_reference(items: &[IngestItem]) -> Option<String> {
+    let mut parts = Vec::new();
+    let mut unanswered_calls = false;
+    for item in items {
+        if let Some(tool) = &item.tool {
+            if is_recall_call(tool) {
+                match tool.output.as_deref() {
+                    Some(output) if !output.trim().is_empty() => parts.push(output),
+                    _ => unanswered_calls = true,
+                }
+            }
+        } else if is_injected_memory_text(&item.text) {
+            parts.push(&item.text);
+        }
+    }
+    if unanswered_calls {
+        parts.extend(
+            items
+                .iter()
+                .filter_map(|item| item.tool.as_ref())
+                .filter(|tool| tool.name == "agy_result")
+                .filter_map(|tool| tool.output.as_deref()),
+        );
+    }
+    let joined = parts.join("\n");
+    (!joined.trim().is_empty()).then_some(joined)
 }
 
 fn mark_recalled_items(items: &mut [IngestItem]) {
     let mut start = 0;
     while start < items.len() {
         let end = turn_end(items, start);
-        let recalled = items[start..end].iter().any(|item| {
-            item.tool.as_ref().is_some_and(is_recall_call)
-                || item.text.to_ascii_lowercase().contains("<memento-digest")
-                || item
-                    .text
-                    .to_ascii_lowercase()
-                    .contains("<memento-continuation")
+        let turn = &items[start..end];
+        let recalled = turn.iter().any(|item| {
+            item.tool.as_ref().is_some_and(is_recall_call) || is_injected_memory_text(&item.text)
         });
         if recalled {
-            mark_assistant_recalled(&mut items[start..end]);
+            let reference = recalled_reference(turn);
+            mark_assistant_recalled(&mut items[start..end], reference.as_deref());
         }
         start = end;
     }
@@ -1366,12 +1399,12 @@ fn injection_marker(state: &Path, harness: &str, session: &str) -> PathBuf {
         .join(pending.file_name().unwrap_or_default())
 }
 
-fn record_injection(state: &Path, harness: &str, session: &str) {
+fn record_injection(state: &Path, harness: &str, session: &str, injected_text: &str) {
     let marker = injection_marker(state, harness, session);
     if let Some(parent) = marker.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let _ = fs::write(&marker, b"");
+    let _ = fs::write(&marker, injected_text.as_bytes());
 }
 
 fn apply_injection_marker(state: &Path, harness: &str, session: &str, items: &mut [IngestItem]) {
@@ -1386,7 +1419,10 @@ fn apply_injection_marker(state: &Path, harness: &str, session: &str, items: &mu
         return;
     };
     let end = turn_end(items, first);
-    mark_assistant_recalled(&mut items[first..end]);
+    let reference = fs::read_to_string(&marker)
+        .ok()
+        .filter(|text| !text.trim().is_empty());
+    mark_assistant_recalled(&mut items[first..end], reference.as_deref());
     let _ = fs::remove_file(marker);
 }
 
@@ -2560,7 +2596,14 @@ fn handle_hook(
                     .as_deref()
                     .ok_or_else(|| CliError::other("claimed continuation has no digest"))?;
                 let output = continuation_output(parent_harness, &project, parent, digest);
-                record_injection(state, harness.name(), &input.session_id);
+                record_injection(
+                    state,
+                    harness.name(),
+                    &input.session_id,
+                    output["hookSpecificOutput"]["additionalContext"]
+                        .as_str()
+                        .unwrap_or_default(),
+                );
                 if matches!(harness, Harness::Agy) {
                     return Ok(Some(
                         json!({"injectSteps":[{"systemMessage":{"systemMessage":output["hookSpecificOutput"]["additionalContext"]}}]}),
@@ -2605,13 +2648,21 @@ fn handle_hook(
                         ],
                     )?;
                     let digest: DigestResponse = parse_response(&body)?;
-                    record_injection(state, harness.name(), &input.session_id);
-                    return Ok(Some(continuation_output(
+                    let output = continuation_output(
                         &parent.harness,
                         &project,
                         &parent.session,
                         &digest.text,
-                    )));
+                    );
+                    record_injection(
+                        state,
+                        harness.name(),
+                        &input.session_id,
+                        output["hookSpecificOutput"]["additionalContext"]
+                            .as_str()
+                            .unwrap_or_default(),
+                    );
+                    return Ok(Some(output));
                 }
             }
             Ok(if matches!(harness, Harness::Agy) {
@@ -5445,7 +5496,7 @@ mod tests {
     #[test]
     fn injection_marker_flags_first_turn_once() {
         let state = tempfile::tempdir().unwrap();
-        record_injection(state.path(), "claude-code", "s1");
+        record_injection(state.path(), "claude-code", "s1", "");
         let mut items = vec![
             recall_item("m", Role::User, "meta", true, None),
             recall_item("u1", Role::User, "first", false, None),
@@ -5462,5 +5513,83 @@ mod tests {
         ];
         apply_injection_marker(state.path(), "claude-code", "s1", &mut later);
         assert!(later.iter().all(|item| !item.recalled));
+    }
+
+    const DIGEST_FACTS: &str = "The storage backend is SQLite for native mode and Qdrant for docker mode. Embedding model snowflake arctic embed small with migration from qdrant to sqlite.";
+    const ECHO_NOTE: &str = "Remember we decided the storage backend is SQLite in native mode and Qdrant in docker mode, with embedding model snowflake arctic embed small.";
+    const NEW_WORK_NOTE: &str = "Implemented the echo tokenizer in crates memento core and added fixture tests for the parity suite across rust and typescript, storage backend unchanged.";
+
+    fn recall_turn(output: Option<&str>) -> Vec<IngestItem> {
+        let mut tool = recall_item(
+            "t1",
+            Role::Tool,
+            "",
+            false,
+            Some("mcp__memento__memory_search"),
+        );
+        tool.tool.as_mut().unwrap().output = output.map(str::to_owned);
+        vec![
+            recall_item("u1", Role::User, "question", false, None),
+            tool,
+            recall_item("a1", Role::Assistant, ECHO_NOTE, false, None),
+            recall_item("a2", Role::Assistant, NEW_WORK_NOTE, false, None),
+        ]
+    }
+
+    #[test]
+    fn recall_turn_flags_echo_and_keeps_new_work_clear() {
+        let mut items = recall_turn(Some(DIGEST_FACTS));
+        mark_recalled_items(&mut items);
+        assert!(items[2].recalled);
+        assert!(!items[3].recalled);
+    }
+
+    #[test]
+    fn recall_turn_without_output_text_flags_every_assistant_item() {
+        for output in [None, Some("  ")] {
+            let mut items = recall_turn(output);
+            mark_recalled_items(&mut items);
+            assert!(items[2].recalled);
+            assert!(items[3].recalled);
+        }
+    }
+
+    #[test]
+    fn agy_recall_uses_following_result_text_as_reference() {
+        let mut items = recall_turn(None);
+        items.insert(2, {
+            let mut result = recall_item("r1", Role::Tool, "", false, Some("agy_result"));
+            result.tool.as_mut().unwrap().output = Some(DIGEST_FACTS.into());
+            result
+        });
+        mark_recalled_items(&mut items);
+        assert!(items[3].recalled);
+        assert!(!items[4].recalled);
+    }
+
+    #[test]
+    fn injection_marker_with_text_keeps_new_work_clear() {
+        let state = tempfile::tempdir().unwrap();
+        record_injection(state.path(), "claude-code", "s2", DIGEST_FACTS);
+        let mut items = vec![
+            recall_item("u1", Role::User, "first", false, None),
+            recall_item("a1", Role::Assistant, ECHO_NOTE, false, None),
+            recall_item("a2", Role::Assistant, NEW_WORK_NOTE, false, None),
+        ];
+        apply_injection_marker(state.path(), "claude-code", "s2", &mut items);
+        let flags: Vec<bool> = items.iter().map(|item| item.recalled).collect();
+        assert_eq!(flags, [false, true, false]);
+    }
+
+    #[test]
+    fn injection_marker_without_text_flags_every_assistant_item() {
+        let state = tempfile::tempdir().unwrap();
+        record_injection(state.path(), "claude-code", "s3", "");
+        let mut items = vec![
+            recall_item("u1", Role::User, "first", false, None),
+            recall_item("a1", Role::Assistant, NEW_WORK_NOTE, false, None),
+        ];
+        apply_injection_marker(state.path(), "claude-code", "s3", &mut items);
+        assert!(items[1].recalled);
     }
 }

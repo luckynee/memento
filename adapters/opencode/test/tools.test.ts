@@ -34,7 +34,18 @@ describe("memory search", () => {
         await tool.execute({}, context);
         expect(events).toEqual([]);
         await tool.execute({ query: "q" }, context);
-        expect(events).toEqual(["s", "search"]);
+        expect(events).toEqual(["s", "search", "s"]);
+    });
+    test("passes the returned search text to the recall note", async () => {
+        const notes: (string | undefined)[] = [];
+        const tool = createMemorySearchTool({
+            client: { async search() { return { hits }; } },
+            harness: "h", project: "p",
+            async noteRecall(_sessionID, recalledText) { notes.push(recalledText); },
+        });
+        const result = await tool.execute({ query: "q" }, context);
+        expect(notes[0]).toBeUndefined();
+        expect(notes[1]).toBe(result.content);
     });
     test("describes natural-language questions instead of keyword examples", () => {
         const { tool } = setup();

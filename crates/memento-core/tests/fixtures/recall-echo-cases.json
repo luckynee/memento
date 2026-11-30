@@ -1,0 +1,50 @@
+[
+    {
+        "name": "echo restating digest facts",
+        "item": "Remember we decided the storage backend is SQLite in native mode and Qdrant in docker mode, with embedding model snowflake arctic embed small.",
+        "recalled": "The storage backend is SQLite for native mode and Qdrant for docker mode. Embedding model snowflake arctic embed small with migration from qdrant to sqlite re-embeds every memory.",
+        "echo": true
+    },
+    {
+        "name": "new work mentioning project words",
+        "item": "Implemented the echo tokenizer in crates memento core and added fixture tests for the parity suite across rust and typescript, storage backend unchanged.",
+        "recalled": "The storage backend is SQLite for native mode and Qdrant for docker mode. Embedding model snowflake arctic embed small with migration from qdrant to sqlite re-embeds every memory.",
+        "echo": false
+    },
+    {
+        "name": "short note below eight tokens",
+        "item": "Done, tests pass.",
+        "recalled": "The storage backend is SQLite for native mode and Qdrant for docker mode.",
+        "echo": true
+    },
+    {
+        "name": "wrapper heavy echo",
+        "item": "Earlier session memory recalled: the storage backend, sqlite, native mode, qdrant docker mode, embedding, decided and agreed previously, remains noted",
+        "recalled": "The storage backend is SQLite for native mode and Qdrant for docker mode. Embedding model snowflake arctic embed small with migration from qdrant to sqlite re-embeds every memory.",
+        "echo": true
+    },
+    {
+        "name": "non-ascii separators with ascii echo tokens",
+        "item": "日本語のメモ: storage backend sqlite native mode qdrant docker embedding model",
+        "recalled": "The storage backend is SQLite for native mode and Qdrant for docker mode. Embedding model snowflake arctic embed small with migration from qdrant to sqlite re-embeds every memory.",
+        "echo": true
+    },
+    {
+        "name": "non-ascii new work",
+        "item": "Überprüfung der Konfiguration mit storage backend und neue Funktion für sqlite über migration",
+        "recalled": "The storage backend is SQLite for native mode and Qdrant for docker mode. Embedding model snowflake arctic embed small with migration from qdrant to sqlite re-embeds every memory.",
+        "echo": false
+    },
+    {
+        "name": "empty recalled text with long new work",
+        "item": "Implemented the echo tokenizer in crates memento core and added fixture tests for the parity suite across rust and typescript.",
+        "recalled": "",
+        "echo": false
+    },
+    {
+        "name": "empty recalled text with short note",
+        "item": "Done, tests pass.",
+        "recalled": "",
+        "echo": true
+    }
+]

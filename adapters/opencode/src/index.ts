@@ -67,7 +67,7 @@ function injectContinuation<M extends ConversationMessage, S extends SystemText>
 
 const INJECTED_MEMORY_PATTERN = /<memento-(?:digest|continuation|parent-memory|project-primer)\b/i;
 
-export function injectedMemoryHash(event: { system: readonly unknown[]; messages: readonly { content: readonly unknown[] }[] }): string | undefined {
+export function injectedMemoryText(event: { system: readonly unknown[]; messages: readonly { content: readonly unknown[] }[] }): string | undefined {
     const texts: string[] = [];
     const collect = (part: unknown) => {
         if (part && typeof part === "object" && "text" in part && typeof part.text === "string" && INJECTED_MEMORY_PATTERN.test(part.text)) {
@@ -76,7 +76,12 @@ export function injectedMemoryHash(event: { system: readonly unknown[]; messages
     };
     event.system.forEach(collect);
     event.messages.forEach((message) => message.content.forEach(collect));
-    return texts.length ? createHash("sha256").update(texts.join("\n")).digest("hex") : undefined;
+    return texts.length ? texts.join("\n") : undefined;
+}
+
+export function injectedMemoryHash(event: { system: readonly unknown[]; messages: readonly { content: readonly unknown[] }[] }): string | undefined {
+    const text = injectedMemoryText(event);
+    return text === undefined ? undefined : createHash("sha256").update(text).digest("hex");
 }
 
 export default Plugin.define({
@@ -243,7 +248,7 @@ export default Plugin.define({
             }
             const injectionHash = injectedMemoryHash(event);
             if (injectionHash) {
-                ingestor.noteInjection(event.sessionID, injectionHash);
+                ingestor.noteInjection(event.sessionID, injectionHash, injectedMemoryText(event));
             }
             if (options.memoryHint) {
                 injectMemoryHint(event);

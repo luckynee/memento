@@ -1,6 +1,7 @@
 pub mod absence;
 pub mod chunk;
 pub mod digest;
+pub mod echo;
 pub mod ids;
 pub mod lineage;
 pub mod narration;

@@ -905,6 +905,67 @@ describe("batched backlog ingestion", () => {
         const flags = [...new Map(fake.ingests.flatMap((call) => call.items).filter((item) => item.role === "assistant").map((item) => [item.text, item.recalled === true] as const))];
         expect(flags).toEqual([["echo", true], ["fresh", false], ["after switch", true]]);
     });
+    const DIGEST_FACTS = "The storage backend is SQLite for native mode and Qdrant for docker mode. Embedding model snowflake arctic embed small with migration from qdrant to sqlite.";
+    const ECHO_NOTE = "Remember we decided the storage backend is SQLite in native mode and Qdrant in docker mode, with embedding model snowflake arctic embed small.";
+    const NEW_WORK_NOTE = "Implemented the echo tokenizer in crates memento core and added fixture tests for the parity suite across rust and typescript, storage backend unchanged.";
+    const flagsByText = (fake: ReturnType<typeof setup>) => Object.fromEntries(fake.ingests.flatMap((call) => call.items).filter((item) => item.role === "assistant").map((item) => [item.text, item.recalled === true]));
+
+    test("injection text flags the echo and keeps new work clear in the first turn", async () => {
+        const fake = setup();
+        fake.ingestor.noteInjection("s", "h1", DIGEST_FACTS);
+        fake.contexts.set("s", [user("u1"), assistant("a1", ECHO_NOTE), assistant("a2", NEW_WORK_NOTE)]);
+        await fake.ingestor.flush("s");
+        expect(flagsByText(fake)).toEqual({ [ECHO_NOTE]: true, [NEW_WORK_NOTE]: false });
+    });
+    test("injection without text keeps flagging every assistant item", async () => {
+        const fake = setup();
+        fake.ingestor.noteInjection("s", "h1");
+        fake.contexts.set("s", [user("u1"), assistant("a1", NEW_WORK_NOTE)]);
+        await fake.ingestor.flush("s");
+        expect(flagsByText(fake)).toEqual({ [NEW_WORK_NOTE]: true });
+    });
+    test("tool part output is the reference and empty output keeps flagging", async () => {
+        const fake = setup();
+        const recallMessage = (id: string, output: string, texts: string[]) => ({
+            id, type: "assistant", time: { created: 0 },
+            content: [
+                { type: "tool", id: `${id}-call`, name: "mcp__memento__memory_search", state: { status: "completed", input: {}, content: output ? [{ type: "text", text: output }] : [] } },
+                ...texts.map((text) => ({ type: "text", text })),
+            ],
+        });
+        fake.contexts.set("s", [user("u1"), recallMessage("a1", DIGEST_FACTS, [ECHO_NOTE, NEW_WORK_NOTE]), user("u2"), recallMessage("a2", "", ["second turn new work item written without any recalled text available"])]);
+        await fake.ingestor.flush("s");
+        expect(flagsByText(fake)).toEqual({
+            [ECHO_NOTE]: true,
+            [NEW_WORK_NOTE]: false,
+            "second turn new work item written without any recalled text available": true,
+        });
+    });
+    test("noteRecall text is the reference for the plugin's own search", async () => {
+        const fake = setup();
+        fake.contexts.set("s", [user("u1"), assistant("a1", "before")]);
+        await fake.ingestor.flush("s");
+        await fake.ingestor.noteRecall("s", DIGEST_FACTS);
+        fake.contexts.set("s", [user("u1"), assistant("a1", "before"), assistant("a2", ECHO_NOTE), assistant("a3", NEW_WORK_NOTE)]);
+        await fake.ingestor.flush("s");
+        expect(flagsByText(fake)).toMatchObject({ [ECHO_NOTE]: true, [NEW_WORK_NOTE]: false });
+    });
+    test("rewind keeps the recalled text of the re-sent last assistant message", async () => {
+        const fake = setup();
+        const recallMessage = (id: string, texts: string[]) => ({
+            id, type: "assistant", time: { created: 0 },
+            content: [
+                { type: "tool", id: `${id}-call`, name: "mcp__memento__memory_search", state: { status: "completed", input: {}, content: [{ type: "text", text: DIGEST_FACTS }] } },
+                ...texts.map((text) => ({ type: "text", text })),
+            ],
+        });
+        fake.contexts.set("s", [user("u1"), recallMessage("a1", [ECHO_NOTE])]);
+        await fake.ingestor.flush("s");
+        fake.contexts.set("s", [user("u1"), recallMessage("a1", [ECHO_NOTE, NEW_WORK_NOTE])]);
+        await fake.ingestor.flush("s");
+        const latest = fake.ingests.at(-1)!.items.filter((item) => item.role === "assistant");
+        expect(latest.map((item) => [item.text, item.recalled === true])).toEqual([[ECHO_NOTE, true], [NEW_WORK_NOTE, false]]);
+    });
     test("does not set the flag when no recall happened", async () => {
         const fake = setup();
         fake.contexts.set("s", [user("u1"), assistant("a1", "plain")]);

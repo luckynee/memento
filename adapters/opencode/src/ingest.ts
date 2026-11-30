@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { recordActivity, type ActivitySink } from "./activity-log";
 import { MementoError, type MementoClient } from "./client";
 import { frameContinuation } from "./commands";
+import { isRecallEcho } from "./echo";
 import { mapMessage, selectNewMessages, type IngestItem } from "./transcript";
 
 type Storage = {
@@ -43,14 +44,20 @@ export function isRecallTool(name: string | undefined): boolean {
     return RECALL_TOOL_PATTERN.test(name ?? "");
 }
 
-type RecallFlags = { turnRecalled: boolean; injectionPending: boolean };
+type RecallFlags = { turnRecalled: boolean; injectionPending: boolean; turnText: string; injectionText: string };
 
 export type RecallState = {
     turnRecalled?: boolean;
     injectionPending?: boolean;
+    turnText?: string;
+    injectionText?: string;
     lastMessageKey?: string;
     beforeLastMessage?: RecallFlags;
 };
+
+function isEchoOfReference(text: string, reference: string): boolean {
+    return !reference.trim() || isRecallEcho(text, reference);
+}
 
 function messageKey(item: IngestItem): string {
     return item.source_id.replace(/:(?:text|tool):.*$/, "");
@@ -60,7 +67,12 @@ export function applyRecall(
     state: RecallState,
     batches: { items: IngestItem[] }[],
 ): RecallState & RecallFlags {
-    let current: RecallFlags = { turnRecalled: state.turnRecalled ?? false, injectionPending: state.injectionPending ?? false };
+    let current: RecallFlags = {
+        turnRecalled: state.turnRecalled ?? false,
+        injectionPending: state.injectionPending ?? false,
+        turnText: state.turnText ?? "",
+        injectionText: state.injectionText ?? "",
+    };
     let lastMessageKey = state.lastMessageKey;
     let beforeLastMessage: RecallFlags = state.beforeLastMessage ?? { ...current };
     let first = true;
@@ -68,7 +80,12 @@ export function applyRecall(
         for (const item of batch.items) {
             const key = messageKey(item);
             if (first && key === state.lastMessageKey) {
-                current = { turnRecalled: beforeLastMessage.turnRecalled, injectionPending: current.injectionPending };
+                current = {
+                    turnRecalled: beforeLastMessage.turnRecalled,
+                    turnText: beforeLastMessage.turnText ?? "",
+                    injectionPending: current.injectionPending,
+                    injectionText: current.injectionText,
+                };
             }
             first = false;
             if (key !== lastMessageKey) {
@@ -77,12 +94,15 @@ export function applyRecall(
             }
             if (item.role === "user") {
                 current.turnRecalled = current.injectionPending;
+                current.turnText = current.injectionPending ? current.injectionText : "";
                 current.injectionPending = false;
+                current.injectionText = "";
             } else if (item.role === "tool") {
                 if (isRecallTool(item.tool?.name)) {
                     current.turnRecalled = true;
+                    current.turnText = [current.turnText, item.tool?.output ?? ""].filter(Boolean).join("\n");
                 }
-            } else if (item.role === "assistant" && current.turnRecalled) {
+            } else if (item.role === "assistant" && current.turnRecalled && isEchoOfReference(item.text, current.turnText)) {
                 item.recalled = true;
             }
         }
@@ -103,7 +123,7 @@ export function createIngestor(deps: {
 }) {
     const chains = new Map<string, Promise<void>>();
     const retries = new Map<string, Promise<void>>();
-    const recalledTurns = new Map<string, Set<string>>();
+    const recalledTurns = new Map<string, Map<string, string>>();
     const sessions = new Map<string, {
         registered: boolean;
         retryClaim: boolean;
@@ -254,7 +274,7 @@ export function createIngestor(deps: {
         const recallState = applyRecall(sessionState(sessionID), batches);
         const recalled = recalledTurns.get(sessionID);
         if (recalled?.size) {
-            const recalledMessages = new Set<string>();
+            const recalledMessages = new Map<string, string>();
             let currentUser: string | undefined;
             for (const message of forkContext) {
                 if (!message || typeof message !== "object" || !("id" in message) || typeof message.id !== "string" || !("type" in message)) {
@@ -263,17 +283,18 @@ export function createIngestor(deps: {
                 if (message.type === "user") {
                     currentUser = message.id;
                 } else if (message.type === "assistant" && currentUser && recalled.has(currentUser)) {
-                    recalledMessages.add(message.id);
+                    recalledMessages.set(message.id, recalled.get(currentUser) ?? "");
                 }
             }
-            for (const turn of recalled) {
+            for (const turn of [...recalled.keys()]) {
                 if (turn !== currentUser) {
                     recalled.delete(turn);
                 }
             }
             for (const batch of batches) {
                 for (const item of batch.items) {
-                    if (item.role === "assistant" && recalledMessages.has(messageKey(item))) {
+                    const reference = item.role === "assistant" ? recalledMessages.get(messageKey(item)) : undefined;
+                    if (reference !== undefined && isEchoOfReference(item.text, reference)) {
                         item.recalled = true;
                     }
                 }
@@ -300,10 +321,12 @@ export function createIngestor(deps: {
         }
         const committed = sessionState(sessionID);
         committed.turnRecalled = recallState.turnRecalled;
+        committed.turnText = recallState.turnText;
         committed.lastMessageKey = recallState.lastMessageKey;
         committed.beforeLastMessage = recallState.beforeLastMessage;
         if (!recallState.injectionPending) {
             committed.injectionPending = false;
+            committed.injectionText = "";
         }
         if (selection.nextCursor !== undefined) {
             await deps.storage.set(`memento/ingest/${sessionID}`, selection.nextCursor);
@@ -383,11 +406,12 @@ export function createIngestor(deps: {
         recalledTurns.delete(sessionID);
     }
 
-    async function noteRecall(sessionID: string): Promise<void> {
+    async function noteRecall(sessionID: string, recalledText = ""): Promise<void> {
         const context = await deps.loadContext(sessionID);
         for (const message of [...context].reverse()) {
             if (message && typeof message === "object" && "type" in message && message.type === "user" && "id" in message && typeof message.id === "string") {
-                recalledTurns.set(sessionID, new Set([message.id]));
+                const earlier = recalledTurns.get(sessionID)?.get(message.id) ?? "";
+                recalledTurns.set(sessionID, new Map([[message.id, [earlier, recalledText].filter(Boolean).join("\n")]]));
                 if (recalledTurns.size > 64) {
                     recalledTurns.delete(recalledTurns.keys().next().value!);
                 }
@@ -396,11 +420,12 @@ export function createIngestor(deps: {
         }
     }
 
-    function noteInjection(sessionID: string, injectionHash: string): void {
+    function noteInjection(sessionID: string, injectionHash: string, injectedText = ""): void {
         const state = sessionState(sessionID);
         if (state.lastInjectionHash !== injectionHash) {
             state.lastInjectionHash = injectionHash;
             state.injectionPending = true;
+            state.injectionText = injectedText;
         }
     }
 
