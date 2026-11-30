@@ -2,7 +2,7 @@
     "$schema": "https://antigravity.google/schemas/v1/plugin.json",
     "name": "memento",
     "displayName": "memento",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "description": "Local session memory shared with OpenCode, Claude Code and Codex: search earlier decisions and continue work from another agent's session.",
     "logo": "assets/logo.svg",
     "suggestedPrompts": [
