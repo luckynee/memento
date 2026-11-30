@@ -144,6 +144,11 @@ def sandbox_env(run_dir):
         "HOME": str(Path.home()),
         "XDG_CONFIG_HOME": str(run_dir / "config"),
         "E2E_RUN_ID": run_dir.name,
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "commit.gpgsign",
+        "GIT_CONFIG_VALUE_0": "false",
+        "GIT_CONFIG_KEY_1": "tag.gpgsign",
+        "GIT_CONFIG_VALUE_1": "false",
     }
     for key in ("TERM", "LANG"):
         if key in os.environ:
@@ -679,7 +684,7 @@ def scaffold_project(project):
     shutil.copytree(SCENARIO / "starter", project)
     run_command(["git", "init", "-q", "-b", "main"], cwd=project)
     run_command(["git", "add", "-A"], cwd=project)
-    run_command(["git", "-c", "user.name=e2e-bench", "-c", "user.email=e2e-bench@localhost", "commit", "-q", "-m", "chore: starter scaffold"], cwd=project)
+    run_command(["git", "-c", "user.name=e2e-bench", "-c", "user.email=e2e-bench@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "chore: starter scaffold"], cwd=project)
 
 
 def collect_versions():
