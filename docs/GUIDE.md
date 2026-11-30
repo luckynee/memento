@@ -135,6 +135,16 @@ Existing memories are converted in place; nothing needs reinstalling or re-inges
 
 The project key is the main checkout path, shared across harnesses and linked worktrees. Run `memento project-key` to see it.
 
+## Keyed decisions
+
+When a decision can change (a release codename, a database choice), give it a key so the newest version wins and older ones are marked superseded in searches and omitted from digests. Either ask the agent to record it with `memory_note` and a key, run `memento note --kind decision --key release.codename "codename is Falcon"`, or type a line in your own message:
+
+```
+decision release.codename: Falcon
+```
+
+The line is stored as a keyed decision and removed from the rest of the message, with no extra tokens spent. The key must be namespaced, containing at least one of `.`, `-`, `_` or `/` (`release.codename` or `release_codename`); a line such as `Decision update: use Postgres` stays ordinary text. Use specific keys (`release.codename`, not `release`); reusing a key replaces the earlier decision, and keys in a code block are ignored. Known limitation: editing a message to remove a decision line leaves the earlier stored decision. Keys use a-z, 0-9, `.` and `-`; spaces, `_`, `/` and `:` become `.`.
+
 ## Harness support
 
 | Harness | Writes memory | Reads memory | Setup |

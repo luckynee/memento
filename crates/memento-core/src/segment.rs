@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::chunk::chunk_text;
 use crate::ids::point_id;
+use crate::key::normalize_key;
 use crate::protocol::{IngestItem, IngestRequest, Kind, Role, ToolCall};
 
 #[derive(Debug, Clone)]
@@ -46,7 +47,13 @@ impl Default for SegmentPolicy {
                 "memento-continuation",
             ]),
             scaffold_unwrap_tags: tool_set(&["command-args"]),
-            ignored_tools: tool_set(&["skill", "memory_search", "question", "execute"]),
+            ignored_tools: tool_set(&[
+                "skill",
+                "memory_search",
+                "memory_note",
+                "question",
+                "execute",
+            ]),
             self_command_prefixes: vec!["memento ".into(), "mementod ".into()],
             edit_tools: tool_set(&["edit", "write", "patch", "apply_patch", "multiedit"]),
             shell_tools: tool_set(&["bash", "shell"]),
@@ -588,51 +595,183 @@ pub fn segment_items(request: &IngestRequest, policy: &SegmentPolicy) -> Segment
             outcome.skipped += 1;
             continue;
         }
-        let Some(rendered) = render_item(item, policy) else {
+        let Some(mut rendered) = render_item(item, policy) else {
             outcome.skipped += 1;
             continue;
         };
+        let mut decisions = Vec::new();
+        if item.role == Role::User && item.key.is_none() {
+            let (remaining, extracted) = extract_decision_lines(&rendered.text);
+            if !extracted.is_empty() {
+                rendered.text = remaining;
+                decisions = extracted;
+            }
+        }
+        for (index, decision) in decisions.iter().enumerate() {
+            let decision_item = RenderedItem {
+                kind: Kind::Decision,
+                text: format!("decision {}: {}", decision.key, decision.value),
+                tool: None,
+                path: None,
+                paths: Vec::new(),
+            };
+            let source_id = format!("{}{DECISION_SOURCE_MARKER}{index}", item.source_id);
+            push_chunks(
+                &mut outcome,
+                request,
+                policy,
+                item,
+                &source_id,
+                &decision_item,
+                Some(decision.key.clone()),
+            );
+        }
         if rendered.text.trim().is_empty() {
-            outcome.skipped += 1;
+            if decisions.is_empty() {
+                outcome.skipped += 1;
+            }
             continue;
         }
-        let chunks = chunk_text(
-            &rendered.text,
-            policy.chunk_max_chars,
-            policy.chunk_overlap_chars,
-        );
-        if chunks.is_empty() {
+        let key = (item.role != Role::Tool)
+            .then(|| item.key.clone())
+            .flatten();
+        if !push_chunks(
+            &mut outcome,
+            request,
+            policy,
+            item,
+            &item.source_id,
+            &rendered,
+            key,
+        ) && decisions.is_empty()
+        {
             outcome.skipped += 1;
-            continue;
-        }
-        for (index, text) in chunks.into_iter().enumerate() {
-            let chunk_index = u32::try_from(index).expect("segment chunk index exceeds u32");
-            outcome.segments.push(Segment {
-                id: point_id(
-                    &request.harness,
-                    &request.session,
-                    &item.source_id,
-                    chunk_index,
-                ),
-                harness: request.harness.clone(),
-                project: request.project.clone(),
-                session: request.session.clone(),
-                kind: rendered.kind,
-                text,
-                source_id: item.source_id.clone(),
-                chunk_index,
-                ts: item.ts,
-                tool: rendered.tool.clone(),
-                recalled: item.role == Role::Assistant && item.recalled,
-                key: (item.role != Role::Tool)
-                    .then(|| item.key.clone())
-                    .flatten(),
-                path: rendered.path.clone(),
-                paths: rendered.paths.clone(),
-            });
         }
     }
     outcome
+}
+
+pub const DECISION_SOURCE_MARKER: &str = "#decision-";
+
+pub fn base_source_id(source_id: &str) -> &str {
+    source_id
+        .rsplit_once(DECISION_SOURCE_MARKER)
+        .filter(|(_, index)| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+        .map_or(source_id, |(base, _)| base)
+}
+
+fn push_chunks(
+    outcome: &mut SegmentOutcome,
+    request: &IngestRequest,
+    policy: &SegmentPolicy,
+    item: &IngestItem,
+    source_id: &str,
+    rendered: &RenderedItem,
+    key: Option<String>,
+) -> bool {
+    let chunks = chunk_text(
+        &rendered.text,
+        policy.chunk_max_chars,
+        policy.chunk_overlap_chars,
+    );
+    if chunks.is_empty() {
+        return false;
+    }
+    for (index, text) in chunks.into_iter().enumerate() {
+        let chunk_index = u32::try_from(index).expect("segment chunk index exceeds u32");
+        outcome.segments.push(Segment {
+            id: point_id(&request.harness, &request.session, source_id, chunk_index),
+            harness: request.harness.clone(),
+            project: request.project.clone(),
+            session: request.session.clone(),
+            kind: rendered.kind,
+            text,
+            source_id: source_id.to_owned(),
+            chunk_index,
+            ts: item.ts,
+            tool: rendered.tool.clone(),
+            recalled: item.role == Role::Assistant && item.recalled,
+            key: key.clone(),
+            path: rendered.path.clone(),
+            paths: rendered.paths.clone(),
+        });
+    }
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DecisionLine {
+    key: String,
+    value: String,
+}
+
+fn parse_decision_line(line: &str) -> Option<DecisionLine> {
+    let mut rest = line.trim_start();
+    if let Some(after_marker) = rest
+        .strip_prefix('-')
+        .or_else(|| rest.strip_prefix('*'))
+        .filter(|after| after.starts_with(char::is_whitespace))
+    {
+        rest = after_marker.trim_start();
+    }
+    let keyword = rest.get(..8)?;
+    if !keyword.eq_ignore_ascii_case("decision") {
+        return None;
+    }
+    let after_keyword = &rest[8..];
+    if !after_keyword.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let (raw_key, raw_value) = after_keyword.trim_start().split_once(':')?;
+    let raw_key = raw_key.trim_end();
+    if raw_key.is_empty() || raw_key.contains(char::is_whitespace) {
+        return None;
+    }
+    let value = raw_value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if !raw_key.contains(['.', '-', '_', '/']) {
+        return None;
+    }
+    let key = normalize_key(raw_key).ok()?;
+    Some(DecisionLine {
+        key,
+        value: value.to_owned(),
+    })
+}
+
+fn extract_decision_lines(text: &str) -> (String, Vec<DecisionLine>) {
+    let mut decisions: Vec<DecisionLine> = Vec::new();
+    let mut kept: Vec<&str> = Vec::new();
+    let mut fence: Option<&str> = None;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let marker = ["```", "~~~"]
+            .into_iter()
+            .find(|marker| trimmed.starts_with(marker));
+        if let Some(marker) = marker {
+            match fence {
+                None => fence = Some(marker),
+                Some(open) if open == marker => fence = None,
+                Some(_) => {}
+            }
+            kept.push(line);
+            continue;
+        }
+        if fence.is_none()
+            && let Some(decision) = parse_decision_line(line)
+        {
+            decisions.retain(|earlier| earlier.key != decision.key);
+            decisions.push(decision);
+            continue;
+        }
+        kept.push(line);
+    }
+    if decisions.is_empty() {
+        return (text.to_owned(), decisions);
+    }
+    (kept.join("\n"), decisions)
 }
 
 struct RenderedItem {
@@ -1799,5 +1938,214 @@ mod tests {
             flags,
             vec![(Kind::UserRequest, false), (Kind::AssistantNote, true)]
         );
+    }
+
+    fn user_segments(text: &str) -> Vec<(String, Kind, Option<String>, String)> {
+        run(vec![item(Role::User, text)], &SegmentPolicy::default())
+            .segments
+            .into_iter()
+            .map(|segment| (segment.source_id, segment.kind, segment.key, segment.text))
+            .collect()
+    }
+
+    #[test]
+    fn decision_line_becomes_keyed_decision_segment() {
+        let segments = user_segments("Decision Release_Codename: Falcon");
+        assert_eq!(
+            segments,
+            [(
+                "source#decision-0".to_owned(),
+                Kind::Decision,
+                Some("release.codename".to_owned()),
+                "decision release.codename: Falcon".to_owned()
+            )]
+        );
+        assert_eq!(
+            user_segments("  DECISION db.engine:   sqlite  ")[0].3,
+            "decision db.engine: sqlite"
+        );
+    }
+
+    #[test]
+    fn only_namespaced_keys_are_recognized() {
+        assert_eq!(user_segments("Decision update: use Postgres")[0].2, None);
+        let dotted = user_segments("decision release.codename: Falcon");
+        assert_eq!(dotted[0].2.as_deref(), Some("release.codename"));
+        let underscored = user_segments("decision release_codename: Falcon");
+        assert_eq!(underscored[0].2.as_deref(), Some("release.codename"));
+        assert_eq!(underscored[0].3, "decision release.codename: Falcon");
+        assert_eq!(
+            user_segments("decision db/engine: x")[0].2.as_deref(),
+            Some("db.engine")
+        );
+        assert_eq!(
+            user_segments("decision db-engine: x")[0].2.as_deref(),
+            Some("db-engine")
+        );
+    }
+
+    #[test]
+    fn decision_list_marker_forms_are_accepted() {
+        for text in [
+            "- decision a.b: x",
+            "* decision a.b: x",
+            "  -   decision a.b: x",
+        ] {
+            let segments = user_segments(text);
+            assert_eq!(segments.len(), 1, "{text}");
+            assert_eq!(segments[0].2.as_deref(), Some("a.b"));
+        }
+        assert_eq!(user_segments("-decision a.b: x")[0].1, Kind::UserRequest);
+    }
+
+    #[test]
+    fn decision_lines_are_removed_from_the_rest_of_the_message() {
+        let segments = user_segments(
+            "Please keep the cache small.\ndecision release.codename: Falcon\nThanks a lot.",
+        );
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].0, "source#decision-0");
+        assert_eq!(segments[1].0, "source");
+        assert_eq!(segments[1].2, None);
+        assert_eq!(segments[1].3, "Please keep the cache small.\nThanks a lot.");
+        assert!(!segments[1].3.contains("Falcon"));
+    }
+
+    #[test]
+    fn decision_only_message_stores_no_extra_segment() {
+        let outcome = run(
+            vec![item(Role::User, "decision a.b: x\ndecision c.d: y")],
+            &SegmentPolicy::default(),
+        );
+        assert_eq!(outcome.segments.len(), 2);
+        assert_eq!(outcome.skipped, 0);
+        assert!(outcome.segments.iter().all(|s| s.source_id != "source"));
+    }
+
+    #[test]
+    fn decision_lines_inside_code_fences_are_ignored() {
+        for text in [
+            "```\ndecision a.b: x\n```",
+            "~~~\ndecision a.b: x\n~~~",
+            "before\n```text\ndecision a.b: x\n```\nafter",
+        ] {
+            let segments = user_segments(text);
+            assert_eq!(segments.len(), 1, "{text}");
+            assert_eq!(segments[0].0, "source");
+            assert_eq!(segments[0].2, None);
+            assert!(segments[0].3.contains("decision a.b: x"));
+        }
+        let after_fence = user_segments("```\ncode\n```\ndecision a.b: x");
+        assert_eq!(after_fence.len(), 2);
+    }
+
+    #[test]
+    fn invalid_or_incomplete_decision_lines_stay_normal_text() {
+        for text in [
+            "decision a$b: x",
+            "decision : x",
+            "decision a b: x",
+            "decision a.b:",
+            "decision a.b: ",
+            "decisions a.b: x",
+            "decision a.b x",
+            "Decision update: use Postgres",
+            "Decision correction: use seven attempts instead of six.",
+            "decision release: Falcon",
+        ] {
+            let segments = user_segments(text);
+            assert_eq!(segments.len(), 1, "{text}");
+            assert_eq!(segments[0].0, "source");
+            assert_eq!(segments[0].2, None);
+            assert_eq!(segments[0].3, text);
+        }
+    }
+
+    #[test]
+    fn assistant_and_tool_decision_lines_are_ignored() {
+        let outcome = run(
+            vec![
+                item(Role::Assistant, "decision a.b: x"),
+                tool_item(
+                    "bash",
+                    json!({"command": "echo decision a.b: x"}),
+                    None,
+                    true,
+                ),
+            ],
+            &SegmentPolicy::default(),
+        );
+        assert!(outcome.segments.iter().all(|s| s.key.is_none()));
+        assert!(
+            outcome
+                .segments
+                .iter()
+                .all(|s| !s.source_id.contains(DECISION_SOURCE_MARKER))
+        );
+    }
+
+    #[test]
+    fn two_keys_in_one_message_get_distinct_sources() {
+        let segments = user_segments("decision a.one: x\ndecision b.two: y");
+        assert_eq!(
+            segments
+                .iter()
+                .map(|s| (s.0.as_str(), s.2.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("source#decision-0", Some("a.one")),
+                ("source#decision-1", Some("b.two"))
+            ]
+        );
+        let ids: HashSet<Uuid> = run(
+            vec![item(Role::User, "decision a.one: x\ndecision b.two: y")],
+            &SegmentPolicy::default(),
+        )
+        .segments
+        .iter()
+        .map(|s| s.id)
+        .collect();
+        assert_eq!(ids.len(), 2);
+    }
+
+    #[test]
+    fn same_key_twice_keeps_only_the_last() {
+        let segments = user_segments("decision a.b: first\nnote\ndecision A_B: second");
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].3, "decision a.b: second");
+        assert_eq!(segments[1].3, "note");
+    }
+
+    #[test]
+    fn explicit_keyed_user_items_are_not_scanned() {
+        let mut keyed = item(Role::User, "decision a.b: x");
+        keyed.key = Some("other".into());
+        let outcome = run(vec![keyed], &SegmentPolicy::default());
+        assert_eq!(outcome.segments.len(), 1);
+        assert_eq!(outcome.segments[0].source_id, "source");
+        assert_eq!(outcome.segments[0].key.as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn messages_without_decision_syntax_are_segmented_unchanged() {
+        let text = "line one\r\n  indented\n\ndecision without colon\n\n";
+        let segments = user_segments(text);
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].0, "source");
+        assert_eq!(segments[0].1, Kind::UserRequest);
+        let expected = chunk_text(
+            &strip_scaffolding(text, &SegmentPolicy::default()),
+            SegmentPolicy::default().chunk_max_chars,
+            SegmentPolicy::default().chunk_overlap_chars,
+        );
+        assert_eq!(vec![segments[0].3.clone()], expected);
+    }
+
+    #[test]
+    fn base_source_id_strips_only_decision_suffix() {
+        assert_eq!(base_source_id("m#decision-3"), "m");
+        assert_eq!(base_source_id("m#decision-"), "m#decision-");
+        assert_eq!(base_source_id("m#decision-x"), "m#decision-x");
+        assert_eq!(base_source_id("m"), "m");
     }
 }

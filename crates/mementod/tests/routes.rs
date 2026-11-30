@@ -2215,6 +2215,66 @@ async fn run_key_route_scenarios(address: &str) {
     assert!(current.is_some());
 }
 
+async fn user_message(address: &str, source: &str, ts: &str, text: &str) -> (u16, Value) {
+    let item = json!({"source_id": source, "ts": ts, "role": "user", "text": text});
+    let body = json!({"harness":"h","project":"p","session":"notes","items":[item]});
+    request(address, "POST", "/v1/ingest", None, &body.to_string()).await
+}
+
+async fn run_decision_syntax_scenario(address: &str) {
+    let (status, osprey) = user_message(
+        address,
+        "msg-osprey",
+        "2026-02-01T00:00:00Z",
+        "Let us plan the launch.\ndecision Mascot_Bird: Osprey\nKeep it short.",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(osprey["segments"], 2);
+    assert_eq!(osprey["keys"][0]["key"], "mascot.bird");
+    assert_eq!(osprey["keys"][0]["replaced"], 0);
+
+    let (_, falcon) = user_message(
+        address,
+        "msg-falcon",
+        "2026-02-02T00:00:00Z",
+        "- decision mascot.bird: Falcon",
+    )
+    .await;
+    assert_eq!(falcon["segments"], 1);
+    assert_eq!(falcon["keys"][0]["key"], "mascot.bird");
+    assert_eq!(falcon["keys"][0]["replaced"], 1);
+    assert_eq!(
+        falcon["keys"][0]["replaced_preview"],
+        "decision mascot.bird: Osprey"
+    );
+
+    let hits = search(address, "mascot bird", 8, None).await;
+    let osprey_hit = hits
+        .iter()
+        .find(|hit| hit["text"] == "decision mascot.bird: Osprey")
+        .unwrap();
+    let falcon_hit = hits
+        .iter()
+        .find(|hit| hit["text"] == "decision mascot.bird: Falcon")
+        .unwrap();
+    assert_eq!(osprey_hit["superseded"], true);
+    assert_eq!(falcon_hit["key"], "mascot.bird");
+    assert!(falcon_hit.get("superseded").is_none());
+    assert_eq!(falcon_hit["kind"], "decision");
+    assert!(
+        hits.iter()
+            .all(|hit| !hit["text"].as_str().unwrap().contains("Osprey")
+                || hit["superseded"] == true)
+    );
+    let remainder = hits
+        .iter()
+        .find(|hit| hit["text"] == "Let us plan the launch.\nKeep it short.");
+    if let Some(remainder) = remainder {
+        assert!(remainder.get("key").is_none());
+    }
+}
+
 #[tokio::test]
 async fn sqlite_keyed_notes_route_workflow() {
     let store = Arc::new(
@@ -2233,6 +2293,7 @@ async fn sqlite_keyed_notes_route_workflow() {
     });
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     run_key_route_scenarios(&address.to_string()).await;
+    run_decision_syntax_scenario(&address.to_string()).await;
     server.abort();
 }
 

@@ -27,7 +27,7 @@ use memento_core::{
         SearchHit, SearchRequest, SearchResponse, SessionRecord, SweepRequest, SweepResponse,
     },
     rerank::{Candidate, LatestKeys, RerankConfig, rerank_keyed},
-    segment::{Segment, SegmentPolicy, segment_items},
+    segment::{Segment, SegmentPolicy, base_source_id, segment_items},
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, oneshot};
@@ -1256,11 +1256,19 @@ async fn ingest(
     drop(_guard);
     let outcome = segment_items(&request, &state.app.policy);
     let keyed_notes = keyed_note_infos(&state, &request, &outcome.segments).await?;
-    let source_roles = request
+    let mut source_roles: HashMap<String, Role> = request
         .items
         .iter()
         .map(|item| (item.source_id.clone(), item.role))
         .collect();
+    for segment in &outcome.segments {
+        let base = base_source_id(&segment.source_id);
+        if base != segment.source_id
+            && let Some(role) = source_roles.get(base).copied()
+        {
+            source_roles.insert(segment.source_id.clone(), role);
+        }
+    }
     let result = state
         .app
         .store
