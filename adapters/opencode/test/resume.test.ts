@@ -51,12 +51,79 @@ test("resume controller persists context activity and compacts once on a qualify
     await Promise.all([controller.onPrompt("s"), controller.onPrompt("s")]);
     expect(calls).toEqual([{ sessionID: "s", delivery: "steer" }]);
     expect(values.get("memento/resume/s")).toEqual({ lastRequestAt: 31001 });
-    expect(logs).toEqual(["resume compaction for s after 0 min idle, ~10 tokens"]);
-    expect(activity).toEqual([{ level: "info", event: "resume", session: "s", project: "p", detail: { idleMinutes: 30001 / 60000, estimatedTokens: 10 } }]);
+    expect(logs).toEqual(["resume compaction for s after 0 min idle, ~10 tokens (source: estimate)"]);
+    expect(activity).toEqual([{ level: "info", event: "resume", session: "s", project: "p", detail: { idleMinutes: 30001 / 60000, estimatedTokens: 10, source: "estimate" } }]);
     await controller.forget("s");
     now += 30001;
     await controller.onPrompt("s");
     expect(calls).toHaveLength(2);
+});
+
+test("resume controller uses current provider input and cache tokens instead of character counts", async () => {
+    const activity: ActivityEntry[] = [];
+    const logs: string[] = [];
+    let calls = 0;
+    let messages: unknown[] = [
+        { type: "user", text: "x".repeat(4000) },
+        { type: "assistant", tokens: { input: 10, output: 1000, reasoning: 1000, cache: { read: 20, write: 30 } }, content: [] },
+    ];
+    const controller = createResumeController({
+        options: { idleMinutes: 1, minContextTokens: 100 },
+        storage: {
+            async get() { return { lastRequestAt: 0 }; },
+            async set() {},
+        },
+        async loadContext() { return messages; },
+        async compact() { calls++; },
+        now: () => 100000,
+        activity: { record(entry) { activity.push(entry); } },
+        log: (message) => logs.push(message),
+    });
+    await controller.onPrompt("s");
+    expect(calls).toBe(0);
+    messages = [
+        { type: "assistant", tokens: { input: 10, output: 0, reasoning: 0, cache: { read: 20, write: 30 } }, content: [] },
+        { role: "assistant", tokens: { input: 40, output: 0, reasoning: 0, cache: { read: 30, write: 30 } }, content: [] },
+    ];
+    await controller.onPrompt("s");
+    expect(calls).toBe(1);
+    expect(logs).toEqual(["resume compaction for s after 1 min idle, ~100 tokens (source: provider)"]);
+    expect(activity[0]?.detail).toEqual({ idleMinutes: 100000 / 60000, estimatedTokens: 100, source: "provider" });
+});
+
+test("resume controller falls back when provider tokens are stale or unavailable", async () => {
+    const activity: ActivityEntry[] = [];
+    let calls = 0;
+    let now = 100000;
+    let messages: unknown[] = [];
+    const controller = createResumeController({
+        options: { idleMinutes: 1, minContextTokens: 10 },
+        storage: {
+            async get() { return { lastRequestAt: 0 }; },
+            async set() {},
+        },
+        async loadContext() { return messages; },
+        async compact() { calls++; },
+        now: () => now,
+        activity: { record(entry) { activity.push(entry); } },
+        log() {},
+    });
+    const tokens = { input: 1000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+    messages = [{ type: "assistant", tokens, content: [] }, { type: "compaction", summary: "summary" }, { type: "user", text: "small" }];
+    await controller.onPrompt("s");
+    expect(calls).toBe(0);
+    messages = [{ type: "assistant", tokens, content: [] }, { role: "summary" }, { type: "user", text: "x".repeat(40) }];
+    await controller.onPrompt("s");
+    expect(calls).toBe(1);
+    expect(activity[0]?.detail).toEqual({ idleMinutes: 100000 / 60000, estimatedTokens: 10, source: "estimate" });
+    now = 200000;
+    messages = [{ type: "assistant", content: [{ type: "reasoning", text: "x".repeat(4000) }, { type: "text", text: "small" }] }];
+    await controller.onPrompt("s");
+    expect(calls).toBe(1);
+    messages = [{ type: "assistant", tokens: { ...tokens, input: Infinity }, content: [{ type: "text", text: "x".repeat(40) }] }];
+    await controller.onPrompt("s");
+    expect(calls).toBe(2);
+    expect(activity[1]?.detail).toEqual({ idleMinutes: 100000 / 60000, estimatedTokens: 10, source: "estimate" });
 });
 
 test("resume controller skips small contexts and disabled prompts", async () => {

@@ -30,6 +30,9 @@ function estimateContextTokens(messages: unknown[]): number {
             continue;
         }
         for (const value of message.content) {
+            if (value && typeof value === "object" && "type" in value && value.type === "reasoning") {
+                continue;
+            }
             if (value && typeof value === "object" && "type" in value && value.type === "tool" && "state" in value
                 && value.state && typeof value.state === "object") {
                 const state = value.state as Record<string, unknown>;
@@ -46,6 +49,35 @@ function estimateContextTokens(messages: unknown[]): number {
         }
     }
     return size / 4;
+}
+
+function contextTokens(messages: unknown[]): { estimatedTokens: number; source: "provider" | "estimate" } {
+    for (let index = messages.length - 1; index >= 0; index--) {
+        const value = messages[index];
+        if (!value || typeof value !== "object") {
+            continue;
+        }
+        const message = value as Record<string, unknown>;
+        if (message.type === "compaction" || message.role === "compaction" || message.type === "summary" || message.role === "summary") {
+            break;
+        }
+        if (message.type !== "assistant" && message.role !== "assistant") {
+            continue;
+        }
+        const tokens = message.tokens;
+        if (!tokens || typeof tokens !== "object" || !("input" in tokens) || !("cache" in tokens)
+            || typeof tokens.input !== "number" || !Number.isFinite(tokens.input)
+            || !tokens.cache || typeof tokens.cache !== "object"
+            || !("read" in tokens.cache) || typeof tokens.cache.read !== "number" || !Number.isFinite(tokens.cache.read)
+            || !("write" in tokens.cache) || typeof tokens.cache.write !== "number" || !Number.isFinite(tokens.cache.write)) {
+            continue;
+        }
+        const estimatedTokens = tokens.input + tokens.cache.read + tokens.cache.write;
+        if (Number.isFinite(estimatedTokens)) {
+            return { estimatedTokens, source: "provider" };
+        }
+    }
+    return { estimatedTokens: estimateContextTokens(messages), source: "estimate" };
 }
 
 export function createResumeController(deps: {
@@ -98,13 +130,13 @@ export function createResumeController(deps: {
             if (!shouldCompactOnResume({ now, lastRequestAt, ...options, estimatedTokens: options.minContextTokens })) {
                 return;
             }
-            const estimatedTokens = estimateContextTokens(await deps.loadContext(sessionID));
+            const { estimatedTokens, source } = contextTokens(await deps.loadContext(sessionID));
             if (!shouldCompactOnResume({ now, lastRequestAt, ...options, estimatedTokens })) {
                 return;
             }
-            deps.log(`resume compaction for ${sessionID} after ${Math.floor((now - lastRequestAt!) / 60000)} min idle, ~${Math.round(estimatedTokens)} tokens`);
+            deps.log(`resume compaction for ${sessionID} after ${Math.floor((now - lastRequestAt!) / 60000)} min idle, ~${Math.round(estimatedTokens)} tokens (source: ${source})`);
             await deps.compact({ sessionID, delivery: "steer" });
-            recordActivity(deps.activity, { level: "info", event: "resume", session: sessionID, project: deps.project, detail: { idleMinutes: (now - lastRequestAt!) / 60000, estimatedTokens } });
+            recordActivity(deps.activity, { level: "info", event: "resume", session: sessionID, project: deps.project, detail: { idleMinutes: (now - lastRequestAt!) / 60000, estimatedTokens, source } });
             await persist(sessionID, now);
         });
     }
