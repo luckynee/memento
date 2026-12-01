@@ -27,7 +27,7 @@ https://github.com/user-attachments/assets/db553aa3-a786-4887-8c0c-f3c0387be2dc
 | **Short session** (12 turns, no switch/break; 3 runs/arm) | 2.04M mean input | 2.05M mean input | 12/12 quiz (parity) | **~0% (parity)** |
 | **Model switch turn** (sandboxed, 3 runs/arm) | 277.7k mean input (50.2 s) | 31.3k mean input (2.5 s) | 12/12 quiz (parity) | **~89% fewer tokens** |
 | **Resume after a break** (91.7 min real idle) | 208,145 uncached input (5.0 s) | 25,327 total input (3.4 s) | Exact recall (both arms) | **~88% fewer tokens** |
-| **Long single-model session** (93 turns, 5–8 compactions; 3 runs/arm) | 88.6M mean input | 84.7M mean input | **35/36 vs 33/36 quiz** | **~4% (parity)**, 0-token compaction |
+| **Long single-model session** (93 turns, 5–8 compactions; 3 runs/arm) | 88.6M mean input | 84.7M mean input | 33/36 native, **35/36** memento | **~4% (parity)**, 0-token compaction |
 | **Long session + switch & 90-min break** (2 runs/arm) | switch 217–235k, post-break 250–253k | switch 34–42k, post-break 67–69k | All features passed (parity) | **~32% lower est. cost** |
 
 Short single-model sessions without switches, breaks, or compaction see parity (~7 tokens first-request overhead in plain runs), and digests omit verbatim file contents so agents may re-read files after a switch or compaction. Native long-session totals include OpenCode's compaction summary calls. See [benchmarks and caveats](docs/BENCHMARKS.md) for setups, cost estimates, and limits.
