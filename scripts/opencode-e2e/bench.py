@@ -70,6 +70,9 @@ REPORT_METRICS = [
     ("reasoning", "reasoning tokens"),
     ("cost_usd", "est. cost (USD)"),
     ("transcript_tokens", "transcript tokens (chars/4)"),
+    ("summary_requests", "native summary requests"),
+    ("summary_input", "native summary input tokens"),
+    ("summary_cost_usd", "native summary est. cost (USD)"),
     ("peak_context", "peak context tokens"),
     ("last_context", "last request context tokens"),
     ("compactions", "compactions"),
@@ -1212,6 +1215,52 @@ def request_rows(messages):
     return rows
 
 
+def opencode_database_path():
+    data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(data_home) / "opencode" / "opencode.db"
+
+
+def compaction_usage_rows(session_id):
+    database = opencode_database_path()
+    if not session_id or not database.exists():
+        return []
+    connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+    try:
+        stored = connection.execute(
+            "SELECT id, data FROM session_message WHERE session_id = ? AND type = 'compaction' ORDER BY seq",
+            (session_id,),
+        ).fetchall()
+    finally:
+        connection.close()
+    rows = []
+    for message_id, data in stored:
+        message = json.loads(data)
+        tokens = message.get("tokens")
+        if not isinstance(tokens, dict):
+            continue
+        cache = tokens.get("cache") or {}
+        model = message.get("model") or {}
+        created = int((message.get("time") or {}).get("created") or 0)
+        input_tokens = int(tokens.get("input") or 0)
+        cache_read = int(cache.get("read") or 0)
+        cache_write = int(cache.get("write") or 0)
+        rows.append({
+            "message_id": message_id,
+            "provider": model.get("providerID", ""),
+            "model": model.get("id", ""),
+            "created": created,
+            "completed": created,
+            "summary": True,
+            "input": input_tokens,
+            "output": int(tokens.get("output") or 0),
+            "reasoning": int(tokens.get("reasoning") or 0),
+            "cache_read": cache_read,
+            "cache_write": cache_write,
+            "total_input": input_tokens + cache_read + cache_write,
+        })
+    return rows
+
+
 def lifecycle_events(messages, rows, activity):
     events = []
     seen = set()
@@ -1262,9 +1311,11 @@ def collect_run(run_dir):
     activity = read_jsonl(run_dir / "metrics" / "activity.jsonl")
     messages = export_messages(export_session(run_dir, session_id)) if session_id else []
     prices = read_json(HERE / "prices.json", {})
-    rows = request_rows(messages)
+    rows = sorted(request_rows(messages) + [row for row in compaction_usage_rows(session_id) if row["total_input"] or row["output"]], key=lambda row: row["created"])
     for row in rows:
         row["cost_usd"] = request_cost(prices, row)
+    summary_rows = [row for row in rows if row["summary"]]
+    turn_rows = [row for row in rows if not row["summary"]]
     with (run_dir / "metrics" / "requests.jsonl").open("w", encoding="utf-8") as handle:
         for row in rows:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -1295,7 +1346,7 @@ def collect_run(run_dir):
             "usage_limit_wait_s": sum(record.get("usage_limit_wait_s", 0) for record in usage_limited),
             "wall_s": round(sum(record["wall_s"] for record in attempts), 1),
             "llm_wall_s": round(sum(max(row["completed"] - row["created"], 0) for row in rows) / 1000, 1),
-            "requests": len(rows),
+            "requests": len(turn_rows),
             "input_total": sum(row["total_input"] for row in rows),
             "uncached_input": sum(row["input"] for row in rows),
             "cache_read": sum(row["cache_read"] for row in rows),
@@ -1304,8 +1355,11 @@ def collect_run(run_dir):
             "reasoning": sum(row["reasoning"] for row in rows),
             "cost_usd": None if any(cost is None for cost in costs) else sum(costs),
             "transcript_tokens": transcript_chars // 4,
-            "peak_context": max((row["total_input"] for row in rows), default=0),
-            "last_context": rows[-1]["total_input"] if rows else 0,
+            "summary_requests": len(summary_rows),
+            "summary_input": sum(row["total_input"] for row in summary_rows),
+            "summary_cost_usd": None if any(row["cost_usd"] is None for row in summary_rows) else sum(row["cost_usd"] for row in summary_rows),
+            "peak_context": max((row["total_input"] for row in turn_rows), default=0),
+            "last_context": turn_rows[-1]["total_input"] if turn_rows else 0,
             "compactions": len(compaction_events),
             "switches": len(switch_events),
             "first_after_compaction_input": mean_or_none([entry["total_input"] for entry in compaction_after]),
