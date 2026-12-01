@@ -5,7 +5,7 @@
 <img alt="memento" src=".github/assets/logo-light.svg" width="440">
 </picture>
 </p>
-<p align="center">Local session memory for coding agents.</p>
+<p align="center">Local session memory for coding agents — built to avoid cold-cache token spikes in OpenCode.</p>
 <p align="center">
 <a href="https://github.com/luckynee/memento/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/luckynee/memento/actions/workflows/ci.yml/badge.svg"></a>
 <a href="https://github.com/luckynee/memento/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/luckynee/memento"></a>
@@ -15,10 +15,22 @@
 https://github.com/user-attachments/assets/db553aa3-a786-4887-8c0c-f3c0387be2dc
 
 
-- Switch models in an OpenCode session without resending the whole transcript.
-- Let a new session or another supported agent pick up what you decided.
-- Search past work for decisions, commands, and changed files.
-- Keep session memory on your machine with the default local setup.
+- **Switch models in OpenCode without resending the whole transcript:** replaces a cold full-history replay with a byte-stable digest and recent tail.
+- **Avoid cold-cache resumes and LLM compaction calls:** optional idle-resume compaction (after a break) and local memento compaction build digests locally at zero model tokens.
+- **Carry decisions across sessions, subagents, and agents:** keyed decisions, parent digests for subagents, and cross-session search for decisions, commands, and changed files.
+- **100% local, zero Docker:** native Rust daemon with SQLite FTS5 + Candle embeddings (~155 MB idle RSS, ~20 ms median search).
+
+## Measured in OpenCode
+
+| Scenario | Native | With memento | Accuracy / recall | Total cost / token win |
+| --- | --- | --- | --- | --- |
+| **Short session** (12 turns, no switch/break; 3 runs/arm) | 2.04M mean input | 2.05M mean input | 12/12 quiz (parity) | **~0% (parity)** |
+| **Model switch turn** (sandboxed, 3 runs/arm) | 277.7k mean input (50.2 s) | 31.3k mean input (2.5 s) | 12/12 quiz (parity) | **~89% fewer tokens** |
+| **Resume after a break** (91.7 min real idle) | 208,145 uncached input (5.0 s) | 25,327 total input (3.4 s) | Exact recall (both arms) | **~88% fewer tokens** |
+| **Long single-model session** (93 turns, 5–8 compactions; 3 runs/arm) | 88.6M mean input | 84.7M mean input | **35/36 vs 33/36 quiz** | **~4% (parity)**, 0-token compaction |
+| **Long session + switch & 90-min break** (2 runs/arm) | switch 217–235k, post-break 250–253k | switch 34–42k, post-break 67–69k | All features passed (parity) | **~32% lower est. cost** |
+
+Short single-model sessions without switches, breaks, or compaction see parity (~7 tokens first-request overhead in plain runs), and digests omit verbatim file contents so agents may re-read files after a switch or compaction. Native long-session totals include OpenCode's compaction summary calls. See [benchmarks and caveats](docs/BENCHMARKS.md) for setups, cost estimates, and limits.
 
 ## Install
 
@@ -28,7 +40,13 @@ memento setup
 memento doctor
 ```
 
-The installer may offer setup automatically. SQLite is the only storage backend, and the daemon runs natively on the host. There is no native Windows binary; Windows users can run memento under WSL. See the [user guide](docs/GUIDE.md) for requirements and installation, or [migrate an older Qdrant setup](docs/GUIDE.md#moving-legacy-qdrant-data-to-sqlite).
+To enable OpenCode idle-resume compaction and zero-token local compaction (both opt-in by default):
+
+```sh
+memento setup --harness opencode --resume on --compaction memento
+```
+
+The installer verifies SHA-256 checksums, embeds the OpenCode plugin bundle (no Docker or Bun required), and may launch `memento setup` automatically. SQLite is the only storage backend, and the daemon runs natively on the host; uninstall cleanly with `memento remove`. There is no native Windows binary; Windows users can run memento under WSL. See the [user guide](docs/GUIDE.md) for requirements and installation, or [migrate an older Qdrant setup](docs/GUIDE.md#moving-legacy-qdrant-data-to-sqlite).
 
 ## Supported agents
 

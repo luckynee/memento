@@ -21,9 +21,9 @@
 Alternatively, install the packages with Rust and Cargo:
 
 ```sh
-cargo install --locked --git https://github.com/luckynee/memento --tag v0.4.0 memento-cli
-cargo install --locked --git https://github.com/luckynee/memento --tag v0.4.0 memento-mcp
-cargo install --locked --git https://github.com/luckynee/memento --tag v0.4.0 mementod
+cargo install --locked --git https://github.com/luckynee/memento --tag v0.6.0 memento-cli
+cargo install --locked --git https://github.com/luckynee/memento --tag v0.6.0 memento-mcp
+cargo install --locked --git https://github.com/luckynee/memento --tag v0.6.0 mementod
 ```
 
 A Git-based Cargo install does not build the OpenCode plugin bundle. For OpenCode, use the release installer or configure a [development checkout](../adapters/opencode/README.md).
@@ -36,7 +36,7 @@ curl -fsSL https://github.com/luckynee/memento/releases/latest/download/install.
 
 The installer downloads `memento`, `memento-mcp` and `mementod`, verifies their archive's SHA-256 checksum, and runs `memento setup` when a terminal is available.
 
-Set `MEMENTO_VERSION` to select a release (for example `0.4.0` or `v0.4.0`), `MEMENTO_INSTALL_DIR` to change the binary directory (default `~/.local/bin`), or `MEMENTO_NO_SETUP=1` to skip setup.
+Set `MEMENTO_VERSION` to select a release (for example `0.6.0` or `v0.6.0`), `MEMENTO_INSTALL_DIR` to change the binary directory (default `~/.local/bin`), or `MEMENTO_NO_SETUP=1` to skip setup.
 
 ## Setup
 
