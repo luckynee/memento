@@ -5,7 +5,7 @@
 <img alt="memento" src=".github/assets/logo-light.svg" width="440">
 </picture>
 </p>
-<p align="center">Local session memory for coding agents — built to avoid cold-cache token spikes in OpenCode.</p>
+<p align="center">Your agents forget. Memento remembers.</p>
 <p align="center">
 <a href="https://github.com/luckynee/memento/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/luckynee/memento/actions/workflows/ci.yml/badge.svg"></a>
 <a href="https://github.com/luckynee/memento/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/luckynee/memento"></a>
