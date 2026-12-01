@@ -492,7 +492,7 @@ def parse_tap_summary(output):
 
 
 def tap_counts_from_results(output):
-    outcomes = re.findall(r"^\s+(not ok|ok) \d+ - ", output, re.MULTILINE)
+    outcomes = [outcome for outcome, title in re.findall(r"^(not ok|ok) \d+ - (.*)$", output, re.MULTILINE) if not title.rstrip().endswith(".mjs")]
     failed = sum(1 for outcome in outcomes if outcome == "not ok")
     return {"tests": len(outcomes) or None, "pass": len(outcomes) - failed, "fail": failed}
 
@@ -603,8 +603,29 @@ def finalize_accuracy(run_dir, scenario):
     return result
 
 
+def turn_final_text(run_dir, record):
+    stdout_path = run_dir / record["stdout"] if record.get("stdout") else None
+    if not stdout_path or not stdout_path.exists():
+        return None
+    texts_by_message = {}
+    for line in stdout_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        part = event.get("part") if isinstance(event, dict) else None
+        if event.get("type") != "text" or not isinstance(part, dict):
+            continue
+        texts_by_message.setdefault(part.get("messageID"), []).append(part.get("text", ""))
+    if not texts_by_message:
+        return None
+    return "\n".join(list(texts_by_message.values())[-1])
+
+
 def grade_turn(run_dir, smoke, scenario, record):
-    answer = last_assistant_text(run_dir, record["session_id"])
+    answer = turn_final_text(run_dir, record)
+    if answer is None:
+        answer = last_assistant_text(run_dir, record["session_id"])
     answers_dir = run_dir / "metrics" / "answers"
     answers_dir.mkdir(parents=True, exist_ok=True)
     (answers_dir / f"{record['index']:03d}-{record['kind']}.md").write_text(answer, encoding="utf-8")
