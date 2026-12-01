@@ -79,3 +79,11 @@ test("memory hint is enabled only by true", () => {
     }
     expect(resolveOptions({ memoryHint: true }).memoryHint).toBe(true);
 });
+
+test("record hint is enabled by default and disabled only by false", () => {
+    expect(resolveOptions({}).recordHint).toBe(true);
+    expect(resolveOptions({ recordHint: false }).recordHint).toBe(false);
+    for (const recordHint of [undefined, null, [], "false", 0, true, {}]) {
+        expect(resolveOptions({ recordHint }).recordHint).toBe(true);
+    }
+});

@@ -58,6 +58,7 @@ export function resolveOptions(raw: Record<string, unknown>) {
         resume,
         projectPrimer,
         memoryHint: raw.memoryHint === true,
+        recordHint: raw.recordHint !== false,
         subagentMemory: isSubagentMemoryMode(raw.subagentMemory) ? raw.subagentMemory : "digest" as const,
         subagentMemoryAgents,
         subagentDigestBudget,

@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { frameContinuation } from "../src/commands";
 import plugin, { projectKey } from "../src/index";
 import { MEMORY_HINT } from "../src/memory-hint";
+import { RECORD_HINT } from "../src/record-hint";
 
 test("uses the canonical project path when available", () => {
     expect(projectKey({ id: "id", canonical: "/checkout" }, "/location")).toBe("/checkout");
@@ -61,7 +62,7 @@ test("context claims inject once, preserve existing continuation, and coexist wi
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, jevUrl: "ignored", reconcile: false, tailUserTurns: 1 },
+        options: { jev: false, jevUrl: "ignored", reconcile: false, tailUserTurns: 1, recordHint: false },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -142,6 +143,59 @@ test("context claims inject once, preserve existing continuation, and coexist wi
     }
 });
 
+test("record hint is injected for owned sessions by default and omitted when disabled or not owned", async () => {
+    const values = new Map<string, unknown>();
+    const hooks = new Map<string, (event: any) => Promise<void>>();
+    const registration = () => ({ async dispose() {} });
+    const createContext = (recordHint?: boolean) => ({
+        options: { reconcile: false, activityLog: false, ...(recordHint === undefined ? {} : { recordHint }) },
+        location: { project: { id: "p" } },
+        storage: {
+            async get(key: string) { return values.get(key); },
+            async set(key: string, value: unknown) { values.set(key, value); },
+        },
+        session: {
+            async get({ sessionID }: { sessionID: string }) {
+                return { projectID: "p", ...(sessionID === "child" ? { parentID: "parent" } : {}) };
+            },
+            async context() { return []; },
+            async hook(name: string, handler: (event: any) => Promise<void>) { hooks.set(name, handler); return registration(); },
+            instructions: { entry: { async put() {} } },
+        },
+        tool: { async transform() { return registration(); } },
+        command: { async transform() { return registration(); } },
+        event: {
+            async *subscribe(input: { signal: AbortSignal }) {
+                if (!input.signal.aborted) {
+                    await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true }));
+                }
+            },
+        },
+    }) as unknown as Plugin.Context;
+    let cleanup: void | (() => void | Promise<void>) = undefined;
+    try {
+        cleanup = await plugin.setup(createContext());
+        const event = (sessionID: string) => ({
+            sessionID,
+            model: { providerID: "p", id: "m" },
+            system: [] as { type: string; text: string }[],
+            messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }],
+        });
+        const owned = event("primary");
+        await hooks.get("context")!(owned);
+        expect(owned.system).toEqual([{ type: "text", text: RECORD_HINT }]);
+        const disabled = event("disabled");
+        cleanup = await plugin.setup(createContext(false));
+        await hooks.get("context")!(disabled);
+        expect(disabled.system).toEqual([]);
+        const child = event("child");
+        await hooks.get("context")!(child);
+        expect(child.system).toEqual([]);
+    } finally {
+        await cleanup?.();
+    }
+});
+
 test("memory hint survives switch rewriting and coexists with a continuation", async () => {
     const values = new Map<string, unknown>();
     const hooks = new Map<string, (event: any) => Promise<void>>();
@@ -158,7 +212,7 @@ test("memory hint survives switch rewriting and coexists with a continuation", a
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { reconcile: false, activityLog: false, memoryHint: true, subagentMemory: "off", tailUserTurns: 1 },
+        options: { reconcile: false, activityLog: false, memoryHint: true, recordHint: false, subagentMemory: "off", tailUserTurns: 1 },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -237,7 +291,7 @@ test("project primer skips subagents and claimed continuations", async () => {
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { reconcile: false, activityLog: false, projectPrimer: true, subagentMemory: "off" },
+        options: { reconcile: false, activityLog: false, projectPrimer: true, recordHint: false, subagentMemory: "off" },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -295,7 +349,7 @@ test("project primer sends configured policy to one daemon request for an eligib
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { reconcile: false, activityLog: false, harness: "custom-opencode", projectPrimer: true },
+        options: { reconcile: false, activityLog: false, harness: "custom-opencode", projectPrimer: true, recordHint: false },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -354,7 +408,7 @@ test("project primer skips API calls for ineligible sessions", async () => {
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { reconcile: false, activityLog: false, projectPrimer: true, memoryHint: true },
+        options: { reconcile: false, activityLog: false, projectPrimer: true, memoryHint: true, recordHint: false },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },

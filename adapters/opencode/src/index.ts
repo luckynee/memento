@@ -8,6 +8,7 @@ import { createIngestor } from "./ingest";
 import { injectMemoryHint } from "./memory-hint";
 import { resolveOptions } from "./options";
 import { createProjectPrimerController } from "./project-primer";
+import { injectRecordHint } from "./record-hint";
 import { createResumeController } from "./resume";
 import { createSessionOwnership, normalizeDirectory } from "./session-ownership";
 import { createSubagentMemoryController } from "./subagent-memory";
@@ -266,6 +267,9 @@ export default Plugin.define({
             }
             if (options.memoryHint) {
                 injectMemoryHint(event);
+            }
+            if (options.recordHint) {
+                injectRecordHint(event);
             }
         });
         const compactionRegistration = await ctx.session.hook("compaction", async (event) => {

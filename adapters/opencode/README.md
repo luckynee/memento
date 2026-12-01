@@ -39,6 +39,7 @@ Alternatively, add the checkout plugin to `opencode.jsonc` manually:
 | `compaction` | `"native"` | `"memento"` replaces same-model compaction with the memento digest plus a recent tail and current-turn context at zero model cost; falls back to native on errors |
 | `resume` | disabled | `true` or `{ idleMinutes, minContextTokens }` compacts before a resumed prompt after more than 60 idle minutes and at least 100000 context tokens (provider-reported when available, otherwise estimated) by default; enable with `memento setup --harness opencode --resume on --compaction memento`; `compaction: "memento"` avoids model summarisation cost |
 | `memoryHint` | `false` | Add a constant memory search instruction to every owned primary session request |
+| `recordHint` | `true` | Add a constant instruction to record project decisions, constraints, and preferences with `memory_note` to every owned primary session request; set to `false` to disable |
 | `subagentMemory` | `"digest"` | Default subagent mode: `"off"`, `"digest"`, or `"filtered"`; enabled modes inject frozen root memory, and `"filtered"` omits the parent's newest user request and acknowledgement notes shorter than 40 characters |
 | `subagentMemoryAgents` | `{}` | Map agent IDs to `"off"`, `"digest"`, or `"filtered"` to override the default mode; invalid entries are ignored |
 | `subagentDigestBudget` | `12000` | Positive integer character budget for the subagent digest |
