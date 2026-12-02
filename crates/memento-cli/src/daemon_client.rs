@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use memento_core::protocol::ErrorBody;
 use reqwest::blocking::{Client, Request, RequestBuilder, Response};
 
 use crate::cli::*;
@@ -70,10 +69,7 @@ impl CliError {
 }
 
 pub(crate) fn response_error(status: reqwest::StatusCode, body: &str) -> CliError {
-    match serde_json::from_str::<ErrorBody>(body) {
-        Ok(error) => CliError::other(format!("{}: {}", error.error.code, error.error.message)),
-        Err(_) => CliError::other(format!("HTTP {status}: {}", body.trim())),
-    }
+    CliError::other(memento_client::describe_daemon_error(status, body))
 }
 
 pub(crate) fn parse_response<T: serde::de::DeserializeOwned>(body: &str) -> Result<T, CliError> {

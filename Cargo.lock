@@ -1840,6 +1840,7 @@ dependencies = [
  "dialoguer",
  "flate2",
  "jsonc-parser",
+ "memento-client",
  "memento-core",
  "reqwest 0.13.5",
  "serde",
@@ -1848,6 +1849,15 @@ dependencies = [
  "tar",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "memento-client"
+version = "0.6.0"
+dependencies = [
+ "memento-core",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1867,6 +1877,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "memento-client",
  "memento-core",
  "reqwest 0.13.5",
  "rmcp",

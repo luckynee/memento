@@ -19,6 +19,7 @@ clap = { version = "4.6.8", features = ["derive", "env"] }
 dialoguer = "=0.12.0"
 flate2 = "1.1.2"
 jsonc-parser = { version = "0.34.0", features = ["cst", "serde_json"] }
+memento-client = { path = "../memento-client" }
 memento-core = { path = "../memento-core" }
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "query", "rustls"] }
 sha2 = "0.10.9"

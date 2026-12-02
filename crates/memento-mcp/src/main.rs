@@ -5,10 +5,11 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 use clap::Parser;
+use memento_client::{describe_daemon_error, project_key};
 use memento_core::key::{normalize_key, render_keyed_note};
 use memento_core::protocol::{
-    DEFAULT_SEARCH_LIMIT, DigestResponse, ErrorBody, IngestItem, IngestRequest, IngestResponse,
-    Kind, MAX_SEARCH_LIMIT, Role, Scope, SearchRequest, SearchResponse,
+    DEFAULT_SEARCH_LIMIT, DigestResponse, IngestItem, IngestRequest, IngestResponse, Kind,
+    MAX_SEARCH_LIMIT, Role, Scope, SearchRequest, SearchResponse,
 };
 use memento_core::reference::{format_continuation, format_digest, format_search, neutralize};
 use reqwest::{Client, Method, RequestBuilder, Url};
@@ -36,36 +37,6 @@ struct Args {
     project: Option<PathBuf>,
     #[arg(long)]
     session: Option<String>,
-}
-
-fn project_key(directory: &Path) -> Result<String> {
-    let directory = directory.canonicalize().with_context(|| {
-        format!(
-            "cannot canonicalize project directory {}",
-            directory.display()
-        )
-    })?;
-    let output = Command::new("git")
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .current_dir(&directory)
-        .output();
-    let project = match output {
-        Ok(output) if output.status.success() => {
-            let common = std::str::from_utf8(&output.stdout)
-                .context("git common directory is not UTF-8")?
-                .trim_end_matches(['\r', '\n']);
-            Path::new(common)
-                .parent()
-                .ok_or_else(|| anyhow!("git common directory has no parent"))?
-                .canonicalize()
-                .context("cannot canonicalize git common directory parent")?
-        }
-        _ => directory,
-    };
-    project
-        .into_os_string()
-        .into_string()
-        .map_err(|_| anyhow!("project directory is not UTF-8"))
 }
 
 fn resolve_project_directory<F>(
@@ -174,7 +145,7 @@ impl Server {
             &workspaces,
             || std::env::current_dir().context("cannot determine current directory"),
         )?;
-        project_key(&directory)
+        Ok(project_key(&directory)?)
     }
 
     fn request(&self, method: Method, path: &str) -> Result<RequestBuilder> {
@@ -241,10 +212,7 @@ impl Server {
             .await
             .context("cannot read daemon response")?;
         if !status.is_success() {
-            return Err(match serde_json::from_str::<ErrorBody>(&body) {
-                Ok(error) => anyhow!("{}: {}", error.error.code, error.error.message),
-                Err(_) => anyhow!("HTTP {status}: {}", body.trim()),
-            });
+            return Err(anyhow!(describe_daemon_error(status, &body)));
         }
         serde_json::from_str(&body).context("invalid daemon response")
     }
@@ -676,52 +644,6 @@ mod tests {
                 PathBuf::from("/cwd")
             );
         }
-    }
-
-    #[test]
-    fn project_key_identifies_main_and_linked_worktrees() {
-        let temp = tempfile::tempdir().unwrap();
-        let repo = temp.path().join("repo");
-        let linked = temp.path().join("linked");
-        std::fs::create_dir(&repo).unwrap();
-        let git = |args: &[&str]| {
-            let output = Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        };
-        git(&["init", "-q"]);
-        git(&[
-            "-c",
-            "user.name=test",
-            "-c",
-            "user.email=test@example.invalid",
-            "commit",
-            "--allow-empty",
-            "-qm",
-            "initial",
-        ]);
-        git(&[
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "linked",
-            linked.to_str().unwrap(),
-        ]);
-        let expected = repo.canonicalize().unwrap().to_str().unwrap().to_owned();
-        assert_eq!(project_key(&repo).unwrap(), expected);
-        assert_eq!(project_key(&linked).unwrap(), expected);
-        assert_eq!(
-            project_key(temp.path()).unwrap(),
-            temp.path().canonicalize().unwrap().to_str().unwrap()
-        );
     }
 
     #[tokio::test]

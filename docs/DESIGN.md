@@ -27,6 +27,7 @@ OpenCode plugin (TypeScript, adapters/opencode)      memento (Rust workspace)
 ```
 
 - `memento-core` owns pure, harness-agnostic memory logic: neutral protocol types, segmentation, echo classification, lineage, ranking and digest rendering. It does not depend on a harness SDK, model runtime or storage engine.
+- `memento-client` owns Rust helpers shared by the CLI and MCP server: project-key derivation for linked worktrees and daemon error text. It has no HTTP transport; the CLI (blocking) and MCP (async, autostart retry) keep their own clients.
 - `mementod` owns persistence, embedding, scoped retrieval and memory selection. It applies common defaults to neutral requests and returns selected, ordered data; it does not subscribe to harness events or rewrite native conversation history.
 - Adapters own native events, transcript normalization, and context injection or replacement. CLI and MCP translate requests and present daemon results. OpenCode-specific context budgets, tail rendering, and native compaction execution remain in OpenCode.
 - OpenCode is the flagship. Claude Code, Codex, and agy keep their existing integrations and can adopt shared memory capabilities where their verified hooks allow it.

@@ -1,7 +1,6 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use clap::{Args, ValueEnum};
@@ -194,34 +193,7 @@ pub(super) fn project_key(dir: Option<&Path>) -> Result<String, CliError> {
         None => env::current_dir()
             .map_err(|error| CliError::other(format!("cannot get current directory: {error}")))?,
     };
-    let canonical = dir.canonicalize().map_err(|error| {
-        CliError::other(format!("cannot canonicalize {}: {error}", dir.display()))
-    })?;
-    let git = Command::new("git")
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .current_dir(&canonical)
-        .output()
-        .map_err(|error| {
-            CliError::other(format!(
-                "cannot run git in {}: {error}",
-                canonical.display()
-            ))
-        })?;
-    let key = if git.status.success() {
-        let common = String::from_utf8(git.stdout)
-            .map_err(|error| CliError::other(format!("git returned invalid UTF-8: {error}")))?;
-        let common = Path::new(common.trim());
-        common
-            .parent()
-            .ok_or_else(|| CliError::other("git common directory has no parent"))?
-            .canonicalize()
-            .map_err(|error| CliError::other(format!("cannot canonicalize git project: {error}")))?
-    } else {
-        canonical
-    };
-    key.into_os_string()
-        .into_string()
-        .map_err(|_| CliError::other("project path is not UTF-8"))
+    memento_client::project_key(&dir).map_err(|error| CliError::other(error.to_string()))
 }
 
 pub(super) fn project_argument_key(project: &Path) -> Result<String, CliError> {
