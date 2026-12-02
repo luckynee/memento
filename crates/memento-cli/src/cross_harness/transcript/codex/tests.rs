@@ -1,5 +1,9 @@
-use super::*;
-use crate::cross_harness::tests::fixture;
+use crate::cross_harness::Harness;
+use crate::cross_harness::test_support::fixture;
+use crate::cross_harness::transcript::codex::codex_output;
+use crate::cross_harness::transcript::{Transcript, codex_exec, parse_transcript};
+use memento_core::protocol::IngestRequest;
+use serde_json::json;
 
 #[test]
 fn codex_fixture_pairs_tools_and_detects_exit_code() {
@@ -165,4 +169,23 @@ fn codex_output_strips_only_complete_code_mode_envelopes() {
     }));
     assert_eq!(output, "Exit code: 1\nerror");
     assert!(!ok);
+}
+
+#[test]
+fn codex_fork_metadata_matches_session_and_nonfork_is_unchanged() {
+    let parsed = parse_transcript(&fixture("codex.jsonl"), Harness::Codex, 0).unwrap();
+    assert!(parsed.codex_forks.is_empty());
+    let parsed = parse_transcript(&fixture("codex-fork.jsonl"), Harness::Codex, u64::MAX).unwrap();
+    assert!(!parsed.codex_forks.contains_key("other-session"));
+    assert_eq!(parsed.codex_forks["fork"].parent, "parent");
+    let mut parsed = Transcript::default();
+    for parent in ["", "same"] {
+        parsed.codex(
+            &json!({"type":"session_meta","payload":{
+                "id":"same","forked_from_id":parent,"timestamp":"2026-11-20T10:00:00Z"
+            }}),
+            0,
+        );
+    }
+    assert!(parsed.codex_forks.is_empty());
 }

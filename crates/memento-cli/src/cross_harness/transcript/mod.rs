@@ -1,3 +1,6 @@
+use crate::CliError;
+use crate::cross_harness::Harness;
+use crate::cross_harness::recall::mark_recalled_items;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -5,9 +8,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use memento_core::protocol::{IngestItem, Role, ToolCall};
-use serde_json::{Value, json};
-
-use super::*;
+use serde_json::Value;
 
 mod agy;
 mod claude;

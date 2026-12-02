@@ -1,5 +1,10 @@
-use super::*;
-use crate::cross_harness::tests::fixture;
+use crate::cross_harness::test_support::fixture;
+use crate::cross_harness::transcript::{parse_transcript, wait_for_claude_turn};
+use crate::cross_harness::{Harness, ImportArgs};
+use serde_json::json;
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
 
 #[test]
 fn claude_fixture_pairs_tools_and_filters_scaffolding() {

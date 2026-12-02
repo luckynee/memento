@@ -1,5 +1,7 @@
-use super::*;
-use crate::cross_harness::tests::fixture;
+use crate::cross_harness::Harness;
+use crate::cross_harness::test_support::fixture;
+use crate::cross_harness::transcript::{parse_transcript, resolve_agy_transcript};
+use std::fs;
 
 #[test]
 fn agy_fixture_and_transcript_resolution() {
