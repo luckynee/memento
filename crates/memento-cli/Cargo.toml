@@ -3,7 +3,7 @@ name = "memento-cli"
 version.workspace = true
 license.workspace = true
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.94"
 build = "build.rs"
 
 [[bin]]
