@@ -1,0 +1,33 @@
+{
+  "harness": "opencode",
+  "items": [
+    {
+      "injected": true,
+      "key": "release.codename",
+      "kind_hint": "decision",
+      "recalled": true,
+      "role": "assistant",
+      "source_id": "message-1",
+      "text": "A representative memory",
+      "tool": {
+        "input": {
+          "query": "release"
+        },
+        "name": "memory_search",
+        "ok": true,
+        "output": "Found a memory"
+      },
+      "ts": "2026-11-30T12:34:56Z"
+    }
+  ],
+  "project": "project-1",
+  "recall": [
+    {
+      "source_ids": [
+        "message-1"
+      ],
+      "text": "A representative memory"
+    }
+  ],
+  "session": "session-1"
+}

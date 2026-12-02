@@ -1,0 +1,15 @@
+{
+  "collected_at": null,
+  "created": null,
+  "deleted_at": null,
+  "deleted_reason": null,
+  "harness": "opencode",
+  "last_active_at": null,
+  "parent": null,
+  "parent_cutoff": null,
+  "parent_harness": null,
+  "project": "project-1",
+  "retention": "continuation",
+  "session": "session-1",
+  "title": null
+}

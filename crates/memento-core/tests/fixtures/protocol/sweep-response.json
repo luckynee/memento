@@ -1,0 +1,14 @@
+{
+  "removed": [
+    {
+      "harness": "opencode",
+      "session": "session-1"
+    }
+  ],
+  "stale": [
+    {
+      "harness": "opencode",
+      "session": "session-1"
+    }
+  ]
+}

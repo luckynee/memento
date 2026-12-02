@@ -1,0 +1,6 @@
+{
+  "claimed": true,
+  "digest": "Parent digest",
+  "parent": "parent-1",
+  "parent_harness": "codex"
+}

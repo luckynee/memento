@@ -1,0 +1,16 @@
+{
+  "harness": "opencode",
+  "items": [
+    {
+      "injected": false,
+      "kind_hint": null,
+      "role": "assistant",
+      "source_id": "message-1",
+      "text": "A representative memory",
+      "tool": null,
+      "ts": "2026-11-30T12:34:56Z"
+    }
+  ],
+  "project": "project-1",
+  "session": "session-1"
+}

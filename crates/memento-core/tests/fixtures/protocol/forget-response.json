@@ -1,0 +1,10 @@
+{
+  "deleted": 1,
+  "sessions": [
+    {
+      "harness": "opencode",
+      "session": "session-1"
+    }
+  ],
+  "would_delete": 2
+}

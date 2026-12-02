@@ -1,0 +1,16 @@
+{
+  "hits": [
+    {
+      "harness": "opencode",
+      "id": "00000000-0000-0000-0000-000000000001",
+      "key": "release.codename",
+      "kind": "decision",
+      "path": "src/main.rs",
+      "score": 0.875,
+      "session": "session-1",
+      "superseded": true,
+      "text": "A representative memory",
+      "ts": "2026-11-30T12:34:56Z"
+    }
+  ]
+}

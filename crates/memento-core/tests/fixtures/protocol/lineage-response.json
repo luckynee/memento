@@ -1,0 +1,12 @@
+{
+  "lineage": [
+    {
+      "harness": "opencode",
+      "session": "session-1"
+    },
+    {
+      "harness": "codex",
+      "session": "parent-1"
+    }
+  ]
+}

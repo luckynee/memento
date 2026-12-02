@@ -1,0 +1,19 @@
+{
+  "duplicates": 0,
+  "keys": [
+    {
+      "key": "release.codename",
+      "possible_previous": {
+        "key": "release.name",
+        "preview": "Earlier release codename"
+      },
+      "replaced": 1,
+      "replaced_preview": "Previous codename",
+      "similar": [
+        "release.name"
+      ]
+    }
+  ],
+  "segments": 1,
+  "skipped": 0
+}

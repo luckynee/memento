@@ -1,0 +1,7 @@
+{
+  "dry_run": true,
+  "harness": "opencode",
+  "project": "project-1",
+  "scope": "lineage",
+  "session": "session-1"
+}

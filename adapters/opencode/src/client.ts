@@ -8,16 +8,27 @@ export type IngestItem = {
     role: "user" | "assistant" | "tool";
     text: string;
     kind_hint: string | null;
-    tool: { name: string; input: unknown; output: string; ok: boolean } | null;
+    tool: { name: string; input: unknown; output: string | null; ok: boolean } | null;
     injected?: boolean;
     recalled?: boolean;
     key?: string;
 };
 
+export const INGEST_ITEM_REQUIRED_KEYS = ["source_id", "ts", "role", "text", "kind_hint", "tool"] as const;
+export const INGEST_ITEM_OPTIONAL_KEYS = ["injected", "recalled", "key"] as const;
+export const INGEST_ITEM_TOOL_REQUIRED_KEYS = ["name", "input", "output", "ok"] as const;
+
 export type RecallReference = {
     source_ids: string[];
     text: string;
 };
+
+export const RECALL_REFERENCE_REQUIRED_KEYS = ["source_ids", "text"] as const;
+export const RECALL_REFERENCE_OPTIONAL_KEYS = [] as const;
+export const INGEST_REQUEST_REQUIRED_KEYS = ["harness", "project", "session", "items"] as const;
+export const INGEST_REQUEST_OPTIONAL_KEYS = ["recall"] as const;
+export type IngestRequest = SessionIdentity & { items: IngestItem[]; recall?: RecallReference[] };
+export type IngestWithRecall = IngestRequest;
 
 export type KeyedNoteReport = {
     key: string;
@@ -27,34 +38,49 @@ export type KeyedNoteReport = {
     possible_previous?: { key: string; preview: string };
 };
 
+export const KEYED_NOTE_REPORT_REQUIRED_KEYS = ["key", "replaced"] as const;
+export const KEYED_NOTE_REPORT_OPTIONAL_KEYS = ["replaced_preview", "similar", "possible_previous"] as const;
+export type IngestResponse = { segments: number; skipped: number; duplicates?: number; keys?: KeyedNoteReport[] };
+export const INGEST_RESPONSE_REQUIRED_KEYS = ["segments", "skipped"] as const;
+export const INGEST_RESPONSE_OPTIONAL_KEYS = ["duplicates", "keys"] as const;
 export type SessionIdentity = {
     harness: string;
     project: string;
     session: string;
 };
+export const SESSION_IDENTITY_REQUIRED_KEYS = ["harness", "project", "session"] as const;
 
 export type SessionRecord = SessionIdentity & {
-    parent?: string;
-    parent_harness?: string;
-    parent_cutoff?: string;
-    require_parent?: boolean;
+    parent?: string | null;
+    parent_harness?: string | null;
+    parent_cutoff?: string | null;
+    require_parent?: boolean | null;
     retention?: string;
-    title?: string;
+    title?: string | null;
+    created?: string | null;
     last_active_at?: string | null;
     deleted_at?: string | null;
+    deleted_reason?: string | null;
+    collected_at?: string | null;
 };
-
+export const SESSION_RECORD_OPTIONAL_KEYS = ["parent", "parent_harness", "parent_cutoff", "retention", "title", "created", "last_active_at", "deleted_at", "deleted_reason", "collected_at"] as const;
+export const SESSION_RECORD_REQUIRED_KEYS = ["harness", "project", "session"] as const;
 export type ProjectPrimerResponse = {
-    primer: (SessionIdentity & {
-        last_active_at: string;
-        text: string;
-        segments: number;
-    }) | null;
+    primer: ProjectPrimer | null;
 };
 
+export const PROJECT_PRIMER_RESPONSE_REQUIRED_KEYS = ["primer"] as const;
+export type ProjectPrimer = SessionIdentity & {
+    last_active_at: string;
+    text: string;
+    segments: number;
+};
+export const PROJECT_PRIMER_REQUIRED_KEYS = ["harness", "project", "session", "last_active_at", "text", "segments"] as const;
 export type LineageResponse = {
     lineage: { harness: string; session: string }[];
 };
+
+export const LINEAGE_RESPONSE_REQUIRED_KEYS = ["lineage"] as const;
 
 export type ClaimResponse = {
     claimed: boolean;
@@ -62,6 +88,29 @@ export type ClaimResponse = {
     parent?: string;
     digest?: string;
 };
+export type SessionKey = { harness: string; session: string };
+export const SESSION_KEY_REQUIRED_KEYS = ["harness", "session"] as const;
+export const SESSION_KEY_OPTIONAL_KEYS = [] as const;
+
+export const CLAIM_RESPONSE_REQUIRED_KEYS = ["claimed"] as const;
+export const CLAIM_RESPONSE_OPTIONAL_KEYS = ["parent_harness", "parent", "digest"] as const;
+
+export type ClaimRequest = { project: string; harness: string; session: string };
+export const CLAIM_REQUEST_REQUIRED_KEYS = ["project", "harness", "session"] as const;
+
+export type ReleaseRequest = SessionIdentity & { reason?: string };
+export type ReleaseResponse = { released: boolean; removed: SessionKey[] };
+export type SweepRequest = { project?: string; dry_run: boolean };
+export type SweepResponse = { stale: SessionKey[]; removed: SessionKey[] };
+export type DigestResponse = { text: string; segments: number };
+export const DIGEST_RESPONSE_REQUIRED_KEYS = ["text", "segments"] as const;
+export type ForgetRequest = { harness: string; project?: string; session?: string; scope: "session" | "lineage" | "project"; dry_run?: boolean };
+export type ForgetResponse = { deleted: number; would_delete: number; sessions: SessionKey[] };
+export type StatsResponse = { by_kind: Record<string, number> };
+export const STATS_RESPONSE_REQUIRED_KEYS = ["by_kind"] as const;
+export const FORGET_REQUEST_REQUIRED_KEYS = ["harness", "scope"] as const;
+export const FORGET_REQUEST_OPTIONAL_KEYS = ["project", "session", "dry_run"] as const;
+export const FORGET_RESPONSE_REQUIRED_KEYS = ["deleted", "would_delete", "sessions"] as const;
 
 export type SearchScope = "session" | "lineage" | "project" | "global";
 
@@ -77,6 +126,19 @@ export type SearchHit = {
     key?: string;
     superseded?: boolean;
 };
+export const SEARCH_HIT_REQUIRED_KEYS = ["id", "score", "kind", "text", "harness", "session", "ts"] as const;
+export const SEARCH_HIT_OPTIONAL_KEYS = ["path", "key", "superseded"] as const;
+export type SearchRequest = SessionIdentity & { query: string; scope?: SearchScope; k?: number; kinds?: string[] };
+export type SearchResponse = { hits: SearchHit[] };
+export const SEARCH_REQUEST_REQUIRED_KEYS = ["harness", "project", "session", "query"] as const;
+export const SEARCH_REQUEST_OPTIONAL_KEYS = ["scope", "k", "kinds"] as const;
+export const SEARCH_RESPONSE_REQUIRED_KEYS = ["hits"] as const;
+export const RELEASE_REQUEST_REQUIRED_KEYS = ["harness", "project", "session"] as const;
+export const RELEASE_REQUEST_OPTIONAL_KEYS = ["reason"] as const;
+export const SWEEP_REQUEST_REQUIRED_KEYS = ["dry_run"] as const;
+export const SWEEP_REQUEST_OPTIONAL_KEYS = ["project", "dry_run"] as const;
+export const SWEEP_RESPONSE_REQUIRED_KEYS = ["stale", "removed"] as const;
+export const RELEASE_RESPONSE_REQUIRED_KEYS = ["released", "removed"] as const;
 
 export class MementoError extends Error {
     startup?: Promise<boolean>;
@@ -286,7 +348,7 @@ export class MementoClient {
         return this.request(`/v1/sessions?${query}`, "GET", undefined, signal);
     }
 
-    stats(identity: SessionIdentity, signal?: AbortSignal): Promise<{ by_kind: Record<string, number> }> {
+    stats(identity: SessionIdentity, signal?: AbortSignal): Promise<StatsResponse> {
         const query = new URLSearchParams(identity);
         return this.request(`/v1/stats?${query}`, "GET", undefined, signal);
     }
@@ -306,11 +368,11 @@ export class MementoClient {
         return this.request(`/v1/project-primer?${query}`, "GET", undefined, signal);
     }
 
-    releaseSession(payload: SessionIdentity & { reason?: string }): Promise<{ released: boolean; removed: { harness: string; session: string }[] }> {
+    releaseSession(payload: ReleaseRequest): Promise<ReleaseResponse> {
         return this.request("/v1/sessions/release", "POST", payload);
     }
 
-    claimContinuation(payload: SessionIdentity, waitForStartup = true): Promise<ClaimResponse> {
+    claimContinuation(payload: ClaimRequest, waitForStartup = true): Promise<ClaimResponse> {
         return this.request("/v1/continuations/claim", "POST", payload, undefined, waitForStartup);
     }
 
@@ -322,15 +384,15 @@ export class MementoClient {
         return this.request(`/v1/sessions/${encodeURIComponent(harness)}/${encodeURIComponent(session)}/lineage`, "GET");
     }
 
-    ingest(payload: SessionIdentity & { items: IngestItem[]; recall?: RecallReference[] }, waitForStartup = true): Promise<{ segments: number; skipped: number; duplicates?: number; keys?: KeyedNoteReport[] }> {
+    ingest(payload: IngestRequest, waitForStartup = true): Promise<IngestResponse> {
         return this.request("/v1/ingest", "POST", payload, undefined, waitForStartup, Math.max(this.timeoutMs, INGEST_TIMEOUT_MS));
     }
 
-    search(payload: SessionIdentity & { query: string; scope?: SearchScope; k?: number; kinds?: string[] }, signal?: AbortSignal): Promise<{ hits: SearchHit[] }> {
+    search(payload: SearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
         return this.request("/v1/search", "POST", payload, signal);
     }
 
-    digest(payload: SessionIdentity & { budget?: number; profile?: "default" | "subagent" }, signal?: AbortSignal): Promise<{ text: string; segments: number }> {
+    digest(payload: SessionIdentity & { budget?: number; profile?: "default" | "subagent" }, signal?: AbortSignal): Promise<DigestResponse> {
         const query = new URLSearchParams({
             harness: payload.harness,
             project: payload.project,

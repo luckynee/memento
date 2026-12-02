@@ -1,0 +1,9 @@
+{
+  "released": true,
+  "removed": [
+    {
+      "harness": "opencode",
+      "session": "session-1"
+    }
+  ]
+}

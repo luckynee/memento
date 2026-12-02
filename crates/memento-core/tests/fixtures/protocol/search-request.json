@@ -1,0 +1,11 @@
+{
+  "harness": "opencode",
+  "k": 5,
+  "kinds": [
+    "decision"
+  ],
+  "project": "project-1",
+  "query": "release codename",
+  "scope": "project",
+  "session": "session-1"
+}

@@ -23,6 +23,8 @@ cd adapters/opencode && bun test && bun run typecheck
 scripts/sync-adapter-skills.sh --check
 ```
 
+`MEMENTO_BLESS_GOLDEN=1 cargo test -p memento-core --test protocol_contract` refreshes OpenCode protocol fixtures; run it only when the Rust wire schema intentionally changes.
+
 Run the commands from the repository root, except the adapter command.
 
 ## Golden behavior snapshots
