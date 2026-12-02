@@ -154,10 +154,7 @@ pub(crate) async fn ancestors_with_cutoffs(
         session: session.to_owned(),
     };
     let ancestors = lineage::ancestors_with_cutoffs(&child, |key| links.get(key).cloned())
-        .map_err(|error| match error {
-            lineage::LineageError::Cycle { .. } => ServiceError::Cycle,
-            lineage::LineageError::TooDeep { .. } => ServiceError::TooDeep,
-        })?;
+        .map_err(ServiceError::StoredLineage)?;
     Ok(ancestors)
 }
 

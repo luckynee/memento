@@ -2323,3 +2323,55 @@ async fn sqlite_keyed_notes_route_workflow_after_reopen() {
     server.abort();
     result.unwrap();
 }
+
+#[tokio::test]
+async fn stored_lineage_cycle_on_read_is_an_internal_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("cycle.db");
+    let store = Arc::new(
+        Store::sqlite(database.clone(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    for (session, parent) in [("first", "second"), ("second", "first")] {
+        store
+            .upsert_session(memento_core::protocol::SessionRecord {
+                harness: "h".into(),
+                project: "cycle-project".into(),
+                session: session.into(),
+                parent: Some(parent.into()),
+                parent_harness: Some("h".into()),
+                parent_cutoff: None,
+                retention: Default::default(),
+                title: None,
+                created: None,
+                last_active_at: None,
+                deleted_at: None,
+                deleted_reason: None,
+                collected_at: None,
+            })
+            .await
+            .unwrap();
+    }
+    let (address, server) = start_http_server(
+        Config {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            sqlite_path: database,
+            token: None,
+            cache_dir: None,
+            duplicate_cosine_threshold: 0.95,
+            duplicate_jaccard_threshold: 0.8,
+            stale_secs: 7 * 86_400,
+            stale_sweep_secs: 3600,
+            idle_exit_secs: 0,
+            lock_path: None,
+        },
+        Arc::clone(&store),
+    )
+    .await;
+    let (status, body) = request(&address, "GET", "/v1/sessions/h/first/lineage", None, "").await;
+    server.abort();
+    assert_eq!(status, 500);
+    assert_eq!(body["error"]["code"], "internal");
+}

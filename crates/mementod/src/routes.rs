@@ -161,6 +161,7 @@ async fn service_result<T>(
         Err(crate::service::ServiceError::Cycle) => Err(ApiError::cycle()),
         Err(crate::service::ServiceError::TooDeep) => Err(ApiError::too_deep()),
         Err(crate::service::ServiceError::InvalidKey) => Err(ApiError::invalid_key()),
+        Err(crate::service::ServiceError::StoredLineage(error)) => Err(ApiError::internal(error)),
         Err(crate::service::ServiceError::ParentNotFound) => Err(ApiError {
             status: StatusCode::NOT_FOUND,
             code: "not_found",

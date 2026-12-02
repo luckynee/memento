@@ -32,4 +32,5 @@ pub enum ServiceError {
     ParentNotFound,
     ParentDeleted,
     ParentUnavailable,
+    StoredLineage(memento_core::lineage::LineageError),
 }
