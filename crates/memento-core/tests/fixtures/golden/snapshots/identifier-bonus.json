@@ -1,26 +1,10 @@
 [
   {
-    "key": null,
-    "kind": "command",
-    "recalled": false,
+    "score": 1.45,
+    "source_id": "identifier-match"
+  },
+  {
     "score": 1.15,
-    "source_id": "command-failure",
-    "superseded": false
-  },
-  {
-    "key": null,
-    "kind": "assistant_note",
-    "recalled": false,
-    "score": 0.9499,
-    "source_id": "assistant-long",
-    "superseded": false
-  },
-  {
-    "key": null,
-    "kind": "assistant_note",
-    "recalled": true,
-    "score": 0.8496,
-    "source_id": "assistant-recalled",
-    "superseded": false
+    "source_id": "identifier-plain"
   }
 ]

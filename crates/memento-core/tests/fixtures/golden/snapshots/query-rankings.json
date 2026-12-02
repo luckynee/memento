@@ -26,14 +26,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -54,6 +46,14 @@
       "recalled": false,
       "score": 0.5693,
       "source_id": "request-question",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -156,14 +156,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -184,6 +176,14 @@
       "recalled": false,
       "score": 0.5693,
       "source_id": "request-question",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -286,14 +286,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -314,6 +306,14 @@
       "recalled": false,
       "score": 0.5693,
       "source_id": "request-question",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -416,14 +416,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -444,6 +436,14 @@
       "recalled": false,
       "score": 0.5693,
       "source_id": "request-question",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -546,14 +546,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -590,6 +582,14 @@
       "recalled": false,
       "score": 0.4996,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -676,14 +676,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -704,6 +696,14 @@
       "recalled": false,
       "score": 0.5693,
       "source_id": "request-question",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -806,14 +806,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -850,6 +842,14 @@
       "recalled": false,
       "score": 0.4996,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -936,14 +936,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "file_change",
       "recalled": false,
       "score": 0.8997,
@@ -988,6 +980,14 @@
       "recalled": false,
       "score": 0.4996,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -1074,14 +1074,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -1118,6 +1110,14 @@
       "recalled": false,
       "score": 0.4996,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -1196,14 +1196,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -1224,6 +1216,14 @@
       "recalled": false,
       "score": 0.5693,
       "source_id": "request-question",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -1326,14 +1326,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -1354,6 +1346,14 @@
       "recalled": false,
       "score": 0.5693,
       "source_id": "request-question",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -1456,14 +1456,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -1484,6 +1476,14 @@
       "recalled": false,
       "score": 0.5693,
       "source_id": "request-question",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -1586,14 +1586,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -1614,6 +1606,14 @@
       "recalled": false,
       "score": 0.5693,
       "source_id": "request-question",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -1716,14 +1716,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -1760,6 +1752,14 @@
       "recalled": false,
       "score": 0.4996,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {
@@ -1846,14 +1846,6 @@
     },
     {
       "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.9491,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -1874,6 +1866,14 @@
       "recalled": false,
       "score": 0.5693,
       "source_id": "request-question",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.4691,
+      "source_id": "assistant-absence",
       "superseded": false
     },
     {

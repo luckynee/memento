@@ -283,8 +283,9 @@ async fn search_golden() {
     let (address, _directory, server) = start_server().await;
     ingest_corpus(&address, &corpus).await;
     let mut snapshots = serde_json::Map::new();
+    let mut query_results = std::collections::HashMap::new();
     for query in queries {
-        let query_name = query.name;
+        let query_name = query.name.clone();
         let body = json!({
             "harness": "",
             "project": query.project,
@@ -295,10 +296,110 @@ async fn search_golden() {
         });
         let (status, response) = request(&address, "POST", "/v1/search", &body).await;
         assert_eq!(status, 200, "query {query_name}");
+        query_results.insert(query_name.clone(), response.clone());
         snapshots.insert(query_name, normalize_hits(response, &corpus.sessions));
     }
+    let keyed_hits = query_results["current keyed note"]["hits"]
+        .as_array()
+        .unwrap();
+    let current_position = keyed_hits
+        .iter()
+        .position(|hit| source_for_hit(hit, &corpus.sessions).as_deref() == Some("key-current"));
+    let old_position = keyed_hits
+        .iter()
+        .position(|hit| source_for_hit(hit, &corpus.sessions).as_deref() == Some("key-old"));
+    assert!(
+        current_position
+            .zip(old_position)
+            .is_some_and(|(current, old)| current < old),
+        "HTTP keyed result ordering should place the current note before the superseded note"
+    );
+    assert!(
+        old_position.is_some_and(|position| keyed_hits[position]["superseded"] == true),
+        "HTTP keyed results should flag the older value as superseded"
+    );
+    let absence_hits = query_results["absence statement"]["hits"]
+        .as_array()
+        .unwrap();
+    assert!(
+        absence_hits.iter().any(|hit| {
+            source_for_hit(hit, &corpus.sessions).as_deref() == Some("assistant-absence")
+                && hit["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("not recorded"))
+        }),
+        "HTTP absence query should retrieve the actual absence fixture"
+    );
     snapshot_json("search.json", &Value::Object(snapshots));
     server.abort();
+}
+
+#[test]
+fn fixture_heuristic_coverage_guard() {
+    let corpus: Corpus =
+        serde_json::from_slice(&fs::read(fixture_path("corpus.json")).unwrap()).unwrap();
+    let parent = corpus
+        .sessions
+        .iter()
+        .find(|session| session.session == "parent-session")
+        .unwrap();
+    let absence_text = parent
+        .items
+        .iter()
+        .find(|item| item["source_id"] == "assistant-absence")
+        .and_then(|item| item["text"].as_str())
+        .unwrap();
+    assert!(
+        absence_text.contains("not recorded"),
+        "HTTP absence fixture must contain the classifier phrase"
+    );
+    assert!(
+        absence_text.trim_end().ends_with("not recorded."),
+        "HTTP absence fixture must be a full recognized absence sentence"
+    );
+    let query_texts = serde_json::from_slice::<Vec<FixtureQuery>>(
+        &fs::read(fixture_path("queries.json")).unwrap(),
+    )
+    .unwrap();
+    let question_query = query_texts
+        .iter()
+        .find(|query| query.name == "backend prose")
+        .unwrap();
+    assert!(
+        question_query.text.trim_end().ends_with('?'),
+        "backend prose fixture query should exercise question phrasing"
+    );
+    let items = &parent.items;
+    assert!(items.iter().any(|item| {
+        item["source_id"] == "key-old"
+            && item["key"] == "database.engine"
+            && item["ts"].as_str()
+                < items
+                    .iter()
+                    .find(|current| current["source_id"] == "key-current")
+                    .and_then(|current| current["ts"].as_str())
+    }));
+    let question_item = items
+        .iter()
+        .find(|item| item["source_id"] == "request-question")
+        .unwrap();
+    assert!(
+        question_item["text"]
+            .as_str()
+            .is_some_and(|text| text.trim_end().ends_with('?'))
+    );
+    for source_id in [
+        "command-failure",
+        "command-success",
+        "read-file",
+        "file-edit",
+        "task-list",
+    ] {
+        assert!(
+            items.iter().any(|item| item["source_id"] == source_id),
+            "missing HTTP fixture item {source_id}"
+        );
+    }
 }
 
 #[tokio::test]

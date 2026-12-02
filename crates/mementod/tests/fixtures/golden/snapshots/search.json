@@ -1,20 +1,47 @@
 {
   "absence statement": [
     {
+      "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
+      "key": null,
+      "kind": "user_request",
+      "rank": 1,
+      "score": 0.733,
+      "source_id": "scaffold-tag",
+      "superseded": false
+    },
+    {
+      "id": "fa4566d8-0b2f-56ef-9432-b6b88993f840",
+      "key": null,
+      "kind": "task",
+      "rank": 2,
+      "score": 0.5941,
+      "source_id": "task-list",
+      "superseded": false
+    },
+    {
       "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
       "key": null,
       "kind": "assistant_note",
-      "rank": 1,
-      "score": 1.149,
+      "rank": 3,
+      "score": 0.549,
       "source_id": "assistant-absence",
+      "superseded": false
+    },
+    {
+      "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
+      "key": null,
+      "kind": "user_request",
+      "rank": 4,
+      "score": 0.4821,
+      "source_id": "request-decision",
       "superseded": false
     },
     {
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 2,
-      "score": 0.5499,
+      "rank": 5,
+      "score": 0.2332,
       "source_id": "key-current",
       "superseded": false
     },
@@ -22,54 +49,27 @@
       "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 3,
-      "score": 0.8165,
+      "rank": 6,
+      "score": 0.3498,
       "source_id": "key-old",
       "superseded": true
-    },
-    {
-      "id": "b743581d-0175-50ef-b925-601f4394469d",
-      "key": null,
-      "kind": "user_request",
-      "rank": 4,
-      "score": 0.4499,
-      "source_id": "fork-question",
-      "superseded": false
-    },
-    {
-      "id": "0dd67f53-40bd-5cc5-8861-21c476b36b40",
-      "key": "storage.backend",
-      "kind": "decision",
-      "rank": 5,
-      "score": 0.3154,
-      "source_id": "request-decision#decision-0",
-      "superseded": false
-    },
-    {
-      "id": "17a29d3b-2a8e-53ad-86f6-2f3f00b55fe8",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 6,
-      "score": 0.2921,
-      "source_id": "assistant-long",
-      "superseded": false
     },
     {
       "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
       "key": null,
       "kind": "assistant_note",
       "rank": 7,
-      "score": 0.275,
+      "score": 0.3409,
       "source_id": "fork-note",
       "superseded": false
     },
     {
-      "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
+      "id": "b743581d-0175-50ef-b925-601f4394469d",
       "key": null,
-      "kind": "file_change",
+      "kind": "user_request",
       "rank": 8,
-      "score": 0.2405,
-      "source_id": "file-edit",
+      "score": 0.3214,
+      "source_id": "fork-question",
       "superseded": false
     }
   ],
@@ -138,12 +138,12 @@
       "superseded": false
     },
     {
-      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
+      "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
       "key": null,
       "kind": "assistant_note",
       "rank": 8,
-      "score": 0.2601,
-      "source_id": "assistant-absence",
+      "score": 0.2409,
+      "source_id": "fork-note",
       "superseded": false
     }
   ],
@@ -162,7 +162,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 2,
-      "score": 0.8311,
+      "score": 0.8206,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -180,7 +180,7 @@
       "key": null,
       "kind": "command",
       "rank": 4,
-      "score": 0.7057,
+      "score": 0.7016,
       "source_id": "command-success",
       "superseded": false
     },
@@ -189,7 +189,7 @@
       "key": null,
       "kind": "constraint",
       "rank": 5,
-      "score": 0.6602,
+      "score": 0.6542,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -216,7 +216,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 8,
-      "score": 0.4246,
+      "score": 0.4032,
       "source_id": "fork-note",
       "superseded": false
     }
@@ -286,12 +286,12 @@
       "superseded": false
     },
     {
-      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
-      "key": null,
-      "kind": "assistant_note",
+      "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
+      "key": "database.engine",
+      "kind": "decision",
       "rank": 8,
-      "score": 0.2323,
-      "source_id": "assistant-absence",
+      "score": 0.2165,
+      "source_id": "key-current",
       "superseded": false
     }
   ],
@@ -333,19 +333,10 @@
       "superseded": false
     },
     {
-      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 5,
-      "score": 0.2918,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
       "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
       "key": null,
       "kind": "assistant_note",
-      "rank": 6,
+      "rank": 5,
       "score": 0.275,
       "source_id": "fork-note",
       "superseded": false
@@ -354,7 +345,7 @@
       "id": "62214392-1d75-5f9c-9c62-e4e27c4c04da",
       "key": null,
       "kind": "command",
-      "rank": 7,
+      "rank": 6,
       "score": 0.2494,
       "source_id": "command-success",
       "superseded": false
@@ -363,9 +354,18 @@
       "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
       "key": null,
       "kind": "file_change",
-      "rank": 8,
+      "rank": 7,
       "score": 0.2405,
       "source_id": "file-edit",
+      "superseded": false
+    },
+    {
+      "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
+      "key": null,
+      "kind": "user_request",
+      "rank": 8,
+      "score": 0.2321,
+      "source_id": "request-decision",
       "superseded": false
     }
   ],
@@ -393,7 +393,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 3,
-      "score": 0.5,
+      "score": 0.4909,
       "source_id": "fork-note",
       "superseded": false
     },
@@ -420,7 +420,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 6,
-      "score": 0.3373,
+      "score": 0.3207,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -429,7 +429,7 @@
       "key": null,
       "kind": "constraint",
       "rank": 7,
-      "score": 0.3322,
+      "score": 0.3167,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -490,19 +490,10 @@
       "superseded": false
     },
     {
-      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 6,
-      "score": 0.249,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 7,
+      "rank": 6,
       "score": 0.2268,
       "source_id": "key-current",
       "superseded": false
@@ -511,10 +502,19 @@
       "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 8,
+      "rank": 7,
       "score": 0.2407,
       "source_id": "key-old",
       "superseded": true
+    },
+    {
+      "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
+      "key": null,
+      "kind": "assistant_note",
+      "rank": 8,
+      "score": 0.2333,
+      "source_id": "fork-note",
+      "superseded": false
     }
   ],
   "file edit": [
@@ -564,19 +564,10 @@
       "superseded": false
     },
     {
-      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 6,
-      "score": 0.249,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 7,
+      "rank": 6,
       "score": 0.2213,
       "source_id": "key-current",
       "superseded": false
@@ -585,10 +576,19 @@
       "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 8,
+      "rank": 7,
       "score": 0.2407,
       "source_id": "key-old",
       "superseded": true
+    },
+    {
+      "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
+      "key": null,
+      "kind": "assistant_note",
+      "rank": 8,
+      "score": 0.2333,
+      "source_id": "fork-note",
+      "superseded": false
     }
   ],
   "file path": [
@@ -647,22 +647,22 @@
       "superseded": false
     },
     {
-      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 7,
-      "score": 0.2399,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 8,
+      "rank": 7,
       "score": 0.2213,
       "source_id": "key-current",
       "superseded": false
+    },
+    {
+      "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
+      "key": "database.engine",
+      "kind": "decision",
+      "rank": 8,
+      "score": 0.2331,
+      "source_id": "key-old",
+      "superseded": true
     }
   ],
   "fork cutoff": [
@@ -694,19 +694,10 @@
       "superseded": false
     },
     {
-      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 4,
-      "score": 0.274,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 5,
+      "rank": 4,
       "score": 0.2408,
       "source_id": "key-current",
       "superseded": false
@@ -715,7 +706,7 @@
       "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 6,
+      "rank": 5,
       "score": 0.2609,
       "source_id": "key-old",
       "superseded": true
@@ -724,7 +715,7 @@
       "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
       "key": null,
       "kind": "file_change",
-      "rank": 7,
+      "rank": 6,
       "score": 0.2329,
       "source_id": "file-edit",
       "superseded": false
@@ -733,9 +724,18 @@
       "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
       "key": null,
       "kind": "user_request",
-      "rank": 8,
+      "rank": 7,
       "score": 0.2257,
       "source_id": "request-decision",
+      "superseded": false
+    },
+    {
+      "id": "9909578b-19f8-5481-bd53-04f9f58028c9",
+      "key": null,
+      "kind": "constraint",
+      "rank": 8,
+      "score": 0.2203,
+      "source_id": "request-constraint",
       "superseded": false
     }
   ],
@@ -777,19 +777,10 @@
       "superseded": false
     },
     {
-      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 5,
-      "score": 0.2823,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 6,
+      "rank": 5,
       "score": 0.2499,
       "source_id": "key-current",
       "superseded": false
@@ -798,7 +789,7 @@
       "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 7,
+      "rank": 6,
       "score": 0.2698,
       "source_id": "key-old",
       "superseded": true
@@ -807,9 +798,18 @@
       "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
       "key": null,
       "kind": "file_change",
-      "rank": 8,
+      "rank": 7,
       "score": 0.2419,
       "source_id": "file-edit",
+      "superseded": false
+    },
+    {
+      "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
+      "key": null,
+      "kind": "user_request",
+      "rank": 8,
+      "score": 0.2345,
+      "source_id": "request-decision",
       "superseded": false
     }
   ],
@@ -844,29 +844,38 @@
       "superseded": false
     },
     {
+      "id": "b743581d-0175-50ef-b925-601f4394469d",
+      "key": null,
+      "kind": "user_request",
+      "rank": 3,
+      "score": 0.5099,
+      "source_id": "fork-question",
+      "superseded": false
+    },
+    {
       "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
       "key": null,
       "kind": "assistant_note",
-      "rank": 3,
-      "score": 0.525,
+      "rank": 4,
+      "score": 0.4833,
       "source_id": "fork-note",
       "superseded": false
     },
     {
-      "id": "b743581d-0175-50ef-b925-601f4394469d",
+      "id": "bd848688-ac40-5e41-81a7-8098033aae87",
       "key": null,
       "kind": "user_request",
-      "rank": 4,
-      "score": 0.5099,
-      "source_id": "fork-question",
+      "rank": 5,
+      "score": 0.4491,
+      "source_id": "request-question",
       "superseded": false
     },
     {
       "id": "40d007a8-e80e-58a7-9418-120bf9864c28",
       "key": null,
       "kind": "assistant_note",
-      "rank": 5,
-      "score": 0.4659,
+      "rank": 6,
+      "score": 0.4356,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -874,27 +883,18 @@
       "id": "9909578b-19f8-5481-bd53-04f9f58028c9",
       "key": null,
       "kind": "constraint",
-      "rank": 6,
-      "score": 0.4655,
+      "rank": 7,
+      "score": 0.4352,
       "source_id": "request-constraint",
       "superseded": false
     },
     {
-      "id": "bd848688-ac40-5e41-81a7-8098033aae87",
+      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
       "key": null,
-      "kind": "user_request",
-      "rank": 7,
-      "score": 0.4491,
-      "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
-      "key": null,
-      "kind": "file_change",
+      "kind": "assistant_note",
       "rank": 8,
-      "score": 0.2859,
-      "source_id": "file-edit",
+      "score": 0.3204,
+      "source_id": "assistant-absence",
       "superseded": false
     }
   ],
@@ -945,19 +945,10 @@
       "superseded": false
     },
     {
-      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 6,
-      "score": 0.274,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
       "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
       "key": null,
       "kind": "assistant_note",
-      "rank": 7,
+      "rank": 6,
       "score": 0.2611,
       "source_id": "fork-note",
       "superseded": false
@@ -966,9 +957,18 @@
       "id": "62214392-1d75-5f9c-9c62-e4e27c4c04da",
       "key": null,
       "kind": "command",
-      "rank": 8,
+      "rank": 7,
       "score": 0.2403,
       "source_id": "command-success",
+      "superseded": false
+    },
+    {
+      "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
+      "key": null,
+      "kind": "file_change",
+      "rank": 8,
+      "score": 0.2329,
+      "source_id": "file-edit",
       "superseded": false
     }
   ],
@@ -1001,19 +1001,10 @@
       "superseded": false
     },
     {
-      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 4,
-      "score": 0.274,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 5,
+      "rank": 4,
       "score": 0.2332,
       "source_id": "key-current",
       "superseded": false
@@ -1022,7 +1013,7 @@
       "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 6,
+      "rank": 5,
       "score": 0.2609,
       "source_id": "key-old",
       "superseded": true
@@ -1031,7 +1022,7 @@
       "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
       "key": null,
       "kind": "assistant_note",
-      "rank": 7,
+      "rank": 6,
       "score": 0.25,
       "source_id": "fork-note",
       "superseded": false
@@ -1040,9 +1031,18 @@
       "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
       "key": null,
       "kind": "file_change",
-      "rank": 8,
+      "rank": 7,
       "score": 0.2265,
       "source_id": "file-edit",
+      "superseded": false
+    },
+    {
+      "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
+      "key": null,
+      "kind": "user_request",
+      "rank": 8,
+      "score": 0.2202,
+      "source_id": "request-decision",
       "superseded": false
     }
   ]

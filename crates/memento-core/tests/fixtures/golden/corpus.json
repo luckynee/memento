@@ -28,7 +28,7 @@
           "ts": "2026-01-01T00:03:00Z",
           "role": "assistant",
           "kind_hint": "assistant_note",
-          "text": "There is no migration issue."
+          "text": "The migration plan is not recorded."
         },
         {
           "source_id": "assistant-recalled",

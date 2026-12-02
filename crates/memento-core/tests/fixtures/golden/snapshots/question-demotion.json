@@ -1,0 +1,18 @@
+[
+  {
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": false,
+    "score": 0.95,
+    "source_id": "assistant-long",
+    "superseded": false
+  },
+  {
+    "key": null,
+    "kind": "user_request",
+    "recalled": false,
+    "score": 0.7499,
+    "source_id": "request-question",
+    "superseded": false
+  }
+]
