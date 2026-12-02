@@ -6,6 +6,7 @@ pub mod ids;
 pub mod key;
 pub mod lineage;
 pub mod narration;
+pub mod policy;
 pub mod protocol;
 pub mod reference;
 pub mod rerank;

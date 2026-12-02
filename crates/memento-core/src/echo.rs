@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
-const STOPWORDS: &[&str] = &[
+use crate::policy::EchoPolicy;
+
+pub(crate) const STOPWORDS: &[&str] = &[
     "a",
     "an",
     "and",
@@ -66,35 +68,50 @@ const STOPWORDS: &[&str] = &[
     "previously",
 ];
 
-const MIN_TOKEN_LENGTH: usize = 2;
-const SHORT_ITEM_TOKENS: usize = 8;
-const ECHO_OVERLAP_THRESHOLD: f64 = 0.75;
-
 pub fn echo_token_set(text: &str) -> HashSet<String> {
+    echo_token_set_with_policy(text, &EchoPolicy::default())
+}
+
+pub fn echo_token_set_with_policy(text: &str, policy: &EchoPolicy) -> HashSet<String> {
     let lowered = text.to_ascii_lowercase();
     lowered
         .split(|character: char| {
             !(character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_')
         })
-        .filter(|token| token.len() >= MIN_TOKEN_LENGTH && !STOPWORDS.contains(token))
+        .filter(|token| token.len() >= policy.min_token_length && !policy.stopwords.contains(token))
         .map(str::to_owned)
         .collect()
 }
 
 pub fn is_recall_echo(item: &str, recalled: &str) -> bool {
-    let item_tokens = echo_token_set(item);
-    if item_tokens.len() < SHORT_ITEM_TOKENS {
-        return true;
-    }
-    is_recall_echo_from_tokens(&item_tokens, &echo_token_set(recalled))
+    is_recall_echo_with_policy(item, recalled, &EchoPolicy::default())
 }
 
-pub(crate) fn is_recall_echo_from_tokens(
+pub fn is_recall_echo_with_policy(item: &str, recalled: &str, policy: &EchoPolicy) -> bool {
+    let item_tokens = echo_token_set_with_policy(item, policy);
+    is_recall_echo_from_tokens_with_policy(
+        &item_tokens,
+        &echo_token_set_with_policy(recalled, policy),
+        policy,
+    )
+}
+
+pub fn is_recall_echo_with_memory_policy(
+    item: &str,
+    recalled: &str,
+    policy: &crate::policy::MemoryPolicy,
+) -> bool {
+    is_recall_echo_with_policy(item, recalled, &policy.echo)
+}
+
+pub(crate) fn is_recall_echo_from_tokens_with_policy(
     item: &HashSet<String>,
     recalled: &HashSet<String>,
+    policy: &EchoPolicy,
 ) -> bool {
-    item.len() < SHORT_ITEM_TOKENS
-        || item.intersection(recalled).count() as f64 / item.len() as f64 >= ECHO_OVERLAP_THRESHOLD
+    item.len() < policy.short_item_tokens
+        || item.intersection(recalled).count() as f64 / item.len() as f64
+            >= policy.overlap_threshold
 }
 
 #[cfg(test)]

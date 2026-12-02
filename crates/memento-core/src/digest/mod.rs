@@ -4,15 +4,20 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::absence::is_absence_statement;
+use crate::policy::{DigestPolicy, MemoryPolicy};
 use crate::protocol::Kind;
 use crate::segment::{Segment, SegmentPolicy, strip_scaffolding};
 
 mod sections;
 mod select;
-#[cfg(test)]
-use sections::command_item;
+pub use select::{
+    render_digest, render_digest_with_digest_policy, render_digest_with_memory_policy,
+    render_digest_with_policy, render_digest_with_profile,
+    render_digest_with_profile_and_digest_policy, render_digest_with_profile_and_policy,
+};
 
-pub use select::{render_digest, render_digest_with_profile};
+#[cfg(test)]
+use sections::command_item_with_default as command_item;
 
 #[derive(Debug, Clone)]
 pub struct DigestInput {
@@ -43,6 +48,10 @@ pub fn merge_chunks(chunks: &[&str], max_overlap_chars: usize) -> String {
     merged
 }
 
+pub fn merge_chunks_with_memory_policy(chunks: &[&str], policy: &MemoryPolicy) -> String {
+    merge_chunks(chunks, policy.digest.chunk_merge_overlap_chars)
+}
+
 pub(super) struct Entry {
     pub(super) ts: DateTime<Utc>,
     pub(super) source_id: String,
@@ -68,7 +77,7 @@ fn kind_order(kind: Kind) -> u8 {
     }
 }
 
-pub(super) fn entries(segments: &[Segment]) -> Vec<Entry> {
+pub(super) fn entries(segments: &[Segment], policy: &DigestPolicy) -> Vec<Entry> {
     let mut groups: BTreeMap<(&str, &str, &str), Vec<&Segment>> = BTreeMap::new();
     for segment in segments {
         if segment.tool.as_deref().is_some_and(|name| {
@@ -83,7 +92,7 @@ pub(super) fn entries(segments: &[Segment]) -> Vec<Entry> {
             .push(segment);
     }
     let mut result = Vec::new();
-    let policy = SegmentPolicy::default();
+    let segment_policy = SegmentPolicy::default();
     for ((harness, session, source_id), mut chunks) in groups {
         chunks.sort_by(|left, right| {
             left.chunk_index
@@ -100,9 +109,9 @@ pub(super) fn entries(segments: &[Segment]) -> Vec<Entry> {
                     .iter()
                     .map(|chunk| chunk.text.as_str())
                     .collect::<Vec<_>>(),
-                300,
+                policy.chunk_merge_overlap_chars,
             ),
-            &policy,
+            &segment_policy,
         );
         let text = text.trim_start_matches('\n').to_string();
         if text.trim().is_empty() {

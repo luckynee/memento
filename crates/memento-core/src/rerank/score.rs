@@ -4,13 +4,17 @@ use crate::segment::Segment;
 
 use super::{Candidate, RerankConfig};
 
-pub(super) const QUESTION_RRF_FACTOR: f32 = 0.6;
-pub(super) const ABSENCE_RRF_FACTOR: f32 = 0.4;
+pub const QUESTION_START_WORDS: &[&str] = &[
+    "who", "what", "which", "when", "where", "why", "how", "is", "are", "does", "do", "did", "can",
+    "could", "should",
+];
+pub const IDENTIFIER_SEPARATORS: &[char] = &['_', '.', '/', '-'];
 
 pub(super) fn normalize_candidate_scores(
     query: &str,
     candidates: Vec<Candidate>,
     config: &RerankConfig,
+    _policy: &crate::policy::MemoryPolicy,
 ) -> Option<Vec<(f32, Segment)>> {
     let identifiers: Vec<&str> = query
         .split_whitespace()
@@ -65,12 +69,12 @@ fn normalized_fused_score(
     };
     let normalized =
         if candidate.segment.kind == Kind::UserRequest && is_question(&candidate.segment.text) {
-            normalized * QUESTION_RRF_FACTOR
+            normalized * config.question_request_factor
         } else {
             normalized
         };
     let normalized = if is_absence_statement(&candidate.segment.text) {
-        normalized * ABSENCE_RRF_FACTOR
+        normalized * config.absence_factor
     } else {
         normalized
     };
@@ -120,12 +124,9 @@ pub(super) fn is_question(text: &str) -> bool {
     let text = text.trim();
     text.ends_with('?')
         || text.split_whitespace().next().is_some_and(|word| {
-            [
-                "who", "what", "which", "when", "where", "why", "how", "is", "are", "does", "do",
-                "did", "can", "could", "should",
-            ]
-            .iter()
-            .any(|question_word| word.eq_ignore_ascii_case(question_word))
+            QUESTION_START_WORDS
+                .iter()
+                .any(|question_word| word.eq_ignore_ascii_case(question_word))
         })
 }
 
@@ -166,7 +167,7 @@ pub(super) fn is_identifier(token: &str) -> bool {
         .any(|pair| pair[0].is_lowercase() && pair[1].is_uppercase());
     let separated = chars.windows(3).any(|part| {
         part[0].is_alphanumeric()
-            && matches!(part[1], '_' | '.' | '/' | '-')
+            && IDENTIFIER_SEPARATORS.contains(&part[1])
             && part[2].is_alphanumeric()
     }) || chars.windows(4).any(|part| {
         part[0].is_alphanumeric() && part[1] == ':' && part[2] == ':' && part[3].is_alphanumeric()

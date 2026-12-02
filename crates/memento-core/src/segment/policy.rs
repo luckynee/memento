@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SegmentPolicy {
     pub scaffold_strip_tags: HashSet<String>,
     pub scaffold_unwrap_tags: HashSet<String>,
@@ -51,14 +51,23 @@ impl Default for SegmentPolicy {
             read_tools: tool_set(&["read", "grep", "glob", "list", "webfetch", "websearch"]),
             todo_tools: tool_set(&["todowrite"]),
             subagent_tools: tool_set(&["task", "subagent"]),
-            edit_input_max_chars: 2000,
-            failed_output_max_chars: 1000,
-            successful_output_max_chars: 400,
-            subagent_output_max_chars: 2000,
-            chunk_max_chars: 1000,
-            chunk_overlap_chars: 150,
+            edit_input_max_chars: Self::DEFAULT_EDIT_INPUT_MAX_CHARS,
+            failed_output_max_chars: Self::DEFAULT_FAILED_OUTPUT_MAX_CHARS,
+            successful_output_max_chars: Self::DEFAULT_SUCCESSFUL_OUTPUT_MAX_CHARS,
+            subagent_output_max_chars: Self::DEFAULT_SUBAGENT_OUTPUT_MAX_CHARS,
+            chunk_max_chars: Self::DEFAULT_CHUNK_MAX_CHARS,
+            chunk_overlap_chars: Self::DEFAULT_CHUNK_OVERLAP_CHARS,
         }
     }
+}
+
+impl SegmentPolicy {
+    pub const DEFAULT_EDIT_INPUT_MAX_CHARS: usize = 2000;
+    pub const DEFAULT_FAILED_OUTPUT_MAX_CHARS: usize = 1000;
+    pub const DEFAULT_SUCCESSFUL_OUTPUT_MAX_CHARS: usize = 400;
+    pub const DEFAULT_SUBAGENT_OUTPUT_MAX_CHARS: usize = 2000;
+    pub const DEFAULT_CHUNK_MAX_CHARS: usize = 1000;
+    pub const DEFAULT_CHUNK_OVERLAP_CHARS: usize = 150;
 }
 
 fn tool_set(names: &[&str]) -> HashSet<String> {

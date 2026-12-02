@@ -1,6 +1,7 @@
+use crate::policy::DigestPolicy;
 use crate::segment::command_exit_header;
 
-pub(super) fn neutralize_wrappers(text: &str) -> String {
+pub(super) fn neutralize_wrappers_with_policy(text: &str, policy: &DigestPolicy) -> String {
     let mut output = String::with_capacity(text.len());
     let mut position = 0;
     while let Some(relative) = text[position..].find('<') {
@@ -9,10 +10,10 @@ pub(super) fn neutralize_wrappers(text: &str) -> String {
         let remainder = &text[start + 1..];
         let candidate = remainder.strip_prefix('/').unwrap_or(remainder);
         if candidate
-            .get(..8)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("memento-"))
+            .get(..policy.wrapper_prefix.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(policy.wrapper_prefix))
         {
-            output.push_str("&lt;");
+            output.push_str(policy.wrapper_escape);
         } else {
             output.push('<');
         }
@@ -26,46 +27,41 @@ pub(super) fn list_item(text: &str) -> String {
     format!("- {}\n", text.replace('\n', "\n  "))
 }
 
-pub(super) fn truncate_request(text: &str) -> String {
+pub(super) fn truncate_request(text: &str, policy: &DigestPolicy) -> String {
     let count = text.chars().count();
-    if count <= 600 {
+    if count <= policy.request_max_chars {
         return text.to_owned();
     }
-    let prefix: String = text.chars().take(600).collect();
-    format!("{prefix}...[truncated {} chars]", count - 600)
+    let prefix: String = text.chars().take(policy.request_max_chars).collect();
+    format!(
+        "{prefix}...[truncated {} chars]",
+        count - policy.request_max_chars
+    )
 }
 
-pub(super) fn is_bare_acknowledgement(text: &str) -> bool {
+pub(super) fn is_bare_acknowledgement(text: &str, policy: &DigestPolicy) -> bool {
     let mut words = text
         .split(|character: char| !character.is_alphanumeric() && character != '\'')
         .filter(|word| !word.is_empty())
         .peekable();
     words.peek().is_some()
         && words.all(|word| {
-            matches!(
-                word.to_ascii_lowercase().as_str(),
-                "yes"
-                    | "yeah"
-                    | "yep"
-                    | "yup"
-                    | "ye"
-                    | "ok"
-                    | "okay"
-                    | "sure"
-                    | "proceed"
-                    | "go"
-                    | "ahead"
-            )
+            policy
+                .bare_acknowledgement_words
+                .contains(&word.to_ascii_lowercase().as_str())
         })
 }
 
-pub(super) fn decision_excerpt(text: &str) -> String {
+pub(super) fn decision_excerpt(text: &str, policy: &DigestPolicy) -> String {
     let count = text.chars().count();
-    if count <= 300 {
+    if count <= policy.decision_max_chars {
         return text.to_owned();
     }
-    let prefix: String = text.chars().take(300).collect();
-    format!("{prefix}...[truncated {} chars]", count - 300)
+    let prefix: String = text.chars().take(policy.decision_max_chars).collect();
+    format!(
+        "{prefix}...[truncated {} chars]",
+        count - policy.decision_max_chars
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,9 +99,9 @@ fn without_truncation_markers(text: &str) -> &str {
     text
 }
 
-pub(super) fn command_item(text: &str) -> String {
+pub(super) fn command_item(text: &str, policy: &DigestPolicy) -> String {
     let (command, output) = text.split_once('\n').unwrap_or((text, ""));
-    let command: String = command.chars().take(160).collect();
+    let command: String = command.chars().take(policy.command_max_chars).collect();
     let status = match command_status(output) {
         Some(CommandStatus::Code(code)) => format!(" (exit: {code})"),
         Some(CommandStatus::Failed) => " (failed)".to_string(),
@@ -114,7 +110,7 @@ pub(super) fn command_item(text: &str) -> String {
     let tail: String = without_truncation_markers(output)
         .chars()
         .rev()
-        .take(160)
+        .take(policy.command_output_tail_chars)
         .collect::<String>()
         .chars()
         .rev()
@@ -124,7 +120,12 @@ pub(super) fn command_item(text: &str) -> String {
     } else {
         format!("{command}{status}\n{tail}")
     };
-    list_item(&neutralize_wrappers(&text))
+    list_item(&neutralize_wrappers_with_policy(&text, policy))
+}
+
+#[cfg(test)]
+pub(super) fn command_item_with_default(text: &str) -> String {
+    command_item(text, &DigestPolicy::default())
 }
 
 pub(super) fn append_list_section(
@@ -133,8 +134,12 @@ pub(super) fn append_list_section(
     items: impl IntoIterator<Item = String>,
     budget: usize,
     chronological: bool,
+    policy: &DigestPolicy,
 ) -> (usize, usize) {
-    let heading = format!("\n## {heading}\n");
+    let heading = format!(
+        "{}{}{}",
+        policy.heading_prefix, heading, policy.heading_suffix
+    );
     let heading_len = heading.chars().count();
     let mut available = budget.saturating_sub(heading_len);
     let mut selected = Vec::new();

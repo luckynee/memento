@@ -3,12 +3,11 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+use crate::policy::KeyPolicy;
 use crate::protocol::KeyedNote;
 use crate::segment::Segment;
 
-pub const MAX_KEY_LEN: usize = 64;
-const MAX_SIMILAR_KEYS: usize = 5;
-const SIMILAR_EDIT_DISTANCE: usize = 2;
+pub const MAX_KEY_LEN: usize = KeyPolicy::DEFAULT_MAX_KEY_LENGTH;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyError {
@@ -36,6 +35,10 @@ impl std::fmt::Display for KeyError {
 impl std::error::Error for KeyError {}
 
 pub fn normalize_key(raw: &str) -> Result<String, KeyError> {
+    normalize_key_with_policy(raw, &KeyPolicy::default())
+}
+
+pub fn normalize_key_with_policy(raw: &str, policy: &KeyPolicy) -> Result<String, KeyError> {
     let mut normalized = String::with_capacity(raw.len());
     for character in raw.chars() {
         let mapped = match character {
@@ -56,12 +59,19 @@ pub fn normalize_key(raw: &str) -> Result<String, KeyError> {
     if trimmed.is_empty() {
         return Err(KeyError::Empty);
     }
-    if trimmed.len() > MAX_KEY_LEN {
+    if trimmed.chars().count() > policy.max_key_length {
         return Err(KeyError::TooLong {
-            length: trimmed.len(),
+            length: trimmed.chars().count(),
         });
     }
     Ok(trimmed.to_owned())
+}
+
+pub fn normalize_key_with_memory_policy(
+    raw: &str,
+    policy: &crate::policy::MemoryPolicy,
+) -> Result<String, KeyError> {
+    normalize_key_with_policy(raw, &policy.keys)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +122,7 @@ pub fn latest_per_key<'a>(
     latest
 }
 
-pub const POSSIBLE_PREVIOUS_THRESHOLD: f32 = 0.82;
+pub const POSSIBLE_PREVIOUS_THRESHOLD: f32 = KeyPolicy::DEFAULT_POSSIBLE_PREVIOUS_THRESHOLD;
 
 pub fn cosine_similarity(left: &[f32], right: &[f32]) -> f32 {
     let dot: f32 = left.iter().zip(right).map(|(a, b)| a * b).sum();
@@ -126,38 +136,62 @@ pub fn cosine_similarity(left: &[f32], right: &[f32]) -> f32 {
 }
 
 pub fn similar_keys(key: &str, existing: &[String]) -> Vec<String> {
-    let segments: Vec<&str> = key.split('.').filter(|part| !part.is_empty()).collect();
+    similar_keys_with_policy(key, existing, &KeyPolicy::default())
+}
+
+pub fn similar_keys_with_policy(key: &str, existing: &[String], policy: &KeyPolicy) -> Vec<String> {
+    let segments: Vec<&str> = key
+        .split(|character| policy.similar_key_separators.contains(&character))
+        .filter(|part| !part.is_empty())
+        .collect();
     let mut similar: Vec<String> = existing
         .iter()
         .filter(|other| other.as_str() != key)
         .filter(|other| {
-            other.split('.').any(|part| segments.contains(&part))
-                || edit_distance(key, other) <= SIMILAR_EDIT_DISTANCE
+            other
+                .split(|character| policy.similar_key_separators.contains(&character))
+                .any(|part| segments.contains(&part))
+                || edit_distance_within(key, other, policy.similar_edit_distance)
         })
         .cloned()
         .collect();
     similar.sort();
     similar.dedup();
-    similar.truncate(MAX_SIMILAR_KEYS);
+    similar.truncate(policy.max_similar_keys);
     similar
 }
 
-fn edit_distance(left: &str, right: &str) -> usize {
+pub fn similar_keys_with_memory_policy(
+    key: &str,
+    existing: &[String],
+    policy: &crate::policy::MemoryPolicy,
+) -> Vec<String> {
+    similar_keys_with_policy(key, existing, &policy.keys)
+}
+
+fn edit_distance_within(left: &str, right: &str, limit: usize) -> bool {
+    let left_chars: Vec<char> = left.chars().collect();
     let right: Vec<char> = right.chars().collect();
+    if left_chars.len().abs_diff(right.len()) > limit {
+        return false;
+    }
     let mut previous: Vec<usize> = (0..=right.len()).collect();
-    for (row, left_char) in left.chars().enumerate() {
+    for (row, left_char) in left_chars.iter().enumerate() {
         let mut current = vec![row + 1];
         for (column, right_char) in right.iter().enumerate() {
-            let substitution = previous[column] + usize::from(left_char != *right_char);
+            let substitution = previous[column] + usize::from(*left_char != *right_char);
             current.push(
                 substitution
                     .min(previous[column + 1] + 1)
                     .min(current[column] + 1),
             );
         }
+        if current.iter().copied().min().unwrap_or(usize::MAX) > limit {
+            return false;
+        }
         previous = current;
     }
-    previous[right.len()]
+    previous[right.len()] <= limit
 }
 
 pub fn preview(text: &str, max_chars: usize) -> String {

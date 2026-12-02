@@ -1,14 +1,16 @@
 use std::collections::{HashMap, HashSet};
 
-use chrono::Duration;
-
-use crate::narration::is_progress_narration;
+use crate::narration::is_progress_narration_with_policy;
+pub use crate::policy::{MemoryPolicy, RerankConfig};
 use crate::protocol::{Kind, SearchHit};
 use crate::segment::Segment;
 mod order;
 mod score;
 
+#[cfg(test)]
+use chrono::Duration;
 pub use order::LatestKeys;
+pub use score::{IDENTIFIER_SEPARATORS, QUESTION_START_WORDS};
 #[cfg(test)]
 use score::{contains_identifier, is_identifier, is_question};
 
@@ -21,34 +23,38 @@ pub struct Candidate {
     pub fused_score: f32,
 }
 
-#[derive(Debug, Clone)]
-pub struct RerankConfig {
-    pub recency_weight: f32,
-    pub half_life: Duration,
-    pub exact_match_bonus: f32,
-    pub prose_command_factor: f32,
-    pub drop_progress_narration: bool,
-}
-
-impl Default for RerankConfig {
-    fn default() -> Self {
-        Self {
-            recency_weight: 0.15,
-            half_life: Duration::hours(24),
-            exact_match_bonus: 0.5,
-            prose_command_factor: 0.6,
-            drop_progress_narration: true,
-        }
-    }
-}
-
 pub fn rerank(
     query: &str,
     candidates: Vec<Candidate>,
     config: &RerankConfig,
     k: usize,
 ) -> Vec<SearchHit> {
-    rerank_keyed(query, candidates, config, k, &LatestKeys::new())
+    rerank_keyed_with_policy(
+        query,
+        candidates,
+        config,
+        k,
+        &LatestKeys::new(),
+        &MemoryPolicy::default(),
+    )
+}
+
+pub fn rerank_with_policy(
+    query: &str,
+    candidates: Vec<Candidate>,
+    config: &RerankConfig,
+    k: usize,
+    policy: &MemoryPolicy,
+) -> Vec<SearchHit> {
+    rerank_with_currents_and_policy(
+        query,
+        candidates,
+        config,
+        k,
+        &LatestKeys::new(),
+        &HashMap::new(),
+        policy,
+    )
 }
 
 pub fn rerank_keyed(
@@ -58,30 +64,193 @@ pub fn rerank_keyed(
     k: usize,
     latest: &LatestKeys,
 ) -> Vec<SearchHit> {
-    rerank_with_currents(query, candidates, config, k, latest, &HashMap::new())
+    rerank_keyed_with_policy(
+        query,
+        candidates,
+        config,
+        k,
+        latest,
+        &MemoryPolicy::default(),
+    )
+}
+
+pub fn rerank_keyed_with_policy(
+    query: &str,
+    candidates: Vec<Candidate>,
+    config: &RerankConfig,
+    k: usize,
+    latest: &LatestKeys,
+    policy: &MemoryPolicy,
+) -> Vec<SearchHit> {
+    rerank_with_currents_and_policy(
+        query,
+        candidates,
+        config,
+        k,
+        latest,
+        &HashMap::new(),
+        policy,
+    )
+}
+
+pub fn rerank_with_memory_policy(
+    query: &str,
+    candidates: Vec<Candidate>,
+    k: usize,
+    policy: &MemoryPolicy,
+) -> Vec<SearchHit> {
+    rerank_with_currents_and_policy(
+        query,
+        candidates,
+        &policy.rerank,
+        k,
+        &LatestKeys::new(),
+        &HashMap::new(),
+        policy,
+    )
+}
+
+pub fn rerank_with_config_and_memory_policy(
+    query: &str,
+    candidates: Vec<Candidate>,
+    config: &RerankConfig,
+    k: usize,
+    policy: &MemoryPolicy,
+) -> Vec<SearchHit> {
+    rerank_with_currents_and_policy(
+        query,
+        candidates,
+        config,
+        k,
+        &LatestKeys::new(),
+        &HashMap::new(),
+        policy,
+    )
+}
+
+pub fn rerank_keyed_with_memory_policy(
+    query: &str,
+    candidates: Vec<Candidate>,
+    k: usize,
+    latest: &LatestKeys,
+    policy: &MemoryPolicy,
+) -> Vec<SearchHit> {
+    rerank_keyed_with_policy(query, candidates, &policy.rerank, k, latest, policy)
+}
+
+pub fn rerank_keyed_with_config_and_policy(
+    query: &str,
+    candidates: Vec<Candidate>,
+    config: &RerankConfig,
+    k: usize,
+    latest: &LatestKeys,
+    policy: &MemoryPolicy,
+) -> Vec<SearchHit> {
+    rerank_with_currents_and_policy(
+        query,
+        candidates,
+        config,
+        k,
+        latest,
+        &HashMap::new(),
+        policy,
+    )
+}
+
+pub fn rerank_keyed_with_config_and_memory_policy(
+    query: &str,
+    candidates: Vec<Candidate>,
+    config: &RerankConfig,
+    k: usize,
+    latest: &LatestKeys,
+    policy: &MemoryPolicy,
+) -> Vec<SearchHit> {
+    rerank_with_currents_and_policy(
+        query,
+        candidates,
+        config,
+        k,
+        latest,
+        &HashMap::new(),
+        policy,
+    )
+}
+
+pub fn rerank_with_currents_and_memory_policy(
+    query: &str,
+    candidates: Vec<Candidate>,
+    k: usize,
+    latest: &LatestKeys,
+    currents: &HashMap<(String, String), Segment>,
+    policy: &MemoryPolicy,
+) -> Vec<SearchHit> {
+    rerank_with_currents_and_policy(
+        query,
+        candidates,
+        &policy.rerank,
+        k,
+        latest,
+        currents,
+        policy,
+    )
+}
+
+pub fn rerank_keyed_with_currents_and_policy(
+    query: &str,
+    candidates: Vec<Candidate>,
+    config: &RerankConfig,
+    k: usize,
+    latest: &LatestKeys,
+    currents: &HashMap<(String, String), Segment>,
+    policy: &MemoryPolicy,
+) -> Vec<SearchHit> {
+    rerank_with_currents_and_policy(query, candidates, config, k, latest, currents, policy)
 }
 
 pub fn rerank_with_currents(
+    query: &str,
+    candidates: Vec<Candidate>,
+    config: &RerankConfig,
+    k: usize,
+    latest: &LatestKeys,
+    currents: &HashMap<(String, String), Segment>,
+) -> Vec<SearchHit> {
+    rerank_with_currents_and_policy(
+        query,
+        candidates,
+        config,
+        k,
+        latest,
+        currents,
+        &MemoryPolicy::default(),
+    )
+}
+
+pub fn rerank_with_currents_and_policy(
     query: &str,
     mut candidates: Vec<Candidate>,
     config: &RerankConfig,
     k: usize,
     latest: &LatestKeys,
     currents: &HashMap<(String, String), Segment>,
+    policy: &MemoryPolicy,
 ) -> Vec<SearchHit> {
+    if policy.rerank.one_chunk_per_source {
+        candidates.truncate(policy.rerank.candidate_pool_size);
+    }
     if config.drop_progress_narration {
         candidates.retain(|candidate| {
             !matches!(candidate.segment.kind, Kind::AssistantNote | Kind::Task)
-                || !is_progress_narration(&candidate.segment.text)
+                || !is_progress_narration_with_policy(&candidate.segment.text, &policy.narration)
         });
     }
-    let Some(mut scored) = normalize_candidate_scores(query, candidates, config) else {
+    let Some(mut scored) = normalize_candidate_scores(query, candidates, config, policy) else {
         return Vec::new();
     };
     let demote_recalled = scored.iter().any(|(_, segment)| {
         !segment.recalled
             && (!matches!(segment.kind, Kind::AssistantNote | Kind::Task)
-                || !is_progress_narration(&segment.text))
+                || !is_progress_narration_with_policy(&segment.text, &policy.narration))
     });
     scored.sort_by(|(left_score, left), (right_score, right)| {
         (demote_recalled && left.recalled)
@@ -100,7 +269,8 @@ pub fn rerank_with_currents(
     let deduplicated: Vec<(f32, Segment)> = scored
         .into_iter()
         .filter(|(_, segment)| {
-            segment.source_id.is_empty()
+            !policy.rerank.one_chunk_per_source
+                || segment.source_id.is_empty()
                 || seen_sources.insert((
                     segment.harness.clone(),
                     segment.session.clone(),
@@ -127,6 +297,16 @@ pub fn rerank_with_currents(
             }
         })
         .collect()
+}
+
+pub fn rerank_with_config_and_policy(
+    query: &str,
+    candidates: Vec<Candidate>,
+    config: &RerankConfig,
+    k: usize,
+    policy: &MemoryPolicy,
+) -> Vec<SearchHit> {
+    rerank_with_policy(query, candidates, config, k, policy)
 }
 
 #[cfg(test)]

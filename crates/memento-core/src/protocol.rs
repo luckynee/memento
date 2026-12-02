@@ -6,8 +6,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    echo::{echo_token_set, is_recall_echo_from_tokens},
+    echo::{echo_token_set_with_policy, is_recall_echo_from_tokens_with_policy},
     lineage::SessionKey,
+    policy::EchoPolicy,
 };
 
 pub const DEFAULT_SEARCH_LIMIT: usize = 8;
@@ -45,7 +46,11 @@ pub struct RecallReference {
 }
 
 impl IngestWithRecall {
-    pub fn into_classified_request(mut self) -> IngestRequest {
+    pub fn into_classified_request(self) -> IngestRequest {
+        self.into_classified_request_with_policy(&EchoPolicy::default())
+    }
+
+    pub fn into_classified_request_with_policy(mut self, policy: &EchoPolicy) -> IngestRequest {
         let mut references_by_source: HashMap<&str, Vec<usize>> = HashMap::new();
         for (index, reference) in self.recall.iter().enumerate() {
             for source_id in &reference.source_ids {
@@ -67,13 +72,22 @@ impl IngestWithRecall {
             item.recalled = references.iter().any(|&index| {
                 let text = &self.recall[index].text;
                 text.trim().is_empty()
-                    || is_recall_echo_from_tokens(
-                        item_tokens.get_or_init(|| echo_token_set(&item.text)),
-                        reference_tokens[index].get_or_init(|| echo_token_set(text)),
+                    || is_recall_echo_from_tokens_with_policy(
+                        item_tokens.get_or_init(|| echo_token_set_with_policy(&item.text, policy)),
+                        reference_tokens[index]
+                            .get_or_init(|| echo_token_set_with_policy(text, policy)),
+                        policy,
                     )
             });
         }
         self.request
+    }
+
+    pub fn into_classified_request_with_memory_policy(
+        self,
+        policy: &crate::policy::MemoryPolicy,
+    ) -> IngestRequest {
+        self.into_classified_request_with_policy(&policy.echo)
     }
 }
 

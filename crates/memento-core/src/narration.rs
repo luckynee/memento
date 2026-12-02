@@ -1,40 +1,59 @@
+use crate::policy::NarrationPolicy;
+
+pub(crate) const PROGRESS_TRIGGERS: &[&str] = &[
+    "i'll",
+    "i will",
+    "i am going to",
+    "i'm going to",
+    "let me",
+    "now i",
+    "next i",
+    "checking",
+    "running",
+    "looking",
+    "reading",
+    "starting",
+];
+pub(crate) const DECISION_VETO_PREFIX: &str = "decid";
+pub(crate) const VETO_WORDS: &[&str] = &["chose", "chosen", "choosing", "because"];
+pub(crate) const MEASUREMENT_UNITS: &[&str] = &[
+    "ms", "s", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days", "kb",
+    "mb", "gb", "mib", "gib",
+];
+
 pub fn is_progress_narration(text: &str) -> bool {
+    is_progress_narration_with_policy(text, &NarrationPolicy::default())
+}
+
+pub fn is_progress_narration_with_policy(text: &str, policy: &NarrationPolicy) -> bool {
     let text = text.trim();
-    if text.chars().count() >= 200 {
+    if text.chars().count() >= policy.max_characters {
         return false;
     }
 
     let text = text.replace('’', "'").to_lowercase();
-    let starts_with_trigger = [
-        "i'll",
-        "i will",
-        "i am going to",
-        "i'm going to",
-        "let me",
-        "now i",
-        "next i",
-        "checking",
-        "running",
-        "looking",
-        "reading",
-        "starting",
-    ]
-    .iter()
-    .any(|trigger| {
+    let starts_with_trigger = policy.progress_triggers.iter().any(|trigger| {
         text.strip_prefix(trigger)
             .is_some_and(|rest| rest.chars().next().is_none_or(|ch| !is_word_character(ch)))
     });
 
-    starts_with_trigger && !has_keep_veto(&text)
+    starts_with_trigger && !has_keep_veto(&text, policy)
+}
+
+pub fn is_progress_narration_with_memory_policy(
+    text: &str,
+    policy: &crate::policy::MemoryPolicy,
+) -> bool {
+    is_progress_narration_with_policy(text, &policy.narration)
 }
 
 fn is_word_character(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
-fn has_keep_veto(text: &str) -> bool {
+fn has_keep_veto(text: &str, policy: &NarrationPolicy) -> bool {
     if text.split(|ch: char| !is_word_character(ch)).any(|word| {
-        word.starts_with("decid") || matches!(word, "chose" | "chosen" | "choosing" | "because")
+        word.starts_with(policy.decision_veto_prefix) || policy.veto_words.contains(&word)
     }) {
         return true;
     }
@@ -67,23 +86,7 @@ fn has_keep_veto(text: &str) -> bool {
             end += 1;
         }
         let unit: String = characters[unit_start..end].iter().collect();
-        if matches!(
-            unit.as_str(),
-            "ms" | "s"
-                | "second"
-                | "seconds"
-                | "minute"
-                | "minutes"
-                | "hour"
-                | "hours"
-                | "day"
-                | "days"
-                | "kb"
-                | "mb"
-                | "gb"
-                | "mib"
-                | "gib"
-        ) {
+        if policy.measurement_units.contains(&unit.as_str()) {
             return true;
         }
     }

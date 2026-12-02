@@ -32,6 +32,26 @@ OpenCode plugin (TypeScript, adapters/opencode)      memento (Rust workspace)
 - OpenCode is the flagship. Claude Code, Codex, and agy keep their existing integrations and can adopt shared memory capabilities where their verified hooks allow it.
 - Native mode (SQLite and the Candle embedder on the host) is the only managed daemon mode and the default for new setups. External mode connects to a daemon managed elsewhere. Windows users can run memento under WSL, since there is no native Windows binary.
 
+## Heuristics and policy
+
+`memento_core::policy::MemoryPolicy` is the discoverable bundle of behavior-changing defaults. Existing APIs remain available and use corresponding defaults; policy-aware variants allow controlled opt-in. Phrase and word sets remain fixed constants, collected by `policy.rs` for discovery rather than made runtime-configurable. Unit-tested means a focused unit test covers the rule or its default; benchmarked means there is a recorded benchmark result in `docs/BENCHMARKS.md`.
+
+| Heuristic | Policy field or constant | Default | What it changes | Unit-tested? | Benchmarked? | English-specific? |
+| --- | --- | --- | --- | --- | --- | --- |
+| Segment tool sets, rendering limits and chunks | `segment` (`SegmentPolicy`) | edit 2,000; failed output 1,000; successful output 400; subagent output 2,000; chunks 1,000/150 | What transcript text becomes stored segments and chunk boundaries | Yes | Not benchmarked | Tool names are harness/tool-specific; phrase classification is English-specific |
+| Question request downweight | `rerank.question_request_factor` | 0.6 | RRF contribution of question-like user requests | Yes | Not benchmarked | Yes, question words |
+| Absence-only downweight and omission | `rerank.absence_factor`; absence phrase constants | 0.4; fixed phrase lists | Rank and omit absence-only notes/decisions/constraints | Yes | Not benchmarked | Yes |
+| Recency and identifier scoring | `rerank.recency_weight`, `half_life`, `exact_match_bonus` | 0.15; 24 hours; 0.5 | Candidate order relative to newest candidate and exact identifier/path matches | Yes | Yes, recency/pool ablation recorded in `docs/BENCHMARKS.md` | No |
+| Prose command factor and candidate handling | `rerank.prose_command_factor`, `candidate_pool_size`, `one_chunk_per_source` | 0.6; 100; true | Command ranking for prose queries, candidate bound and per-message deduplication | Yes | Pool ablation recorded in `docs/BENCHMARKS.md` | Identifier/query parsing is language-aware; command rule is not |
+| Progress narration filtering | `rerank.drop_progress_narration`, `narration.max_characters`; trigger/veto constants | true; under 200 characters | Removes short progress narration from rerank candidates | Yes | Not benchmarked | Yes |
+| Recall echo classification | `echo.min_token_length`, `short_item_tokens`, `overlap_threshold`; `STOPWORDS` | 2; 8; 0.75; fixed list | Marks assistant restatements of recalled content | Yes, including fixture cases | Not benchmarked | Mostly English; non-Latin text has a known short-token limitation |
+| Key validation and similarity hints | `keys.max_key_length`, `max_similar_keys`, `similar_edit_distance`, `possible_previous_threshold` | 64; 5; 2; 0.82 | Key acceptance, writer hints and possible earlier-version suggestions | Yes | Threshold calibration is recorded in Keyed decisions below, not a retrieval benchmark | No |
+| Digest shares, filtering and truncation | `digest.section_shares`, `decision_max_chars`, `request_max_chars`, `subagent_note_min_chars`, `bare_acknowledgement_words` | 27/8/8/32/7/11/7%; 300; 600; 40; fixed 11 words | Digest section allocation, content selection and truncation | Yes; digest bytes are tested for stability | Not benchmarked | Acknowledgement list is English-specific |
+| Digest command summary | `digest.command_max_count`, `command_max_chars`, `command_output_tail_chars` | 5; 160; 160 | Number and size of recent command summaries | Yes | Not benchmarked | No |
+| Digest chunk overlap merge | `digest.chunk_merge_overlap_chars` | 300 | Rejoins overlapping chunks of one source | Yes | Not benchmarked | No |
+
+The defaults are frozen by `policy::tests::default_policy_fingerprint_preserves_current_behavior`. Changing a value is an explicit behavior change and should update this test and the relevant benchmark evidence where applicable.
+
 ## Pinned stack
 
 | Item | Version | Notes |

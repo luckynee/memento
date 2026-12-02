@@ -1,5 +1,30 @@
 use crate::segment::strip_default_scaffolding;
 
+pub(crate) const ABSENCE_PHRASES: &[&[&str]] = &[
+    &["not", "recorded"],
+    &["isn't", "recorded"],
+    &["wasn't", "recorded"],
+    &["not", "mentioned"],
+    &["not", "in", "my", "context"],
+    &["not", "in", "the", "context"],
+    &["not", "in", "my", "memory"],
+    &["not", "in", "the", "memory"],
+    &["not", "in", "my", "digest"],
+    &["not", "in", "the", "digest"],
+    &["no", "record", "of"],
+    &["no", "information", "about"],
+    &["couldn't", "find"],
+    &["could", "not", "find"],
+];
+pub(crate) const ABSENCE_CONTRAST_WORDS: &[&str] =
+    &["but", "however", "although", "whereas", "except", "yet"];
+pub(crate) const ABSENCE_CONTEXT_PLACES: &[&str] = &["context", "memory", "digest"];
+pub(crate) const ABSENCE_CONTEXT_OWNERS: &[&str] = &["my", "the"];
+pub(crate) const ABSENCE_MISSING_DETAILS_NEGATIONS: &[&str] = &["don't", "do not"];
+pub(crate) const ABSENCE_MISSING_DETAILS_DETERMINERS: &[&str] = &["those", "that", "any"];
+pub(crate) const ABSENCE_MISSING_DETAILS_NOUNS: &[&str] = &["details", "information"];
+pub(crate) const ABSENCE_ABBREVIATIONS: &[&str] = &["e.g.", "i.e.", "etc.", "vs."];
+
 pub fn is_absence_statement(text: &str) -> bool {
     let text = strip_default_scaffolding(text).to_lowercase();
     let mut found = false;
@@ -12,7 +37,7 @@ pub fn is_absence_statement(text: &str) -> bool {
                 let prefix = &text[..=index];
                 let next = text[index + 1..].chars().next();
                 next.is_none_or(char::is_whitespace)
-                    && !["e.g.", "i.e.", "etc.", "vs."].iter().any(|abbreviation| {
+                    && !ABSENCE_ABBREVIATIONS.iter().any(|abbreviation| {
                         prefix.strip_suffix(abbreviation).is_some_and(|before| {
                             before
                                 .chars()
@@ -45,12 +70,10 @@ fn is_absence_sentence(sentence: &str) -> bool {
         .split(|ch: char| !ch.is_alphanumeric() && ch != '\'')
         .filter(|word| !word.is_empty())
         .collect();
-    if words.iter().any(|word| {
-        matches!(
-            *word,
-            "but" | "however" | "although" | "whereas" | "except" | "yet"
-        )
-    }) {
+    if words
+        .iter()
+        .any(|word| ABSENCE_CONTRAST_WORDS.contains(word))
+    {
         return false;
     }
     let contains = |phrase: &[&str]| words.windows(phrase.len()).any(|part| part == phrase);
@@ -62,20 +85,22 @@ fn is_absence_sentence(sentence: &str) -> bool {
     ]
     .iter()
     .any(|phrase| words.ends_with(phrase));
-    let context = ["context", "memory", "digest"].iter().any(|place| {
-        ["my", "the"].iter().any(|owner| {
+    let context = ABSENCE_CONTEXT_PLACES.iter().any(|place| {
+        ABSENCE_CONTEXT_OWNERS.iter().any(|owner| {
             words.ends_with(&["not", "in", owner, place])
                 || words.ends_with(&["isn't", "in", owner, place])
                 || words.ends_with(&["wasn't", "in", owner, place])
         })
     });
-    let missing_details = ["don't", "do not"].iter().any(|negation| {
-        ["those", "that", "any"].iter().any(|determiner| {
-            ["details", "information"].iter().any(|detail| {
-                let phrase = format!("{negation} have {determiner} {detail}");
-                sentence == phrase || sentence.ends_with(&format!(" {phrase}"))
+    let missing_details = ABSENCE_MISSING_DETAILS_NEGATIONS.iter().any(|negation| {
+        ABSENCE_MISSING_DETAILS_DETERMINERS
+            .iter()
+            .any(|determiner| {
+                ABSENCE_MISSING_DETAILS_NOUNS.iter().any(|detail| {
+                    let phrase = format!("{negation} have {determiner} {detail}");
+                    sentence == phrase || sentence.ends_with(&format!(" {phrase}"))
+                })
             })
-        })
     });
     let missing_subject = [
         &["no", "record", "of"][..],

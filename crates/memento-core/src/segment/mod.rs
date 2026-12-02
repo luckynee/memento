@@ -3,6 +3,7 @@ use uuid::Uuid;
 
 use crate::chunk::chunk_text;
 use crate::ids::point_id;
+use crate::policy::MemoryPolicy;
 use crate::protocol::{IngestItem, IngestRequest, Kind, Role};
 
 mod classify;
@@ -45,6 +46,17 @@ pub struct SegmentOutcome {
 }
 
 pub fn segment_items(request: &IngestRequest, policy: &SegmentPolicy) -> SegmentOutcome {
+    segment_items_with_segment_policy(request, policy)
+}
+
+pub fn segment_items_with_policy(request: &IngestRequest, policy: &MemoryPolicy) -> SegmentOutcome {
+    segment_items_with_segment_policy(request, &policy.segment)
+}
+
+fn segment_items_with_segment_policy(
+    request: &IngestRequest,
+    policy: &SegmentPolicy,
+) -> SegmentOutcome {
     let mut outcome = SegmentOutcome::default();
     for item in &request.items {
         if item.injected {
