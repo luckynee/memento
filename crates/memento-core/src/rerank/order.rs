@@ -12,17 +12,17 @@ pub(super) fn is_superseded(segment: &Segment, latest: &LatestKeys) -> bool {
     })
 }
 
-fn group_of(segment: &Segment, latest: &LatestKeys) -> Option<(String, String)> {
+pub(super) fn group_of(segment: &Segment, latest: &LatestKeys) -> Option<(String, String)> {
     let key = segment.key.as_ref()?;
     let group = (segment.project.clone(), key.clone());
     latest.contains_key(&group).then_some(group)
 }
 
-pub(super) fn arrange_keyed(
-    ordered: Vec<(f32, Segment)>,
+pub(super) fn arrange_keyed<T: Copy>(
+    ordered: Vec<(T, Segment)>,
     latest: &LatestKeys,
     currents: &HashMap<(String, String), Segment>,
-) -> Vec<(f32, Segment)> {
+) -> Vec<(T, Segment)> {
     if latest.is_empty() {
         return ordered;
     }

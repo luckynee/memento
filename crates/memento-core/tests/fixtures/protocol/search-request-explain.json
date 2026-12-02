@@ -1,0 +1,10 @@
+{
+  "explain": true,
+  "harness": "opencode",
+  "k": 5,
+  "kinds": null,
+  "project": "project-1",
+  "query": "release codename",
+  "scope": "project",
+  "session": "session-1"
+}

@@ -2208,6 +2208,61 @@ async fn note_in_project(
     response
 }
 
+#[tokio::test]
+async fn search_explain_is_returned_only_when_requested() {
+    let store = Arc::new(
+        Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = router(AppState {
+        store,
+        config: key_test_config(address),
+        policy: Default::default(),
+        rerank: Default::default(),
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let address = address.to_string();
+    let (status, _) = note(
+        &address,
+        "explain-1",
+        "2026-01-01T00:00:00Z",
+        "decision",
+        None,
+        "Release codename is Osprey.",
+    )
+    .await;
+    assert_eq!(status, 200);
+    let search_body = |explain: Option<bool>| {
+        let mut body = json!({"harness":"h","project":"p","session":"notes","query":"codename","scope":"project","k":3});
+        if let Some(explain) = explain {
+            body["explain"] = json!(explain);
+        }
+        body.to_string()
+    };
+    let (status, explained) = request(
+        &address,
+        "POST",
+        "/v1/search",
+        None,
+        &search_body(Some(true)),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let explained_hits = explained["hits"].as_array().unwrap();
+    assert!(!explained_hits.is_empty());
+    let explanation = &explained_hits[0]["explain"];
+    assert_eq!(explanation["final_score"], explained_hits[0]["score"]);
+    assert!(explanation["question_factor"].is_number());
+    let (status, plain) = request(&address, "POST", "/v1/search", None, &search_body(None)).await;
+    assert_eq!(status, 200);
+    assert!(plain["hits"][0].get("explain").is_none());
+    server.abort();
+}
+
 async fn run_possible_previous_scenario(address: &str) {
     let first = note_in_project(
         address,

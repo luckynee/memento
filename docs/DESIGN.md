@@ -54,6 +54,8 @@ OpenCode plugin (TypeScript, adapters/opencode)      memento (Rust workspace)
 
 The defaults are frozen by `policy::tests::default_policy_fingerprint_preserves_current_behavior`. Changing a value is an explicit behavior change and should update this test and the relevant benchmark evidence where applicable.
 
+`POST /v1/search` with `explain: true` returns, on each hit, the factors that produced its score (`fused_score`, `normalized_fused_score`, the question, absence and prose command factors, `recency`, `identifier_bonus`, `final_score`), whether a recalled demotion or keyed-group placement applied, and the request's `narration_dropped` and `duplicates_removed` counts. A factor that did not apply is reported as `1.0`, so the score reconstructs as `normalized_fused_score * question_factor * absence_factor * prose_command_factor + recency + identifier_bonus`. The trace is diagnostic only and never changes ranking.
+
 ## Pinned stack
 
 | Item | Version | Notes |
@@ -245,7 +247,7 @@ All routes under `http://127.0.0.1:7377`. Optional bearer token via `MEMENTO_TOK
 | `POST /v1/maintenance/sweep` | `{ project?, dry_run? }` | stale and removed session keys |
 | `GET /v1/sessions/{harness}/{session}/lineage` | | `{ lineage: ["ses_child", "ses_parent", ...] }` |
 | `POST /v1/ingest` | neutral ingest schema with optional request-level `recall` groups; items may carry an optional `key` (normalized by the daemon, invalid keys return 400 `invalid_key`) | `{ segments: n, skipped: n, duplicates: n, keys?: [{ key, replaced, replaced_preview?, similar? }] }`; `keys` appears only when an item was keyed |
-| `POST /v1/search` | `{ harness, project, session, query, scope?, k?, kinds? }` (empty harness and session allowed for project/global) | `{ hits: [{ id, score, kind, text, harness, session, ts, path?, key?, superseded? }] }`; at most one best-ranked chunk per message; `key` and `superseded` only on keyed hits (`superseded` omitted when false) |
+| `POST /v1/search` | `{ harness, project, session, query, scope?, k?, kinds?, explain? }` (empty harness and session allowed for project/global; `explain` defaults to false and is omitted when false) | `{ hits: [{ id, score, kind, text, harness, session, ts, path?, key?, superseded?, explain? }] }`; at most one best-ranked chunk per message; `key` and `superseded` only on keyed hits (`superseded` omitted when false); `explain` only when requested, see Heuristics and policy |
 | `GET /v1/digest` | `?harness&project&session&budget&profile`; profile is `default` or `subagent`, unknown values return 400 `invalid_profile` | `{ text, segments }` |
 | `GET /v1/project-primer` | `?harness&project&session&budget?&max_age_hours?`; identity is the new session; the defaults are 4000 chars and 72 hours | `{ primer: null }` or `{ primer: { harness, project, session, last_active_at, text, segments } }` describing the source session and its digest |
 | `POST /v1/forget` | `{ harness, project?, session?, scope: "session" or "lineage" or "project", dry_run? }` | `{ deleted: n, would_delete: n, sessions: [{ harness, session }] }`; dry runs report matching segments and sessions without deleting or collecting |

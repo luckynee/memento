@@ -4,8 +4,7 @@ use memento_core::{
     key::KeyLatest,
     lineage::{Ancestor, SessionKey},
     protocol::{Scope, SearchHit, SearchRequest},
-    rerank::RerankConfig,
-    rerank::{Candidate, LatestKeys, rerank_with_currents},
+    rerank::{Candidate, LatestKeys, MemoryPolicy, RerankConfig, RerankOptions, rerank_with},
     segment::Segment,
 };
 
@@ -67,13 +66,17 @@ pub(crate) async fn search_hits(
         .iter()
         .map(|(key, segment)| (key.clone(), KeyLatest::from_segment(segment)))
         .collect::<LatestKeys>();
-    Ok(rerank_with_currents(
+    Ok(rerank_with(
         &request.query,
         candidates,
-        rerank,
         request.k,
-        &latest,
-        &keyed,
+        &RerankOptions {
+            config: rerank,
+            policy: &MemoryPolicy::default(),
+            latest: &latest,
+            currents: &keyed,
+            explain: request.explain,
+        },
     ))
 }
 

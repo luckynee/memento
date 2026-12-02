@@ -733,3 +733,79 @@ fn recalled_current_is_placed_by_the_group_rule() {
     );
     assert_eq!(texts(&hits)[..2], ["new", "old"]);
 }
+
+fn explained_options<'a>(
+    config: &'a RerankConfig,
+    policy: &'a MemoryPolicy,
+    latest: &'a LatestKeys,
+    currents: &'a HashMap<(String, String), Segment>,
+) -> RerankOptions<'a> {
+    RerankOptions {
+        config,
+        policy,
+        latest,
+        currents,
+        explain: true,
+    }
+}
+
+#[test]
+fn explanation_factors_reconstruct_each_final_score() {
+    let config = RerankConfig::default();
+    let policy = MemoryPolicy::default();
+    let latest = LatestKeys::new();
+    let currents = HashMap::new();
+    let question = candidate("Who is the QA sign-off owner?", 0, 1.0);
+    let mut command = candidate("cargo test --workspace", 2, 0.6);
+    command.segment.kind = Kind::Command;
+    let absence = candidate("I could not find the QA owner.", 1, 0.8);
+    let hits = rerank_with(
+        "QA sign-off owner",
+        vec![question, command, absence],
+        3,
+        &explained_options(&config, &policy, &latest, &currents),
+    );
+    assert_eq!(hits.len(), 3);
+    for hit in &hits {
+        let explanation = hit.explain.as_ref().unwrap();
+        let factored = explanation.normalized_fused_score
+            * explanation.question_factor
+            * explanation.absence_factor
+            * explanation.prose_command_factor;
+        let rebuilt = factored + explanation.recency + explanation.identifier_bonus;
+        assert!((rebuilt - hit.score).abs() < 1e-6);
+        assert_eq!(explanation.final_score, hit.score);
+    }
+    let by_text = |text: &str| {
+        hits.iter()
+            .find(|hit| hit.text == text)
+            .and_then(|hit| hit.explain.clone())
+            .unwrap()
+    };
+    assert_eq!(
+        by_text("Who is the QA sign-off owner?").question_factor,
+        config.question_request_factor
+    );
+    assert_eq!(
+        by_text("cargo test --workspace").prose_command_factor,
+        config.prose_command_factor
+    );
+    assert_eq!(by_text("cargo test --workspace").question_factor, 1.0);
+    assert_eq!(
+        by_text("I could not find the QA owner.").absence_factor,
+        config.absence_factor
+    );
+}
+
+#[test]
+fn explanation_is_absent_unless_requested() {
+    let hits = rerank(
+        "QA owner",
+        vec![candidate("Record the QA owner.", 0, 1.0)],
+        &RerankConfig::default(),
+        1,
+    );
+    assert!(hits.iter().all(|hit| hit.explain.is_none()));
+    let json = serde_json::to_value(&hits[0]).unwrap();
+    assert!(json.get("explain").is_none());
+}

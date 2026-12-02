@@ -226,6 +226,7 @@ impl Server {
             scope: args.scope.unwrap_or(SearchScope::Project).into(),
             k: args.k.unwrap_or(DEFAULT_SEARCH_LIMIT).min(MAX_SEARCH_LIMIT),
             kinds: None,
+            explain: false,
         };
         let response: SearchResponse = self
             .send(self.request(Method::POST, "v1/search")?.json(&request))

@@ -1,3 +1,5 @@
+use chrono::{DateTime, Utc};
+
 use crate::absence::is_absence_statement;
 use crate::protocol::Kind;
 use crate::segment::Segment;
@@ -10,78 +12,107 @@ pub const QUESTION_START_WORDS: &[&str] = &[
 ];
 pub const IDENTIFIER_SEPARATORS: &[char] = &['_', '.', '/', '-'];
 
-pub(super) fn normalize_candidate_scores(
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ScoreParts {
+    pub fused: f32,
+    pub normalized: f32,
+    pub question_factor: f32,
+    pub absence_factor: f32,
+    pub prose_command_factor: f32,
+    pub recency: f32,
+    pub identifier_bonus: f32,
+    pub score: f32,
+}
+
+struct QueryScale<'a> {
+    identifiers: Vec<&'a str>,
+    has_flag: bool,
+    max_fused: f32,
+    newest: DateTime<Utc>,
+    half_life_secs: f64,
+}
+
+pub(super) fn score_candidates(
     query: &str,
     candidates: Vec<Candidate>,
     config: &RerankConfig,
-    _policy: &crate::policy::MemoryPolicy,
-) -> Option<Vec<(f32, Segment)>> {
-    let identifiers: Vec<&str> = query
-        .split_whitespace()
-        .map(|token| token.trim_matches(|ch: char| !ch.is_alphanumeric()))
-        .filter(|token| is_identifier(token))
-        .collect();
-    let has_flag = query.split_whitespace().any(|token| {
-        token
-            .strip_prefix("--")
-            .or_else(|| token.strip_prefix('-'))
-            .and_then(|rest| rest.chars().next())
-            .is_some_and(char::is_alphanumeric)
-    });
+) -> Option<Vec<(ScoreParts, Segment)>> {
     let newest = candidates
         .iter()
         .map(|candidate| candidate.segment.ts)
         .max()?;
-    let max_fused = candidates
-        .iter()
-        .map(|candidate| candidate.fused_score)
-        .fold(f32::NEG_INFINITY, f32::max);
-    let half_life_secs = config.half_life.num_seconds() as f64
-        + f64::from(config.half_life.subsec_nanos()) / 1_000_000_000.0;
-    let scored: Vec<_> = candidates
-        .into_iter()
-        .map(|candidate| {
-            let normalized =
-                normalized_fused_score(&candidate, max_fused, &identifiers, has_flag, config);
-            let age = newest.signed_duration_since(candidate.segment.ts);
-            let decay = recency_decay(age, half_life_secs);
-            let bonus = identifier_bonus(&candidate.segment, &identifiers, config);
-            (
-                normalized + config.recency_weight * decay + bonus,
-                candidate.segment,
-            )
-        })
-        .collect();
-    Some(scored)
+    let scale = QueryScale {
+        identifiers: query
+            .split_whitespace()
+            .map(|token| token.trim_matches(|ch: char| !ch.is_alphanumeric()))
+            .filter(|token| is_identifier(token))
+            .collect(),
+        has_flag: query.split_whitespace().any(|token| {
+            token
+                .strip_prefix("--")
+                .or_else(|| token.strip_prefix('-'))
+                .and_then(|rest| rest.chars().next())
+                .is_some_and(char::is_alphanumeric)
+        }),
+        max_fused: candidates
+            .iter()
+            .map(|candidate| candidate.fused_score)
+            .fold(f32::NEG_INFINITY, f32::max),
+        newest,
+        half_life_secs: config.half_life.num_seconds() as f64
+            + f64::from(config.half_life.subsec_nanos()) / 1_000_000_000.0,
+    };
+    Some(
+        candidates
+            .into_iter()
+            .map(|candidate| {
+                let parts = score_candidate(&candidate, &scale, config);
+                (parts, candidate.segment)
+            })
+            .collect(),
+    )
 }
 
-fn normalized_fused_score(
+fn score_candidate(
     candidate: &Candidate,
-    max_fused: f32,
-    identifiers: &[&str],
-    has_flag: bool,
+    scale: &QueryScale<'_>,
     config: &RerankConfig,
-) -> f32 {
-    let normalized = if max_fused > 0.0 {
-        candidate.fused_score / max_fused
+) -> ScoreParts {
+    let segment = &candidate.segment;
+    let normalized = if scale.max_fused > 0.0 {
+        candidate.fused_score / scale.max_fused
     } else {
         0.0
     };
-    let normalized =
-        if candidate.segment.kind == Kind::UserRequest && is_question(&candidate.segment.text) {
-            normalized * config.question_request_factor
-        } else {
-            normalized
-        };
-    let normalized = if is_absence_statement(&candidate.segment.text) {
-        normalized * config.absence_factor
+    let question_factor = if segment.kind == Kind::UserRequest && is_question(&segment.text) {
+        config.question_request_factor
     } else {
-        normalized
+        1.0
     };
-    if identifiers.is_empty() && !has_flag && candidate.segment.kind == Kind::Command {
-        normalized * config.prose_command_factor
+    let absence_factor = if is_absence_statement(&segment.text) {
+        config.absence_factor
     } else {
-        normalized
+        1.0
+    };
+    let prose_command_factor =
+        if scale.identifiers.is_empty() && !scale.has_flag && segment.kind == Kind::Command {
+            config.prose_command_factor
+        } else {
+            1.0
+        };
+    let factored = normalized * question_factor * absence_factor * prose_command_factor;
+    let age = scale.newest.signed_duration_since(segment.ts);
+    let recency = config.recency_weight * recency_decay(age, scale.half_life_secs);
+    let identifier_bonus = identifier_bonus(segment, &scale.identifiers, config);
+    ScoreParts {
+        fused: candidate.fused_score,
+        normalized,
+        question_factor,
+        absence_factor,
+        prose_command_factor,
+        recency,
+        identifier_bonus,
+        score: factored + recency + identifier_bonus,
     }
 }
 

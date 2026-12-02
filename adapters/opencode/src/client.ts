@@ -125,13 +125,34 @@ export type SearchHit = {
     path?: string;
     key?: string;
     superseded?: boolean;
+    explain?: HitExplanation;
+};
+export type HitExplanation = {
+    fused_score: number;
+    normalized_fused_score: number;
+    question_factor: number;
+    absence_factor: number;
+    prose_command_factor: number;
+    recency: number;
+    identifier_bonus: number;
+    final_score: number;
+    recalled_demoted: boolean;
+    keyed_group: boolean;
+    narration_dropped: number;
+    duplicates_removed: number;
 };
 export const SEARCH_HIT_REQUIRED_KEYS = ["id", "score", "kind", "text", "harness", "session", "ts"] as const;
-export const SEARCH_HIT_OPTIONAL_KEYS = ["path", "key", "superseded"] as const;
-export type SearchRequest = SessionIdentity & { query: string; scope?: SearchScope; k?: number; kinds?: string[] };
+export const SEARCH_HIT_OPTIONAL_KEYS = ["path", "key", "superseded", "explain"] as const;
+export type SearchRequest = SessionIdentity & {
+    query: string;
+    scope?: SearchScope;
+    k?: number;
+    kinds?: string[];
+    explain?: boolean;
+};
 export type SearchResponse = { hits: SearchHit[] };
 export const SEARCH_REQUEST_REQUIRED_KEYS = ["harness", "project", "session", "query"] as const;
-export const SEARCH_REQUEST_OPTIONAL_KEYS = ["scope", "k", "kinds"] as const;
+export const SEARCH_REQUEST_OPTIONAL_KEYS = ["scope", "k", "kinds", "explain"] as const;
 export const SEARCH_RESPONSE_REQUIRED_KEYS = ["hits"] as const;
 export const RELEASE_REQUEST_REQUIRED_KEYS = ["harness", "project", "session"] as const;
 export const RELEASE_REQUEST_OPTIONAL_KEYS = ["reason"] as const;

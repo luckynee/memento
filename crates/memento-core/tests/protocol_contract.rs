@@ -7,10 +7,10 @@ use memento_core::{
     lineage::SessionKey,
     protocol::{
         ClaimRequest, ClaimResponse, DigestResponse, ForgetRequest, ForgetResponse, ForgetScope,
-        IngestItem, IngestRequest, IngestResponse, IngestWithRecall, KeyedNote, Kind,
-        PossiblePrevious, RecallReference, ReleaseRequest, ReleaseResponse, Retention, Role, Scope,
-        SearchHit, SearchRequest, SearchResponse, SessionRecord, SweepRequest, SweepResponse,
-        ToolCall,
+        HitExplanation, IngestItem, IngestRequest, IngestResponse, IngestWithRecall, KeyedNote,
+        Kind, PossiblePrevious, RecallReference, ReleaseRequest, ReleaseResponse, Retention, Role,
+        Scope, SearchHit, SearchRequest, SearchResponse, SessionRecord, SweepRequest,
+        SweepResponse, ToolCall,
     },
 };
 use serde::Serialize;
@@ -85,6 +85,24 @@ fn contract_fixtures() -> Vec<(&'static str, Value)> {
         path: Some("src/main.rs".into()),
         key: Some("release.codename".into()),
         superseded: true,
+        explain: None,
+    };
+    let explained_hit = SearchHit {
+        explain: Some(HitExplanation {
+            fused_score: 0.5,
+            normalized_fused_score: 1.0,
+            question_factor: 1.0,
+            absence_factor: 0.5,
+            prose_command_factor: 1.0,
+            recency: 0.25,
+            identifier_bonus: 0.125,
+            final_score: 0.875,
+            recalled_demoted: false,
+            keyed_group: true,
+            narration_dropped: 1,
+            duplicates_removed: 2,
+        }),
+        ..hit.clone()
     };
     let session_key = SessionKey {
         harness: "opencode".into(),
@@ -223,11 +241,31 @@ fn contract_fixtures() -> Vec<(&'static str, Value)> {
                 scope: Scope::Project,
                 k: 5,
                 kinds: Some(vec![Kind::Decision]),
+                explain: false,
+            }),
+        ),
+        (
+            "search-request-explain.json",
+            serialize(&SearchRequest {
+                harness: "opencode".into(),
+                project: "project-1".into(),
+                session: "session-1".into(),
+                query: "release codename".into(),
+                scope: Scope::Project,
+                k: 5,
+                kinds: None,
+                explain: true,
             }),
         ),
         (
             "search-response.json",
             serialize(&SearchResponse { hits: vec![hit] }),
+        ),
+        (
+            "search-response-explain.json",
+            serialize(&SearchResponse {
+                hits: vec![explained_hit],
+            }),
         ),
         (
             "digest-response.json",

@@ -275,6 +275,8 @@ pub struct SearchRequest {
     #[serde(default = "default_search_limit")]
     pub k: usize,
     pub kinds: Option<Vec<Kind>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub explain: bool,
 }
 
 fn default_search_limit() -> usize {
@@ -306,6 +308,24 @@ pub struct SearchHit {
     pub key: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub superseded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explain: Option<HitExplanation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HitExplanation {
+    pub fused_score: f32,
+    pub normalized_fused_score: f32,
+    pub question_factor: f32,
+    pub absence_factor: f32,
+    pub prose_command_factor: f32,
+    pub recency: f32,
+    pub identifier_bonus: f32,
+    pub final_score: f32,
+    pub recalled_demoted: bool,
+    pub keyed_group: bool,
+    pub narration_dropped: usize,
+    pub duplicates_removed: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

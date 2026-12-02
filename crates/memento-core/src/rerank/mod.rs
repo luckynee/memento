@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::narration::is_progress_narration_with_policy;
 pub use crate::policy::{MemoryPolicy, RerankConfig};
-use crate::protocol::{Kind, SearchHit};
+use crate::protocol::{HitExplanation, Kind, SearchHit};
 use crate::segment::Segment;
 mod order;
 mod score;
@@ -14,13 +14,27 @@ pub use score::{IDENTIFIER_SEPARATORS, QUESTION_START_WORDS};
 #[cfg(test)]
 use score::{contains_identifier, is_identifier, is_question};
 
-use order::{arrange_keyed, is_superseded};
-use score::{kind_order, normalize_candidate_scores};
+use order::{arrange_keyed, group_of, is_superseded};
+use score::{ScoreParts, kind_order, score_candidates};
 
 #[derive(Debug, Clone)]
 pub struct Candidate {
     pub segment: Segment,
     pub fused_score: f32,
+}
+
+pub struct RerankOptions<'a> {
+    pub config: &'a RerankConfig,
+    pub policy: &'a MemoryPolicy,
+    pub latest: &'a LatestKeys,
+    pub currents: &'a HashMap<(String, String), Segment>,
+    pub explain: bool,
+}
+
+struct RequestTrace {
+    narration_dropped: usize,
+    duplicates_removed: usize,
+    demote_recalled: bool,
 }
 
 pub fn rerank(
@@ -29,32 +43,7 @@ pub fn rerank(
     config: &RerankConfig,
     k: usize,
 ) -> Vec<SearchHit> {
-    rerank_keyed_with_policy(
-        query,
-        candidates,
-        config,
-        k,
-        &LatestKeys::new(),
-        &MemoryPolicy::default(),
-    )
-}
-
-pub fn rerank_with_policy(
-    query: &str,
-    candidates: Vec<Candidate>,
-    config: &RerankConfig,
-    k: usize,
-    policy: &MemoryPolicy,
-) -> Vec<SearchHit> {
-    rerank_with_currents_and_policy(
-        query,
-        candidates,
-        config,
-        k,
-        &LatestKeys::new(),
-        &HashMap::new(),
-        policy,
-    )
+    rerank_keyed(query, candidates, config, k, &LatestKeys::new())
 }
 
 pub fn rerank_keyed(
@@ -64,147 +53,7 @@ pub fn rerank_keyed(
     k: usize,
     latest: &LatestKeys,
 ) -> Vec<SearchHit> {
-    rerank_keyed_with_policy(
-        query,
-        candidates,
-        config,
-        k,
-        latest,
-        &MemoryPolicy::default(),
-    )
-}
-
-pub fn rerank_keyed_with_policy(
-    query: &str,
-    candidates: Vec<Candidate>,
-    config: &RerankConfig,
-    k: usize,
-    latest: &LatestKeys,
-    policy: &MemoryPolicy,
-) -> Vec<SearchHit> {
-    rerank_with_currents_and_policy(
-        query,
-        candidates,
-        config,
-        k,
-        latest,
-        &HashMap::new(),
-        policy,
-    )
-}
-
-pub fn rerank_with_memory_policy(
-    query: &str,
-    candidates: Vec<Candidate>,
-    k: usize,
-    policy: &MemoryPolicy,
-) -> Vec<SearchHit> {
-    rerank_with_currents_and_policy(
-        query,
-        candidates,
-        &policy.rerank,
-        k,
-        &LatestKeys::new(),
-        &HashMap::new(),
-        policy,
-    )
-}
-
-pub fn rerank_with_config_and_memory_policy(
-    query: &str,
-    candidates: Vec<Candidate>,
-    config: &RerankConfig,
-    k: usize,
-    policy: &MemoryPolicy,
-) -> Vec<SearchHit> {
-    rerank_with_currents_and_policy(
-        query,
-        candidates,
-        config,
-        k,
-        &LatestKeys::new(),
-        &HashMap::new(),
-        policy,
-    )
-}
-
-pub fn rerank_keyed_with_memory_policy(
-    query: &str,
-    candidates: Vec<Candidate>,
-    k: usize,
-    latest: &LatestKeys,
-    policy: &MemoryPolicy,
-) -> Vec<SearchHit> {
-    rerank_keyed_with_policy(query, candidates, &policy.rerank, k, latest, policy)
-}
-
-pub fn rerank_keyed_with_config_and_policy(
-    query: &str,
-    candidates: Vec<Candidate>,
-    config: &RerankConfig,
-    k: usize,
-    latest: &LatestKeys,
-    policy: &MemoryPolicy,
-) -> Vec<SearchHit> {
-    rerank_with_currents_and_policy(
-        query,
-        candidates,
-        config,
-        k,
-        latest,
-        &HashMap::new(),
-        policy,
-    )
-}
-
-pub fn rerank_keyed_with_config_and_memory_policy(
-    query: &str,
-    candidates: Vec<Candidate>,
-    config: &RerankConfig,
-    k: usize,
-    latest: &LatestKeys,
-    policy: &MemoryPolicy,
-) -> Vec<SearchHit> {
-    rerank_with_currents_and_policy(
-        query,
-        candidates,
-        config,
-        k,
-        latest,
-        &HashMap::new(),
-        policy,
-    )
-}
-
-pub fn rerank_with_currents_and_memory_policy(
-    query: &str,
-    candidates: Vec<Candidate>,
-    k: usize,
-    latest: &LatestKeys,
-    currents: &HashMap<(String, String), Segment>,
-    policy: &MemoryPolicy,
-) -> Vec<SearchHit> {
-    rerank_with_currents_and_policy(
-        query,
-        candidates,
-        &policy.rerank,
-        k,
-        latest,
-        currents,
-        policy,
-    )
-}
-
-pub fn rerank_keyed_with_currents_and_policy(
-    query: &str,
-    candidates: Vec<Candidate>,
-    config: &RerankConfig,
-    k: usize,
-    latest: &LatestKeys,
-    currents: &HashMap<(String, String), Segment>,
-    policy: &MemoryPolicy,
-) -> Vec<SearchHit> {
-    rerank_with_currents_and_policy(query, candidates, config, k, latest, currents, policy)
+    rerank_with_currents(query, candidates, config, k, latest, &HashMap::new())
 }
 
 pub fn rerank_with_currents(
@@ -215,47 +64,39 @@ pub fn rerank_with_currents(
     latest: &LatestKeys,
     currents: &HashMap<(String, String), Segment>,
 ) -> Vec<SearchHit> {
-    rerank_with_currents_and_policy(
+    rerank_with(
         query,
         candidates,
-        config,
         k,
-        latest,
-        currents,
-        &MemoryPolicy::default(),
+        &RerankOptions {
+            config,
+            policy: &MemoryPolicy::default(),
+            latest,
+            currents,
+            explain: false,
+        },
     )
 }
 
-pub fn rerank_with_currents_and_policy(
+pub fn rerank_with(
     query: &str,
     mut candidates: Vec<Candidate>,
-    config: &RerankConfig,
     k: usize,
-    latest: &LatestKeys,
-    currents: &HashMap<(String, String), Segment>,
-    policy: &MemoryPolicy,
+    options: &RerankOptions<'_>,
 ) -> Vec<SearchHit> {
+    let policy = options.policy;
     if policy.rerank.one_chunk_per_source {
         candidates.truncate(policy.rerank.candidate_pool_size);
     }
-    if config.drop_progress_narration {
-        candidates.retain(|candidate| {
-            !matches!(candidate.segment.kind, Kind::AssistantNote | Kind::Task)
-                || !is_progress_narration_with_policy(&candidate.segment.text, &policy.narration)
-        });
-    }
-    let Some(mut scored) = normalize_candidate_scores(query, candidates, config, policy) else {
+    let narration_dropped = drop_progress_narration(&mut candidates, options.config, policy);
+    let Some(mut scored) = score_candidates(query, candidates, options.config) else {
         return Vec::new();
     };
-    let demote_recalled = scored.iter().any(|(_, segment)| {
-        !segment.recalled
-            && (!matches!(segment.kind, Kind::AssistantNote | Kind::Task)
-                || !is_progress_narration_with_policy(&segment.text, &policy.narration))
-    });
-    scored.sort_by(|(left_score, left), (right_score, right)| {
+    let demote_recalled = demotes_recalled(&scored, policy);
+    scored.sort_by(|(left_parts, left), (right_parts, right)| {
         (demote_recalled && left.recalled)
             .cmp(&(demote_recalled && right.recalled))
-            .then_with(|| right_score.total_cmp(left_score))
+            .then_with(|| right_parts.score.total_cmp(&left_parts.score))
             .then_with(|| right.ts.cmp(&left.ts))
             .then_with(|| left.source_id.cmp(&right.source_id))
             .then_with(|| left.chunk_index.cmp(&right.chunk_index))
@@ -265,8 +106,50 @@ pub fn rerank_with_currents_and_policy(
             .then_with(|| left.path.cmp(&right.path))
             .then_with(|| kind_order(left.kind).cmp(&kind_order(right.kind)))
     });
+    let (deduplicated, duplicates_removed) = drop_repeated_sources(scored, policy);
+    let trace = RequestTrace {
+        narration_dropped,
+        duplicates_removed,
+        demote_recalled,
+    };
+    arrange_keyed(deduplicated, options.latest, options.currents)
+        .into_iter()
+        .take(k)
+        .map(|(parts, segment)| build_hit(parts, segment, options, &trace))
+        .collect()
+}
+
+fn drop_progress_narration(
+    candidates: &mut Vec<Candidate>,
+    config: &RerankConfig,
+    policy: &MemoryPolicy,
+) -> usize {
+    if !config.drop_progress_narration {
+        return 0;
+    }
+    let before = candidates.len();
+    candidates.retain(|candidate| {
+        !matches!(candidate.segment.kind, Kind::AssistantNote | Kind::Task)
+            || !is_progress_narration_with_policy(&candidate.segment.text, &policy.narration)
+    });
+    before - candidates.len()
+}
+
+fn demotes_recalled(scored: &[(ScoreParts, Segment)], policy: &MemoryPolicy) -> bool {
+    scored.iter().any(|(_, segment)| {
+        !segment.recalled
+            && (!matches!(segment.kind, Kind::AssistantNote | Kind::Task)
+                || !is_progress_narration_with_policy(&segment.text, &policy.narration))
+    })
+}
+
+fn drop_repeated_sources(
+    scored: Vec<(ScoreParts, Segment)>,
+    policy: &MemoryPolicy,
+) -> (Vec<(ScoreParts, Segment)>, usize) {
+    let total = scored.len();
     let mut seen_sources = HashSet::new();
-    let deduplicated: Vec<(f32, Segment)> = scored
+    let kept: Vec<(ScoreParts, Segment)> = scored
         .into_iter()
         .filter(|(_, segment)| {
             !policy.rerank.one_chunk_per_source
@@ -278,35 +161,44 @@ pub fn rerank_with_currents_and_policy(
                 ))
         })
         .collect();
-    arrange_keyed(deduplicated, latest, currents)
-        .into_iter()
-        .take(k)
-        .map(|(score, segment)| {
-            let superseded = is_superseded(&segment, latest);
-            SearchHit {
-                id: segment.id,
-                score,
-                kind: segment.kind,
-                text: segment.text,
-                harness: segment.harness,
-                session: segment.session,
-                ts: segment.ts,
-                path: segment.path,
-                key: segment.key,
-                superseded,
-            }
-        })
-        .collect()
+    let removed = total - kept.len();
+    (kept, removed)
 }
 
-pub fn rerank_with_config_and_policy(
-    query: &str,
-    candidates: Vec<Candidate>,
-    config: &RerankConfig,
-    k: usize,
-    policy: &MemoryPolicy,
-) -> Vec<SearchHit> {
-    rerank_with_policy(query, candidates, config, k, policy)
+fn build_hit(
+    parts: ScoreParts,
+    segment: Segment,
+    options: &RerankOptions<'_>,
+    trace: &RequestTrace,
+) -> SearchHit {
+    let superseded = is_superseded(&segment, options.latest);
+    let explanation = options.explain.then(|| HitExplanation {
+        fused_score: parts.fused,
+        normalized_fused_score: parts.normalized,
+        question_factor: parts.question_factor,
+        absence_factor: parts.absence_factor,
+        prose_command_factor: parts.prose_command_factor,
+        recency: parts.recency,
+        identifier_bonus: parts.identifier_bonus,
+        final_score: parts.score,
+        recalled_demoted: trace.demote_recalled && segment.recalled,
+        keyed_group: group_of(&segment, options.latest).is_some(),
+        narration_dropped: trace.narration_dropped,
+        duplicates_removed: trace.duplicates_removed,
+    });
+    SearchHit {
+        id: segment.id,
+        score: parts.score,
+        kind: segment.kind,
+        text: segment.text,
+        harness: segment.harness,
+        session: segment.session,
+        ts: segment.ts,
+        path: segment.path,
+        key: segment.key,
+        superseded,
+        explain: explanation,
+    }
 }
 
 #[cfg(test)]
