@@ -109,6 +109,18 @@ export default Plugin.define({
             }
             recordActivity(activity, { level: "warn", event: "error", project, message, ...(errorClass ? { detail: { errorClass } } : {}) });
         };
+        const contextLoadFailures = new Set<string>();
+        const loadContextWithFallback = async (sessionID: string) => {
+            try {
+                return await ctx.session.context({ sessionID });
+            } catch (error) {
+                if (!contextLoadFailures.has(sessionID)) {
+                    contextLoadFailures.add(sessionID);
+                    log(`Failed to load context for session ${sessionID}`, error);
+                }
+                return [];
+            }
+        };
         if (Object.keys(ctx.options).some((key) => key.startsWith("jev"))) {
             log("Jev was removed; jev options are ignored");
         }
@@ -123,7 +135,7 @@ export default Plugin.define({
         const ingestor = createIngestor({
             client,
             storage: ctx.storage,
-            loadContext: (sessionID) => ctx.session.context({ sessionID }).catch(() => []),
+            loadContext: loadContextWithFallback,
             loadSession: (sessionID) => ctx.session.get({ sessionID }),
             putInstruction: (sessionID, key, value) => ctx.session.instructions.entry.put({ sessionID, key, value }),
             harness: options.harness,
@@ -136,7 +148,7 @@ export default Plugin.define({
             client,
             storage: ctx.storage,
             flush: ingestor.flush,
-            loadContext: (sessionID) => ctx.session.context({ sessionID }).catch(() => []),
+            loadContext: loadContextWithFallback,
             harness: options.harness,
             project,
             activity,

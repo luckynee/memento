@@ -143,6 +143,54 @@ test("context claims inject once, preserve existing continuation, and coexist wi
     }
 });
 
+test("context load errors are logged once per session and return an empty history", async () => {
+    const values = new Map<string, unknown>();
+    const hooks = new Map<string, (event: any) => Promise<void>>();
+    const warnings: unknown[][] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => { warnings.push(args); };
+    const registration = () => ({ async dispose() {} });
+    const ctx = {
+        options: { reconcile: false, activityLog: false, recordHint: false, subagentMemory: "off" },
+        location: { project: { id: "p" }, directory: "/tmp/project" },
+        storage: {
+            async get(key: string) { return values.get(key); },
+            async set(key: string, value: unknown) { values.set(key, value); },
+        },
+        session: {
+            async get() { return { projectID: "p", time: { created: 0 } }; },
+            async context() { throw new Error("context unavailable"); },
+            async hook(name: string, handler: (event: any) => Promise<void>) { hooks.set(name, handler); return registration(); },
+            instructions: { entry: { async put() {} } },
+        },
+        tool: { async transform() { return registration(); } },
+        command: { async transform() { return registration(); } },
+        event: {
+            async *subscribe(input: { signal: AbortSignal }) {
+                if (!input.signal.aborted) {
+                    await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true }));
+                }
+            },
+        },
+    } as unknown as Plugin.Context;
+    let cleanup: void | (() => void | Promise<void>) = undefined;
+    try {
+        cleanup = await plugin.setup(ctx);
+        const user = { id: "u", role: "user", content: [{ type: "text", text: "hello" }] };
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const event = { sessionID: "failed-context", model: { providerID: "p", id: "m" }, system: [], messages: [user] };
+            await hooks.get("context")!(event);
+            expect(event.messages).toEqual([user]);
+        }
+        const logs = warnings.filter(([message]) => message === "[memento] Failed to load context for session failed-context");
+        expect(logs).toHaveLength(1);
+        expect(logs[0]?.[1]).toMatchObject({ message: "context unavailable" });
+    } finally {
+        await cleanup?.();
+        console.warn = originalWarn;
+    }
+});
+
 test("record hint is injected for owned sessions by default and omitted when disabled or not owned", async () => {
     const values = new Map<string, unknown>();
     const hooks = new Map<string, (event: any) => Promise<void>>();
