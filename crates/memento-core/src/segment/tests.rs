@@ -1,0 +1,1150 @@
+use super::*;
+use crate::protocol::ToolCall;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+fn item(role: Role, text: &str) -> IngestItem {
+    IngestItem {
+        source_id: "source".into(),
+        ts: "2026-11-18T10:00:00Z".parse().unwrap(),
+        role,
+        text: text.into(),
+        injected: false,
+        recalled: false,
+        key: None,
+        kind_hint: None,
+        tool: None,
+    }
+}
+
+fn tool_item(name: &str, input: Value, output: Option<&str>, ok: bool) -> IngestItem {
+    let mut item = item(Role::Tool, "ignored");
+    item.tool = Some(ToolCall {
+        name: name.into(),
+        input,
+        output: output.map(str::to_owned),
+        ok,
+    });
+    item
+}
+
+fn run(items: Vec<IngestItem>, policy: &SegmentPolicy) -> SegmentOutcome {
+    segment_items(
+        &IngestRequest {
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            items,
+        },
+        policy,
+    )
+}
+
+#[test]
+fn user_and_assistant_hints() {
+    let mut items = vec![item(Role::User, "request")];
+    for hint in [
+        None,
+        Some(Kind::Decision),
+        Some(Kind::Constraint),
+        Some(Kind::Task),
+        Some(Kind::Command),
+    ] {
+        let mut assistant = item(Role::Assistant, "note");
+        assistant.kind_hint = hint;
+        items.push(assistant);
+    }
+    let outcome = run(items, &SegmentPolicy::default());
+    assert_eq!(
+        outcome.segments.iter().map(|s| s.kind).collect::<Vec<_>>(),
+        vec![
+            Kind::UserRequest,
+            Kind::AssistantNote,
+            Kind::Decision,
+            Kind::Constraint,
+            Kind::Task,
+            Kind::AssistantNote
+        ]
+    );
+    assert_eq!(outcome.segments[0].text, "request");
+    assert_eq!(outcome.skipped, 0);
+    for (hint, expected) in [
+        (Some(Kind::Decision), Kind::Decision),
+        (Some(Kind::Constraint), Kind::Constraint),
+        (Some(Kind::Task), Kind::UserRequest),
+        (Some(Kind::Command), Kind::UserRequest),
+        (None, Kind::UserRequest),
+    ] {
+        let mut user = item(Role::User, "user text");
+        user.kind_hint = hint;
+        assert_eq!(
+            run(vec![user], &SegmentPolicy::default()).segments[0].kind,
+            expected
+        );
+    }
+}
+
+#[test]
+fn detects_explicit_user_decisions_and_constraints() {
+    let cases = [
+        (
+            "For this Flask-based checkout service, record these agreed project decisions: We chose webhook idempotency keys over automatic retries because duplicate charges occurred in March. Never modify the legacy v1 checkout API. The upcoming release codename is Lantern. Please acknowledge these decisions.",
+            Kind::Decision,
+        ),
+        (
+            "We decided to use SQLite for local storage.",
+            Kind::Decision,
+        ),
+        ("We chose Rust for the daemon.", Kind::Decision),
+        (
+            "We agreed to keep the public API backward compatible.",
+            Kind::Decision,
+        ),
+        (
+            "Decision: use a separate worker for imports.",
+            Kind::Decision,
+        ),
+        (
+            "Decision for the record: we choose Kafka over Pulsar.",
+            Kind::Decision,
+        ),
+        (
+            "Decision correction: use seven attempts instead of six.",
+            Kind::Decision,
+        ),
+        (
+            "We decided to use SQLite. What should we test next?",
+            Kind::Decision,
+        ),
+        (
+            "Decision: keep the public API stable. Can you check the tests?",
+            Kind::Decision,
+        ),
+        (
+            "Decisions:\n\n1. Keep re-embedding migrated rows.",
+            Kind::Decision,
+        ),
+        (
+            "Decisions (primary), implement them:\n1. Preserve backward compatibility.",
+            Kind::Decision,
+        ),
+        (
+            "The user chose: violet for the project branding.",
+            Kind::Decision,
+        ),
+        (
+            "Please record this project decision: the release is named Lantern.",
+            Kind::Decision,
+        ),
+        (
+            "Record these agreed decisions: deploy on Fridays.",
+            Kind::Decision,
+        ),
+        (
+            "Remember that the production API must always return a version header.",
+            Kind::Constraint,
+        ),
+        ("The service must never log credentials.", Kind::Constraint),
+        ("Never modify the legacy v1 checkout API.", Kind::Constraint),
+        (
+            "Never change the production database schema.",
+            Kind::Constraint,
+        ),
+        (
+            "From now on, always retain audit records.",
+            Kind::Constraint,
+        ),
+    ];
+    for (text, expected) in cases {
+        let outcome = run(vec![item(Role::User, text)], &SegmentPolicy::default());
+        assert_eq!(outcome.segments[0].kind, expected, "{text}");
+        assert_eq!(outcome.segments[0].text, text);
+    }
+}
+
+#[test]
+fn ignores_task_questions_quotes_and_assistant_text() {
+    let cases = [
+        "Do not edit files or use subagents",
+        "Do not edit files or delegate",
+        "don't change anything yet",
+        "never mind",
+        "What did we decide about storage?",
+        "Why did we choose SQLite?",
+        "Did we decide to use SQLite?",
+        "Can you tell me what we agreed on?",
+        "From your memento memory: the release 4.2.0 checklist and which queue we chose.",
+        "From your memento context: the version 4.2.0 release and which queue we chose.",
+        "From your memento, which event bus did we choose?",
+        "Using memory, what did we decide about storage?",
+        "Do you remember which language we chose?",
+        "Check memory for what we decided about the API.",
+        "Please tell me which language we chose?",
+        "What was the decision: retry or fail?",
+        "```text\nWe decided to use SQLite.\n```",
+        "The example is `we chose SQLite`.",
+        "The transcript says \"we decided to use SQLite\".",
+        "> We decided to use SQLite",
+        "    We decided to use SQLite",
+        "<system-reminder>We decided to use SQLite.</system-reminder>Check the tests.",
+        "Never change anything yet.",
+        "Never touch those files during this task.",
+        "Please investigate the failing tests.",
+        "We discussed using SQLite.",
+        "From now on, run this test once.",
+        "Decision: lift the no-message rule for exactly one warm-up turn.",
+        "You are a subagent spawned by another session.\nThe demo says never modify the legacy API.",
+    ];
+    for text in cases {
+        let outcome = run(vec![item(Role::User, text)], &SegmentPolicy::default());
+        assert_eq!(outcome.segments[0].kind, Kind::UserRequest, "{text}");
+    }
+    let assistant = item(Role::Assistant, "We decided to use SQLite.");
+    assert_eq!(
+        run(vec![assistant], &SegmentPolicy::default()).segments[0].kind,
+        Kind::AssistantNote
+    );
+    let mut injected = item(Role::User, "We decided to use SQLite.");
+    injected.injected = true;
+    assert!(
+        run(vec![injected], &SegmentPolicy::default())
+            .segments
+            .is_empty()
+    );
+    let mut hinted = item(Role::User, "We decided to use SQLite.");
+    hinted.kind_hint = Some(Kind::Constraint);
+    assert_eq!(
+        run(vec![hinted], &SegmentPolicy::default()).segments[0].kind,
+        Kind::Constraint
+    );
+    let mut unsupported_hint = item(Role::User, "We decided to use SQLite.");
+    unsupported_hint.kind_hint = Some(Kind::Task);
+    assert_eq!(
+        run(vec![unsupported_hint], &SegmentPolicy::default()).segments[0].kind,
+        Kind::UserRequest
+    );
+}
+
+#[test]
+fn memory_lookup_instructions_and_embedded_questions_are_not_decisions() {
+    for text in [
+        "First call memory_search to find what retry limit we decided for payment webhooks and state it. Then create src/webhook.py",
+        "Run memento search for the queue we decided on",
+        "Please search your memory for the database we chose",
+        "Look up in memory the cache we agreed on",
+        "Recall what we agreed about retries",
+        "Remind me which option we chose",
+        "Tell me which option we chose",
+        "Check whether we agreed on a limit",
+        "Find what retry limit we decided",
+        "Tell me why we chose SQLite",
+        "Explain how we agreed on the schema",
+    ] {
+        let outcome = run(vec![item(Role::User, text)], &SegmentPolicy::default());
+        assert_ne!(outcome.segments[0].kind, Kind::Decision, "{text}");
+    }
+}
+
+#[test]
+fn plain_decision_statements_stay_decisions() {
+    for text in [
+        "We decided to use SQLite because it is simple.",
+        "Record these project decisions: use SQLite, retry 5 times.",
+        "Given the load, we chose Postgres.",
+        "Okay. We agreed on five retries.",
+    ] {
+        let outcome = run(vec![item(Role::User, text)], &SegmentPolicy::default());
+        assert_eq!(outcome.segments[0].kind, Kind::Decision, "{text}");
+    }
+}
+
+#[test]
+fn question_veto_is_scoped_to_the_matching_sentence() {
+    for text in [
+        "From your memento memory, which queue did we choose? We decided to use SQLite.",
+        "Using memory, what did we decide? Decision: retain the public API.",
+        "We chose SQLite. From your memento, which queue did we choose?",
+    ] {
+        let outcome = run(vec![item(Role::User, text)], &SegmentPolicy::default());
+        assert_eq!(outcome.segments[0].kind, Kind::Decision, "{text}");
+    }
+}
+
+#[test]
+fn edit_tools_capture_path_and_truncate_input() {
+    let policy = SegmentPolicy {
+        edit_input_max_chars: 8,
+        ..SegmentPolicy::default()
+    };
+    for name in ["EDIT", "write", "patch", "apply_patch", "multiedit"] {
+        let outcome = run(
+            vec![tool_item(
+                name,
+                json!({"filePath": "é.rs", "path": "other", "diff": "🙂🙂🙂🙂🙂🙂🙂🙂🙂"}),
+                Some("ignored"),
+                true,
+            )],
+            &policy,
+        );
+        let segment = &outcome.segments[0];
+        assert_eq!(segment.kind, Kind::FileChange);
+        assert_eq!(segment.path.as_deref(), Some("é.rs"));
+        assert!(segment.text.starts_with(&format!("{name} é.rs\n")));
+        assert!(segment.text.contains("...[truncated "));
+        assert!(!segment.text.contains("ignored"));
+    }
+    assert_eq!(
+        truncate_prefix("é界🙂abc", 3),
+        "é界🙂...[truncated 3 chars]"
+    );
+}
+
+#[test]
+fn shell_tools_include_output_tail_for_both_statuses() {
+    let policy = SegmentPolicy {
+        failed_output_max_chars: 3,
+        successful_output_max_chars: 4,
+        ..SegmentPolicy::default()
+    };
+    for name in ["bash", "SHELL"] {
+        let success = run(
+            vec![tool_item(
+                name,
+                json!({"command": "run"}),
+                Some("secret output"),
+                true,
+            )],
+            &policy,
+        );
+        assert_eq!(success.segments[0].kind, Kind::Command);
+        assert_eq!(success.segments[0].text, "run\ntput...[truncated 9 chars]");
+        let failure = run(
+            vec![tool_item(
+                name,
+                json!({"command": "run"}),
+                Some("é界🙂abc"),
+                false,
+            )],
+            &policy,
+        );
+        assert_eq!(
+            failure.segments[0].text,
+            "run\nExit status: failed\nabc...[truncated 3 chars]"
+        );
+        for output in [None, Some("")] {
+            let outcome = run(
+                vec![tool_item(name, json!({"command": "run"}), output, true)],
+                &policy,
+            );
+            assert_eq!(outcome.segments[0].text, "run");
+        }
+    }
+}
+
+#[test]
+fn completed_commands_reporting_nonzero_exit_use_failure_rendering() {
+    let policy = SegmentPolicy {
+        failed_output_max_chars: 40,
+        successful_output_max_chars: 4,
+        ..SegmentPolicy::default()
+    };
+    let reported_failure = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": "run"}),
+            Some("error: missing file\nExit code: 2"),
+            true,
+        )],
+        &policy,
+    );
+    assert_eq!(
+        reported_failure.segments[0].text,
+        "run\nerror: missing file\nExit code: 2"
+    );
+    let reported_success = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": "run"}),
+            Some("all good\nExit code: 0"),
+            true,
+        )],
+        &policy,
+    );
+    assert_eq!(
+        reported_success.segments[0].text,
+        "run\ne: 0...[truncated 17 chars]"
+    );
+    assert!(reports_nonzero_exit("Process exited with code 1"));
+    assert!(reports_nonzero_exit("Exit status: failed"));
+    assert!(!reports_nonzero_exit("exit code: 0\nok"));
+    assert!(!reports_nonzero_exit("no exit line"));
+}
+
+#[test]
+fn failed_commands_preserve_or_add_exit_status_after_truncation() {
+    let policy = SegmentPolicy {
+        failed_output_max_chars: 10,
+        ..SegmentPolicy::default()
+    };
+    for (output, expected) in [
+        (None, "run\nExit status: failed".to_string()),
+        (
+            Some("Exit code: 7\nlong output tail"),
+            "run\nExit code: 7\nutput tail...[truncated 19 chars]".to_string(),
+        ),
+    ] {
+        let outcome = run(
+            vec![tool_item("bash", json!({"command": "run"}), output, false)],
+            &policy,
+        );
+        assert_eq!(outcome.segments[0].text, expected);
+    }
+    let outcome = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": "run"}),
+            Some("Exit code: 7"),
+            false,
+        )],
+        &SegmentPolicy::default(),
+    );
+    assert_eq!(outcome.segments[0].text, "run\nExit code: 7");
+    for header in [
+        "Exit code 1",
+        "exit code 1",
+        "EXIT CODE: 1",
+        "process EXITED with CODE 1",
+    ] {
+        let output = format!("{header}\n{}", "x".repeat(100));
+        let outcome = run(
+            vec![tool_item(
+                "bash",
+                json!({"command": "run"}),
+                Some(&output),
+                false,
+            )],
+            &policy,
+        );
+        assert!(
+            outcome.segments[0]
+                .text
+                .starts_with(&format!("run\n{header}\n"))
+        );
+        assert!(!outcome.segments[0].text.contains("Exit status: failed"));
+    }
+}
+
+#[test]
+fn simple_shell_file_views_store_paths_without_contents() {
+    for (command, expected) in [
+        ("cat src/part18.rs", vec!["src/part18.rs"]),
+        ("cat -n 'a b.rs' \"c.rs\"", vec!["a b.rs", "c.rs"]),
+        ("head -10 a.rs", vec!["a.rs"]),
+        ("head -n 5 a.rs", vec!["a.rs"]),
+        ("tail -20 a.rs", vec!["a.rs"]),
+        ("tail -n 5 a.rs", vec!["a.rs"]),
+        ("nl a.rs", vec!["a.rs"]),
+        ("nl -ba a.rs", vec!["a.rs"]),
+        ("less a.rs", vec!["a.rs"]),
+        ("more a.rs", vec!["a.rs"]),
+        ("bat --plain a.rs", vec!["a.rs"]),
+        ("sed -n '1,20p' a.rs", vec!["a.rs"]),
+    ] {
+        let outcome = run(
+            vec![tool_item(
+                "bash",
+                json!({"command":command}),
+                Some("private file contents"),
+                true,
+            )],
+            &SegmentPolicy::default(),
+        );
+        assert_eq!(outcome.segments[0].kind, Kind::FileRef, "{command}");
+        assert_eq!(outcome.segments[0].paths, expected, "{command}");
+        assert!(!outcome.segments[0].text.contains("private file contents"));
+    }
+}
+
+#[test]
+fn shell_commands_with_complex_or_unsafe_shapes_stay_commands() {
+    for command in [
+        "cat a.rs | grep hello",
+        "cat a.rs > b.rs",
+        "cat a.rs; echo done",
+        "cat a.rs && echo done",
+        "cat $(echo a.rs)",
+        "cat `echo a.rs`",
+        "cat *.rs",
+        "cat",
+        "cat -",
+        "head -n 5",
+        "sed -i '1p' a.rs",
+        "sed -n '1w file' a.rs",
+        "sed -n '1p' a.rs; rm b.rs",
+        "bat --output=out a.rs",
+        "cat 'unfinished",
+    ] {
+        let outcome = run(
+            vec![tool_item(
+                "bash",
+                json!({"command":command}),
+                Some("command output"),
+                true,
+            )],
+            &SegmentPolicy::default(),
+        );
+        assert_eq!(outcome.segments[0].kind, Kind::Command, "{command}");
+    }
+}
+
+#[test]
+fn default_limits_and_subagent_reports() {
+    let policy = SegmentPolicy::default();
+    assert_eq!(
+        (policy.chunk_max_chars, policy.chunk_overlap_chars),
+        (1000, 150)
+    );
+    assert_eq!(
+        (
+            policy.successful_output_max_chars,
+            policy.failed_output_max_chars
+        ),
+        (400, 1000)
+    );
+    assert_eq!(
+        (
+            policy.edit_input_max_chars,
+            policy.subagent_output_max_chars
+        ),
+        (2000, 2000)
+    );
+    for name in ["task", "SUBAGENT"] {
+        let output = "é".repeat(2001);
+        let outcome = run(
+            vec![tool_item(name, json!({}), Some(&output), true)],
+            &policy,
+        );
+        assert!(outcome.segments.len() > 1);
+        assert!(
+            outcome
+                .segments
+                .iter()
+                .all(|segment| segment.kind == Kind::AssistantNote)
+        );
+        assert!(outcome.segments[0].text.starts_with(&format!("{name}\n")));
+        assert!(
+            outcome
+                .segments
+                .last()
+                .unwrap()
+                .text
+                .ends_with("...[truncated 1 chars]")
+        );
+        for empty in [None, Some(""), Some(" \n")] {
+            let outcome = run(vec![tool_item(name, json!({}), empty, true)], &policy);
+            assert_eq!(outcome.skipped, 1);
+            assert!(outcome.segments.is_empty());
+        }
+    }
+}
+
+#[test]
+fn patch_paths_are_ordered_deduplicated_and_recorded() {
+    let patch = "*** Begin Patch\n*** Update File: src/a.rs\n*** Add File: src/b.rs\n*** Move to: src/c.rs\n*** Delete File: src/a.rs\n+++ b/src/d.rs\n*** End Patch";
+    for key in ["patch", "patchText", "diff", "input"] {
+        let outcome = run(
+            vec![tool_item("apply_patch", json!({key: patch}), None, true)],
+            &SegmentPolicy::default(),
+        );
+        let segment = &outcome.segments[0];
+        assert_eq!(segment.path.as_deref(), Some("src/a.rs"));
+        assert_eq!(
+            segment.paths,
+            ["src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs"]
+        );
+        assert!(
+            segment
+                .text
+                .starts_with("apply_patch src/a.rs, src/b.rs, src/c.rs, src/d.rs\n")
+        );
+    }
+    let outcome = run(
+        vec![tool_item(
+            "patch",
+            json!({"path": "explicit", "diff": "+++ b/unified.rs\n+change"}),
+            None,
+            true,
+        )],
+        &SegmentPolicy::default(),
+    );
+    assert_eq!(outcome.segments[0].path.as_deref(), Some("explicit"));
+    assert_eq!(outcome.segments[0].paths, ["explicit", "unified.rs"]);
+    assert!(
+        outcome.segments[0]
+            .text
+            .starts_with("patch explicit, unified.rs\n")
+    );
+}
+
+#[test]
+fn file_change_bodies_render_raw_inputs_and_fallback_json() {
+    let policy = SegmentPolicy::default();
+    for key in ["patchText", "patch", "diff", "input"] {
+        let outcome = run(
+            vec![tool_item(
+                "patch",
+                json!({key: "line 1\nline 2"}),
+                None,
+                true,
+            )],
+            &policy,
+        );
+        assert_eq!(outcome.segments[0].text, "patch \nline 1\nline 2");
+    }
+    let cases = [
+        (
+            json!({"path": "a", "oldString": "before\nold", "newString": "after\nnew"}),
+            "edit a\n--- old\nbefore\nold\n+++ new\nafter\nnew",
+        ),
+        (
+            json!({"path": "a", "content": "first\nsecond"}),
+            "edit a\nfirst\nsecond",
+        ),
+        (
+            json!({"path": "a", "other": 42}),
+            "edit a\n{\"other\":42,\"path\":\"a\"}",
+        ),
+        (
+            json!({"path": "a", "patch": "patch", "patchText": "preferred", "content": "ignored"}),
+            "edit a\npreferred",
+        ),
+    ];
+    for (input, expected) in cases {
+        let outcome = run(vec![tool_item("edit", input, None, true)], &policy);
+        assert_eq!(outcome.segments[0].text, expected);
+    }
+}
+
+#[test]
+fn file_changes_and_commands_are_truncated_before_chunking() {
+    let policy = SegmentPolicy::default();
+    let edit = run(
+        vec![tool_item(
+            "edit",
+            json!({"path": "file", "diff": "x".repeat(2100)}),
+            None,
+            true,
+        )],
+        &policy,
+    );
+    assert!(edit.segments.len() > 1);
+    assert!(edit
+        .segments
+        .iter()
+        .all(|segment| segment.kind == Kind::FileChange && segment.text.chars().count() <= 1000));
+    assert!(
+        edit.segments
+            .last()
+            .unwrap()
+            .text
+            .contains("...[truncated ")
+    );
+    let output = "é".repeat(1200);
+    let command = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": "x".repeat(1100)}),
+            Some(&output),
+            false,
+        )],
+        &policy,
+    );
+    assert!(command.segments.len() > 1);
+    assert!(
+        command
+            .segments
+            .iter()
+            .all(|segment| segment.kind == Kind::Command && segment.text.chars().count() <= 1000)
+    );
+    assert!(
+        command
+            .segments
+            .last()
+            .unwrap()
+            .text
+            .contains("...[truncated 200 chars]")
+    );
+}
+
+#[test]
+fn configurable_tool_sets_and_unknown_tools() {
+    let mut policy = SegmentPolicy::default();
+    policy.subagent_tools.insert("custom".into());
+    let outcome = run(
+        vec![
+            tool_item("CUSTOM", json!({}), Some("report"), true),
+            tool_item("mcp", json!({}), Some("ignored"), true),
+            tool_item("lsp", json!({}), Some("ignored"), true),
+        ],
+        &policy,
+    );
+    assert_eq!(outcome.segments.len(), 1);
+    assert_eq!(outcome.segments[0].text, "CUSTOM\nreport");
+    assert_eq!(outcome.skipped, 2);
+}
+
+#[test]
+fn read_tools_record_only_target_and_use_path_precedence() {
+    for (name, input, target) in [
+        (
+            "read",
+            json!({"filePath": "first", "path": "second"}),
+            "first",
+        ),
+        ("grep", json!({"path": "dir", "pattern": "needle"}), "dir"),
+        ("glob", json!({"pattern": "*.rs"}), "*.rs"),
+        ("list", json!({"file": "dir"}), "dir"),
+        (
+            "webfetch",
+            json!({"url": "https://example.test", "path": "ignored"}),
+            "https://example.test",
+        ),
+        (
+            "websearch",
+            json!({"query": "search", "pattern": "ignored"}),
+            "search",
+        ),
+    ] {
+        let outcome = run(
+            vec![tool_item(name, input, Some("never stored"), true)],
+            &SegmentPolicy::default(),
+        );
+        let segment = &outcome.segments[0];
+        assert_eq!(segment.kind, Kind::FileRef);
+        assert_eq!(segment.path.as_deref(), Some(target));
+        assert_eq!(segment.text, format!("{name} {target}"));
+    }
+}
+
+#[test]
+fn todos_render_and_unrecognized_or_empty_items_are_skipped() {
+    let todo = tool_item(
+        "TODOWRITE",
+        json!({"todos": [
+            {"content": "first", "status": "pending"},
+            {"content": "second", "status": "completed"}
+        ]}),
+        None,
+        true,
+    );
+    let outcome = run(
+        vec![
+            todo,
+            tool_item("unknown", json!({}), None, true),
+            item(Role::User, " \n "),
+            item(Role::Tool, ""),
+            tool_item("todowrite", json!({"todos": []}), None, true),
+        ],
+        &SegmentPolicy::default(),
+    );
+    assert_eq!(outcome.segments.len(), 1);
+    assert_eq!(outcome.segments[0].kind, Kind::Task);
+    assert_eq!(
+        outcome.segments[0].text,
+        "- [pending] first\n- [completed] second"
+    );
+    assert_eq!(outcome.skipped, 4);
+}
+
+#[test]
+fn chunks_have_stable_ids_and_metadata() {
+    let policy = SegmentPolicy {
+        chunk_max_chars: 5,
+        chunk_overlap_chars: 2,
+        ..SegmentPolicy::default()
+    };
+    let outcome = run(vec![item(Role::User, "abcdefghij")], &policy);
+    assert_eq!(outcome.segments.len(), 3);
+    for (index, segment) in outcome.segments.iter().enumerate() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "this test iterates exactly three chunks"
+        )]
+        let chunk_index = index as u32;
+        assert_eq!(segment.chunk_index, chunk_index);
+        assert_eq!(segment.id, point_id("h", "s", "source", chunk_index));
+        assert_eq!(
+            (&*segment.harness, &*segment.project, &*segment.session),
+            ("h", "p", "s")
+        );
+        assert_eq!(segment.source_id, "source");
+    }
+}
+
+#[test]
+fn scaffold_blocks_are_stripped_from_both_text_roles() {
+    let policy = SegmentPolicy::default();
+    for tag in &policy.scaffold_strip_tags {
+        for role in [Role::User, Role::Assistant] {
+            let text = format!("before <{tag} key=\"a > b\">\nsecret\n</{tag}> after");
+            let outcome = run(vec![item(role, &text)], &policy);
+            assert_eq!(outcome.segments[0].text, "before  after", "{tag}");
+        }
+    }
+}
+
+#[test]
+fn scaffold_regression_unclosed_prose() {
+    let text = "We noticed <system-reminder> and kept the important decision.";
+    assert_eq!(strip_default_scaffolding(text), text);
+}
+
+#[test]
+fn scaffold_regression_backticked_mention() {
+    let text = "Check how `<system-reminder>` works before changing this.";
+    assert_eq!(strip_default_scaffolding(text), text);
+}
+
+#[test]
+fn scaffold_regression_interleaved_names() {
+    let text =
+        "Header <system-reminder>mentions <subagent> tag</system-reminder> IMPORTANT DECISION";
+    assert_eq!(
+        strip_default_scaffolding(text),
+        "Header  IMPORTANT DECISION"
+    );
+}
+
+#[test]
+fn scaffold_regression_unclosed_then_complete() {
+    let text = "Before <system-reminder> keep <subagent>hidden</subagent> after";
+    assert_eq!(
+        strip_default_scaffolding(text),
+        "Before <system-reminder> keep  after"
+    );
+}
+
+#[test]
+fn scaffold_unwrap_nested_adjacent_case_and_unclosed() {
+    let policy = SegmentPolicy::default();
+    let cases = [
+        ("a<command-args x='1'>keep</command-args>b", "akeepb"),
+        ("a<SYSTEM-REMINDER>hide</sYsTeM-rEmInDeR>b", "ab"),
+        (
+            "a<subagent>outer<subagent>inner</subagent>end</subagent>b",
+            "ab",
+        ),
+        (
+            "a<subagent>x</subagent><skill_content>y</skill_content>b",
+            "ab",
+        ),
+        (
+            "a<subagent>x<system-reminder>y</system-reminder>z</subagent>b",
+            "ab",
+        ),
+        (
+            "a<system-reminder attr='x'>unfinished",
+            "a<system-reminder attr='x'>unfinished",
+        ),
+        (
+            "a<system-reminderish>keep</system-reminderish>b",
+            "a<system-reminderish>keep</system-reminderish>b",
+        ),
+        ("é<COMMAND-ARGS>🙂</COMMAND-ARGS>界", "é🙂界"),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(strip_scaffolding(text, &policy), expected);
+    }
+}
+
+#[test]
+fn injected_empty_ignored_and_self_commands_are_skipped() {
+    let mut injected = item(Role::User, "injected");
+    injected.injected = true;
+    let mut policy = SegmentPolicy::default();
+    policy.edit_tools.insert("skill".into());
+    let mut items = vec![
+        injected,
+        item(Role::User, "<system-reminder>hidden</system-reminder>"),
+        item(Role::Assistant, "<subagent>unclosed"),
+    ];
+    for name in ["SKILL", "memory_search", "question", "execute"] {
+        items.push(tool_item(name, json!({"path": "x"}), Some("output"), true));
+    }
+    for command in ["  memento digest", "\nmementod serve"] {
+        items.push(tool_item(
+            "shell",
+            json!({"command": command}),
+            Some("output"),
+            true,
+        ));
+    }
+    items.push(tool_item(
+        "shell",
+        json!({"command": "memento-other"}),
+        None,
+        true,
+    ));
+    let outcome = run(items, &policy);
+    assert_eq!(outcome.skipped, 8);
+    assert_eq!(outcome.segments.len(), 2);
+    assert_eq!(outcome.segments[0].text, "<subagent>unclosed");
+    assert_eq!(outcome.segments[1].text, "memento-other");
+}
+
+#[test]
+fn key_is_copied_to_user_and_assistant_segments_only() {
+    let mut assistant = item(Role::Assistant, "codename is Beta");
+    assistant.key = Some("release.codename".into());
+    let mut user = item(Role::User, "codename is Beta");
+    user.key = Some("release.codename".into());
+    let mut tool = tool_item("bash", json!({"command": "ls"}), Some("out"), true);
+    tool.key = Some("release.codename".into());
+    let request = IngestRequest {
+        harness: "h".into(),
+        project: "p".into(),
+        session: "s".into(),
+        items: vec![assistant, user, tool, item(Role::Assistant, "plain")],
+    };
+    let keys: Vec<Option<String>> = segment_items(&request, &SegmentPolicy::default())
+        .segments
+        .into_iter()
+        .map(|segment| segment.key)
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            Some("release.codename".to_owned()),
+            Some("release.codename".to_owned()),
+            None,
+            None
+        ]
+    );
+}
+
+#[test]
+fn recalled_flag_is_kept_for_assistant_segments_only() {
+    let mut assistant = item(Role::Assistant, "restated memory answer");
+    assistant.recalled = true;
+    let mut user = item(Role::User, "a user request");
+    user.recalled = true;
+    let outcome = run(vec![user, assistant], &SegmentPolicy::default());
+    let flags: Vec<(Kind, bool)> = outcome
+        .segments
+        .iter()
+        .map(|segment| (segment.kind, segment.recalled))
+        .collect();
+    assert_eq!(
+        flags,
+        vec![(Kind::UserRequest, false), (Kind::AssistantNote, true)]
+    );
+}
+
+fn user_segments(text: &str) -> Vec<(String, Kind, Option<String>, String)> {
+    run(vec![item(Role::User, text)], &SegmentPolicy::default())
+        .segments
+        .into_iter()
+        .map(|segment| (segment.source_id, segment.kind, segment.key, segment.text))
+        .collect()
+}
+
+#[test]
+fn decision_line_becomes_keyed_decision_segment() {
+    let segments = user_segments("Decision Release_Codename: Falcon");
+    assert_eq!(
+        segments,
+        [(
+            "source#decision-0".to_owned(),
+            Kind::Decision,
+            Some("release.codename".to_owned()),
+            "decision release.codename: Falcon".to_owned()
+        )]
+    );
+    assert_eq!(
+        user_segments("  DECISION db.engine:   sqlite  ")[0].3,
+        "decision db.engine: sqlite"
+    );
+}
+
+#[test]
+fn only_namespaced_keys_are_recognized() {
+    assert_eq!(user_segments("Decision update: use Postgres")[0].2, None);
+    let dotted = user_segments("decision release.codename: Falcon");
+    assert_eq!(dotted[0].2.as_deref(), Some("release.codename"));
+    let underscored = user_segments("decision release_codename: Falcon");
+    assert_eq!(underscored[0].2.as_deref(), Some("release.codename"));
+    assert_eq!(underscored[0].3, "decision release.codename: Falcon");
+    assert_eq!(
+        user_segments("decision db/engine: x")[0].2.as_deref(),
+        Some("db.engine")
+    );
+    assert_eq!(
+        user_segments("decision db-engine: x")[0].2.as_deref(),
+        Some("db-engine")
+    );
+}
+
+#[test]
+fn decision_list_marker_forms_are_accepted() {
+    for text in [
+        "- decision a.b: x",
+        "* decision a.b: x",
+        "  -   decision a.b: x",
+    ] {
+        let segments = user_segments(text);
+        assert_eq!(segments.len(), 1, "{text}");
+        assert_eq!(segments[0].2.as_deref(), Some("a.b"));
+    }
+    assert_eq!(user_segments("-decision a.b: x")[0].1, Kind::UserRequest);
+}
+
+#[test]
+fn decision_lines_are_removed_from_the_rest_of_the_message() {
+    let segments = user_segments(
+        "Please keep the cache small.\ndecision release.codename: Falcon\nThanks a lot.",
+    );
+    assert_eq!(segments.len(), 2);
+    assert_eq!(segments[0].0, "source#decision-0");
+    assert_eq!(segments[1].0, "source");
+    assert_eq!(segments[1].2, None);
+    assert_eq!(segments[1].3, "Please keep the cache small.\nThanks a lot.");
+    assert!(!segments[1].3.contains("Falcon"));
+}
+
+#[test]
+fn decision_only_message_stores_no_extra_segment() {
+    let outcome = run(
+        vec![item(Role::User, "decision a.b: x\ndecision c.d: y")],
+        &SegmentPolicy::default(),
+    );
+    assert_eq!(outcome.segments.len(), 2);
+    assert_eq!(outcome.skipped, 0);
+    assert!(outcome.segments.iter().all(|s| s.source_id != "source"));
+}
+
+#[test]
+fn decision_lines_inside_code_fences_are_ignored() {
+    for text in [
+        "```\ndecision a.b: x\n```",
+        "~~~\ndecision a.b: x\n~~~",
+        "before\n```text\ndecision a.b: x\n```\nafter",
+    ] {
+        let segments = user_segments(text);
+        assert_eq!(segments.len(), 1, "{text}");
+        assert_eq!(segments[0].0, "source");
+        assert_eq!(segments[0].2, None);
+        assert!(segments[0].3.contains("decision a.b: x"));
+    }
+    let after_fence = user_segments("```\ncode\n```\ndecision a.b: x");
+    assert_eq!(after_fence.len(), 2);
+}
+
+#[test]
+fn invalid_or_incomplete_decision_lines_stay_normal_text() {
+    for text in [
+        "decision a$b: x",
+        "decision : x",
+        "decision a b: x",
+        "decision a.b:",
+        "decision a.b: ",
+        "decisions a.b: x",
+        "decision a.b x",
+        "Decision update: use Postgres",
+        "Decision correction: use seven attempts instead of six.",
+        "decision release: Falcon",
+    ] {
+        let segments = user_segments(text);
+        assert_eq!(segments.len(), 1, "{text}");
+        assert_eq!(segments[0].0, "source");
+        assert_eq!(segments[0].2, None);
+        assert_eq!(segments[0].3, text);
+    }
+}
+
+#[test]
+fn assistant_and_tool_decision_lines_are_ignored() {
+    let outcome = run(
+        vec![
+            item(Role::Assistant, "decision a.b: x"),
+            tool_item(
+                "bash",
+                json!({"command": "echo decision a.b: x"}),
+                None,
+                true,
+            ),
+        ],
+        &SegmentPolicy::default(),
+    );
+    assert!(outcome.segments.iter().all(|s| s.key.is_none()));
+    assert!(
+        outcome
+            .segments
+            .iter()
+            .all(|s| !s.source_id.contains(DECISION_SOURCE_MARKER))
+    );
+}
+
+#[test]
+fn two_keys_in_one_message_get_distinct_sources() {
+    let segments = user_segments("decision a.one: x\ndecision b.two: y");
+    assert_eq!(
+        segments
+            .iter()
+            .map(|s| (s.0.as_str(), s.2.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("source#decision-0", Some("a.one")),
+            ("source#decision-1", Some("b.two"))
+        ]
+    );
+    let ids: HashSet<Uuid> = run(
+        vec![item(Role::User, "decision a.one: x\ndecision b.two: y")],
+        &SegmentPolicy::default(),
+    )
+    .segments
+    .iter()
+    .map(|s| s.id)
+    .collect();
+    assert_eq!(ids.len(), 2);
+}
+
+#[test]
+fn same_key_twice_keeps_only_the_last() {
+    let segments = user_segments("decision a.b: first\nnote\ndecision A_B: second");
+    assert_eq!(segments.len(), 2);
+    assert_eq!(segments[0].3, "decision a.b: second");
+    assert_eq!(segments[1].3, "note");
+}
+
+#[test]
+fn explicit_keyed_user_items_are_not_scanned() {
+    let mut keyed = item(Role::User, "decision a.b: x");
+    keyed.key = Some("other".into());
+    let outcome = run(vec![keyed], &SegmentPolicy::default());
+    assert_eq!(outcome.segments.len(), 1);
+    assert_eq!(outcome.segments[0].source_id, "source");
+    assert_eq!(outcome.segments[0].key.as_deref(), Some("other"));
+}
+
+#[test]
+fn messages_without_decision_syntax_are_segmented_unchanged() {
+    let text = "line one\r\n  indented\n\ndecision without colon\n\n";
+    let segments = user_segments(text);
+    assert_eq!(segments.len(), 1);
+    assert_eq!(segments[0].0, "source");
+    assert_eq!(segments[0].1, Kind::UserRequest);
+    let expected = chunk_text(
+        &strip_scaffolding(text, &SegmentPolicy::default()),
+        SegmentPolicy::default().chunk_max_chars,
+        SegmentPolicy::default().chunk_overlap_chars,
+    );
+    assert_eq!(vec![segments[0].3.clone()], expected);
+}
+
+#[test]
+fn base_source_id_strips_only_decision_suffix() {
+    assert_eq!(base_source_id("m#decision-3"), "m");
+    assert_eq!(base_source_id("m#decision-"), "m#decision-");
+    assert_eq!(base_source_id("m#decision-x"), "m#decision-x");
+    assert_eq!(base_source_id("m"), "m");
+}
