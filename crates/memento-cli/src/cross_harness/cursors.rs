@@ -509,7 +509,17 @@ pub(super) fn spawn_import_with_executable(
 
     let mut options = OpenOptions::new();
     options.create(true).append(true).mode(0o600);
-    let log = options.open(state.join("import.log")).ok();
+    let log_path = state.join("import.log");
+    let log = match options.open(&log_path) {
+        Ok(file) => Some(file),
+        Err(error) => {
+            eprintln!(
+                "warning: cannot open {}; detached import errors will not be logged: {error}",
+                log_path.display()
+            );
+            None
+        }
+    };
     let stderr = log.as_ref().and_then(|file| file.try_clone().ok());
     let mut command = Command::new(executable);
     command

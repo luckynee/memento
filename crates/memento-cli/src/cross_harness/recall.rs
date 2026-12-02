@@ -153,10 +153,21 @@ pub(super) fn injection_marker(state: &Path, harness: &str, session: &str) -> Pa
 
 pub(super) fn record_injection(state: &Path, harness: &str, session: &str, injected_text: &str) {
     let marker = injection_marker(state, harness, session);
-    if let Some(parent) = marker.parent() {
-        let _ = fs::create_dir_all(parent);
+    if let Some(parent) = marker.parent()
+        && let Err(error) = fs::create_dir_all(parent)
+    {
+        eprintln!(
+            "warning: cannot create injection marker directory {}: {error}",
+            parent.display()
+        );
+        return;
     }
-    let _ = fs::write(&marker, injected_text.as_bytes());
+    if let Err(error) = fs::write(&marker, injected_text.as_bytes()) {
+        eprintln!(
+            "warning: cannot write injection marker {}: {error}",
+            marker.display()
+        );
+    }
 }
 
 pub(super) fn apply_injection_marker(
@@ -176,9 +187,16 @@ pub(super) fn apply_injection_marker(
         return;
     };
     let end = turn_end(items, first);
-    let reference = fs::read_to_string(&marker)
-        .ok()
-        .filter(|text| !text.trim().is_empty());
+    let reference = match fs::read_to_string(&marker) {
+        Ok(text) => Some(text).filter(|text| !text.trim().is_empty()),
+        Err(error) => {
+            eprintln!(
+                "warning: cannot read injection marker {}: {error}",
+                marker.display()
+            );
+            None
+        }
+    };
     mark_assistant_recalled(&mut items[first..end], reference.as_deref());
     let _ = fs::remove_file(marker);
 }

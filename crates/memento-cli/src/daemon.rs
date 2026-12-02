@@ -1296,7 +1296,12 @@ fn migrate(cli: &Cli, yes: bool, keep_docker_running: bool, force: bool) -> Resu
     let backup = match backup_database(&database, force) {
         Ok(backup) => backup,
         Err(error) => {
-            let _ = restart_legacy_daemon(&compose);
+            if let Err(restart_error) = restart_legacy_daemon(&compose) {
+                eprintln!(
+                    "warning: cannot restart the legacy Docker daemon after the failed backup: {}",
+                    restart_error.message
+                );
+            }
             return Err(error);
         }
     };
