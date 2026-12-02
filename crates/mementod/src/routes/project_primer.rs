@@ -6,9 +6,8 @@ use chrono::{DateTime, Duration, Utc};
 use memento_core::{digest::DigestProfile, protocol::SessionRecord};
 use serde::{Deserialize, Serialize};
 
-use super::digest::render_session_digest;
-use super::sessions::read_activity;
-use super::{ApiError, ApiResult, RouterState, query_params, required, store_result};
+use super::*;
+use crate::service::{read_activity, render_session_digest_for_session};
 use crate::store::ScopeFilter;
 
 const DEFAULT_MAX_AGE_HOURS: f64 = 72.0;
@@ -83,19 +82,24 @@ pub(super) async fn project_primer(
             continue;
         }
         read_activity(
-            &state,
+            state.store(),
+            state.registry_lock(),
             &candidate.harness,
             &query.project,
             &candidate.session,
         )
         .await;
-        let digest = render_session_digest(
+        let digest = service_result(
             &state,
-            &candidate.harness,
-            &query.project,
-            &candidate.session,
-            Some(query.budget.unwrap_or(DEFAULT_PROJECT_PRIMER_BUDGET)),
-            DigestProfile::Default,
+            render_session_digest_for_session(
+                &state,
+                &candidate.harness,
+                &query.project,
+                &candidate.session,
+                Some(query.budget.unwrap_or(DEFAULT_PROJECT_PRIMER_BUDGET)),
+                DigestProfile::Default,
+            )
+            .await,
         )
         .await?;
         if digest.segments == 0 || digest.text.trim().is_empty() {

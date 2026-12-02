@@ -1,5 +1,5 @@
-use super::sessions::{ancestors_with_cutoffs, read_activity};
 use super::*;
+use crate::service::{read_activity, render_session_digest_from_state};
 
 #[derive(Deserialize)]
 pub(super) struct DigestQuery {
@@ -29,80 +29,37 @@ pub(super) async fn digest(
             });
         }
     };
-    let _operation = state.operation_lock.read().await;
-    read_activity(&state, &query.harness, &query.project, &query.session).await;
+    let _operation = state.operation_lock().read().await;
+    read_activity(
+        state.store(),
+        state.registry_lock(),
+        &query.harness,
+        &query.project,
+        &query.session,
+    )
+    .await;
     Ok(Json(
-        render_session_digest(
+        service_result(
             &state,
-            &query.harness,
-            &query.project,
-            &query.session,
-            query.budget,
-            profile,
+            render_session_digest_from_state(
+                &state,
+                &query.harness,
+                &query.project,
+                service_result(
+                    &state,
+                    crate::service::ancestors_with_cutoffs_from_state(
+                        &state,
+                        &query.harness,
+                        &query.session,
+                    )
+                    .await,
+                )
+                .await?,
+                query.budget,
+                profile,
+            )
+            .await,
         )
         .await?,
-    ))
-}
-
-pub(super) async fn render_session_digest(
-    state: &RouterState,
-    harness: &str,
-    project: &str,
-    session: &str,
-    budget: Option<usize>,
-    profile: DigestProfile,
-) -> Result<DigestResponse, ApiError> {
-    let budget = resolve_digest_budget(budget);
-    let mut lineage = ancestors_with_cutoffs(state, harness, session).await?;
-    let records = state
-        .app
-        .store
-        .list_sessions_filtered(ScopeFilter {
-            project: Some(project.to_owned()),
-            ..Default::default()
-        })
-        .await;
-    let records = store_result(state, records).await?;
-    lineage.retain(|ancestor| {
-        !records.iter().any(|record| {
-            record.harness == ancestor.key.harness
-                && record.session == ancestor.key.session
-                && record.collected_at.is_some()
-        })
-    });
-    if lineage.is_empty() {
-        return Ok(render_digest_with_profile(
-            &DigestInput {
-                harness: harness.into(),
-                project: project.into(),
-                lineage: Vec::new(),
-                segments: Vec::new(),
-            },
-            budget,
-            profile,
-        ));
-    }
-    let segments = state
-        .app
-        .store
-        .scroll_segments(&ScopeFilter {
-            lineage: Some(lineage.clone()),
-            project: Some(project.to_owned()),
-            ..Default::default()
-        })
-        .await;
-    let segments = store_result(state, segments).await?;
-    Ok(render_digest_with_profile(
-        &DigestInput {
-            harness: harness.into(),
-            project: project.into(),
-            lineage: lineage
-                .iter()
-                .map(|ancestor| ancestor.key.to_string())
-                .collect(),
-            segments,
-        },
-        budget,
-        profile,
     ))
 }

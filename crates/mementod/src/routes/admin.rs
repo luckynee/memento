@@ -1,5 +1,5 @@
-use super::sessions::{collect_project, session_key};
 use super::*;
+use crate::service;
 
 pub(super) async fn forget(
     State(state): State<RouterState>,
@@ -10,101 +10,24 @@ pub(super) async fn forget(
     if let Some(project) = &request.project {
         required(project)?;
     }
-    let _operation = state.operation_lock.write().await;
-    let _guard = state.registry_lock.lock().await;
-    let sessions = match request.scope {
-        ForgetScope::Project => {
-            required(request.project.as_deref().unwrap_or_default())?;
-            None
-        }
-        ForgetScope::Session | ForgetScope::Lineage => {
-            let session = request.session.as_deref().unwrap_or_default();
-            required(session)?;
-            if request.scope == ForgetScope::Session {
-                Some(vec![SessionKey {
-                    harness: request.harness.clone(),
-                    session: session.to_owned(),
-                }])
-            } else {
-                let links = state.app.store.session_links().await;
-                let links = store_result(&state, links)
-                    .await?
-                    .into_iter()
-                    .map(|(key, parent)| SessionLink { key, parent })
-                    .collect::<Vec<_>>();
-                Some(lineage::descendants(
-                    &SessionKey {
-                        harness: request.harness.clone(),
-                        session: session.to_owned(),
-                    },
-                    &links,
-                ))
-            }
-        }
-    };
-    let affected_projects = if let Some(project) = &request.project {
-        vec![project.clone()]
-    } else {
-        let records = state
-            .app
-            .store
-            .list_sessions_filtered(ScopeFilter {
-                sessions: sessions.clone(),
-                ..Default::default()
-            })
-            .await;
-        store_result(&state, records)
-            .await?
-            .into_iter()
-            .map(|record| record.project)
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect()
-    };
-    let filter = ScopeFilter {
-        harness: None,
-        project: request.project,
-        sessions,
-        ..Default::default()
-    };
-    if request.dry_run {
-        let segments = state.app.store.count_segments(&filter).await;
-        let would_delete =
-            usize::try_from(store_result(&state, segments).await?).map_err(ApiError::internal)?;
-        let records = state.app.store.list_sessions_filtered(filter.clone()).await;
-        let mut sessions = store_result(&state, records)
-            .await?
-            .iter()
-            .map(session_key)
-            .collect::<Vec<_>>();
-        sessions.sort();
-        sessions.dedup();
-        return Ok(Json(ForgetResponse {
-            deleted: 0,
-            would_delete,
-            sessions,
-        }));
-    }
-    let deleted = state.app.store.delete_segments(&filter).await;
-    let deleted = store_result(&state, deleted).await?;
-    let result = state.app.store.delete_sessions(&filter).await;
-    store_result(&state, result).await?;
-    if request.scope == ForgetScope::Project {
-        let result = state
-            .app
-            .store
-            .delete_project_continuations(filter.project.as_deref().unwrap_or_default())
-            .await;
-        store_result(&state, result).await?;
-    }
-    for project in affected_projects {
-        collect_project(&state, &project).await?;
-    }
+    let _operation = state.operation_write().await;
+    let _guard = state.registry_lock().lock().await;
+    validate_forget_scope(&request)?;
+    let outcome = service_result(&state, service::forget(state.store(), &request).await).await?;
     Ok(Json(ForgetResponse {
-        deleted: usize::try_from(deleted).map_err(ApiError::internal)?,
-        would_delete: 0,
-        sessions: Vec::new(),
+        deleted: usize::try_from(outcome.deleted).map_err(ApiError::internal)?,
+        would_delete: usize::try_from(outcome.would_delete).map_err(ApiError::internal)?,
+        sessions: outcome.sessions,
     }))
+}
+
+fn validate_forget_scope(request: &ForgetRequest) -> Result<(), ApiError> {
+    match request.scope {
+        ForgetScope::Project => required(request.project.as_deref().unwrap_or_default()),
+        ForgetScope::Session | ForgetScope::Lineage => {
+            required(request.session.as_deref().unwrap_or_default())
+        }
+    }
 }
 
 #[derive(Deserialize)]

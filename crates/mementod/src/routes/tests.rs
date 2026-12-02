@@ -1,43 +1,9 @@
-    use super::ingest::recalled_question_ids;
-    use super::sessions::{collectible, refresh_activity, session_key, stale_sessions};
     use super::*;
-
-    #[test]
-    fn recalled_question_selection_uses_window_kind_and_question_mark() {
-        let recalled_at: DateTime<Utc> = "2026-01-01T00:30:00Z".parse().unwrap();
-        let segment = Segment {
-            id: uuid::Uuid::from_u128(1),
-            harness: "h".into(),
-            project: "p".into(),
-            session: "s".into(),
-            kind: Kind::UserRequest,
-            text: "What happened?".into(),
-            source_id: "q".into(),
-            chunk_index: 0,
-            ts: recalled_at - Duration::minutes(30),
-            tool: None,
-            recalled: false,
-            key: None,
-            path: None,
-            paths: vec![],
-        };
-        assert_eq!(
-            recalled_question_ids(std::slice::from_ref(&segment), recalled_at),
-            vec![segment.id]
-        );
-        let mut non_question = segment.clone();
-        non_question.text = "A plain instruction".into();
-        assert!(recalled_question_ids(&[non_question], recalled_at).is_empty());
-        let mut old = segment.clone();
-        old.ts -= Duration::nanoseconds(1);
-        assert!(recalled_question_ids(&[old], recalled_at).is_empty());
-        let mut decision = segment.clone();
-        decision.kind = Kind::Decision;
-        assert!(recalled_question_ids(&[decision], recalled_at).is_empty());
-        let mut future = segment;
-        future.ts = recalled_at + Duration::nanoseconds(1);
-        assert!(recalled_question_ids(&[future], recalled_at).is_empty());
-    }
+    use crate::service::{
+        collectible, refresh_activity, session_key, stale_sessions, validate_link,
+    };
+    use chrono::Duration;
+    use memento_core::protocol::Retention;
 
     #[tokio::test]
     async fn stale_sweep_stops_after_cancellation() {
@@ -113,20 +79,17 @@
         for number in 1..64 {
             links.insert(key(number), Some(key(number - 1)));
         }
-        assert_eq!(
-            validate_link(&key(64), &key(63), &links)
-                .err()
-                .unwrap()
-                .code,
-            "too_deep"
-        );
+        assert!(matches!(
+            validate_link(&key(64), &key(63), &links),
+            Err(crate::service::ServiceError::TooDeep)
+        ));
         links.remove(&key(63));
         assert!(validate_link(&key(63), &key(62), &links).is_ok());
         links.insert(key(63), Some(key(62)));
-        assert_eq!(
-            validate_link(&key(0), &key(64), &links).err().unwrap().code,
-            "too_deep"
-        );
+        assert!(matches!(
+            validate_link(&key(0), &key(64), &links),
+            Err(crate::service::ServiceError::TooDeep)
+        ));
     }
 
     fn record(harness: &str, session: &str, parent: Option<(&str, &str)>) -> SessionRecord {

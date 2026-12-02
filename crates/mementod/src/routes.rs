@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     net::SocketAddr,
     sync::{Arc, Weak},
 };
@@ -15,23 +15,16 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use memento_core::{
-    digest::{DigestInput, DigestProfile, render_digest_with_profile},
-    key::{
-        KeyLatest, POSSIBLE_PREVIOUS_THRESHOLD, cosine_similarity, latest_per_key, normalize_key,
-        preview, similar_keys,
-    },
-    lineage::{self, Ancestor, SessionKey, SessionLink},
+    digest::DigestProfile,
+    lineage::SessionKey,
     protocol::{
-        ClaimRequest, ClaimResponse, ContinuationRecord, ContinuationRequest, DigestResponse,
-        ErrorBody, ErrorDetail, ForgetRequest, ForgetResponse, ForgetScope, IngestRequest,
-        IngestResponse, IngestWithRecall, KeyedNote, Kind, MAX_SEARCH_LIMIT, PossiblePrevious,
-        ReleaseRequest, ReleaseResponse, Retention, Role, Scope, SearchRequest, SearchResponse,
-        SessionRecord, SweepRequest, SweepResponse, resolve_digest_budget,
+        ClaimRequest, ClaimResponse, ContinuationRecord, ContinuationRequest, ErrorBody,
+        ErrorDetail, ForgetRequest, ForgetResponse, ForgetScope, IngestRequest, IngestResponse,
+        IngestWithRecall, MAX_SEARCH_LIMIT, ReleaseRequest, ReleaseResponse, Scope, SearchRequest,
+        SearchResponse, SessionRecord, SweepRequest, SweepResponse,
     },
-    rerank::{Candidate, LatestKeys, RerankConfig, rerank_with_currents},
-    segment::{Segment, SegmentPolicy, base_source_id, segment_items},
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, oneshot};
@@ -45,8 +38,8 @@ use crate::{
 pub struct AppState {
     pub store: Arc<Store>,
     pub config: Config,
-    pub policy: SegmentPolicy,
-    pub rerank: RerankConfig,
+    pub policy: memento_core::segment::SegmentPolicy,
+    pub rerank: memento_core::rerank::RerankConfig,
 }
 
 #[derive(Clone)]
@@ -72,38 +65,51 @@ impl RouterState {
     pub async fn shutdown_requested(&self) {
         self.shutdown.notified().await;
     }
-}
 
-fn validate_link(
-    child: &SessionKey,
-    parent: &SessionKey,
-    links: &BTreeMap<SessionKey, Option<SessionKey>>,
-) -> Result<(), ApiError> {
-    if lineage::would_create_cycle(child, parent, |session| {
-        links.get(session).cloned().flatten()
-    }) {
-        return Err(ApiError::cycle());
+    pub(crate) fn store(&self) -> &Store {
+        &self.app.store
     }
-    let mut updated_links = links.clone();
-    updated_links.insert(child.clone(), Some(parent.clone()));
-    let links = updated_links
-        .iter()
-        .map(|(key, parent)| SessionLink {
-            key: key.clone(),
-            parent: parent.clone(),
-        })
-        .collect::<Vec<_>>();
-    for descendant in lineage::descendants(child, &links) {
-        if let Err(error) = lineage::ancestors(&descendant, |session| {
-            updated_links.get(session).cloned().flatten()
-        }) {
-            return Err(match error {
-                lineage::LineageError::TooDeep { .. } => ApiError::too_deep(),
-                lineage::LineageError::Cycle { .. } => ApiError::cycle(),
-            });
+
+    pub(crate) fn config(&self) -> &Config {
+        &self.app.config
+    }
+
+    pub(crate) fn stale_seconds(&self) -> u64 {
+        self.app.config.stale_secs
+    }
+
+    pub(crate) fn app_state(&self) -> &AppState {
+        &self.app
+    }
+
+    pub(crate) async fn operation_write(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
+        self.operation_lock.write().await
+    }
+
+    pub(crate) fn operation_lock(&self) -> &RwLock<()> {
+        &self.operation_lock
+    }
+
+    pub(crate) fn registry_lock(&self) -> &Mutex<()> {
+        &self.registry_lock
+    }
+
+    pub(crate) async fn lock_session(
+        &self,
+        key: SessionKey,
+    ) -> Result<
+        Arc<Mutex<()>>,
+        std::sync::PoisonError<std::sync::MutexGuard<'_, HashMap<SessionKey, Weak<Mutex<()>>>>>,
+    > {
+        let mut locks = self.session_locks.lock()?;
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+            return Ok(lock);
         }
+        let lock = Arc::new(Mutex::new(()));
+        locks.insert(key, Arc::downgrade(&lock));
+        Ok(lock)
     }
-    Ok(())
 }
 
 pub fn router(state: AppState) -> Router {
@@ -132,6 +138,44 @@ pub async fn run_stale_sweep(state: RouterState, mut shutdown: oneshot::Receiver
             _ = &mut shutdown => return,
             _ = interval.tick() => {}
         }
+    }
+}
+
+async fn store_result<T>(state: &RouterState, result: anyhow::Result<T>) -> Result<T, ApiError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => Err(ApiError::store(&state.app.store, error).await),
+    }
+}
+
+async fn service_result<T>(
+    state: &RouterState,
+    result: Result<T, crate::service::ServiceError>,
+) -> Result<T, ApiError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(crate::service::ServiceError::Store(error)) => {
+            Err(ApiError::store(&state.app.store, error).await)
+        }
+        Err(crate::service::ServiceError::CrossProject) => Err(ApiError::cross_project()),
+        Err(crate::service::ServiceError::Cycle) => Err(ApiError::cycle()),
+        Err(crate::service::ServiceError::TooDeep) => Err(ApiError::too_deep()),
+        Err(crate::service::ServiceError::InvalidKey) => Err(ApiError::invalid_key()),
+        Err(crate::service::ServiceError::ParentNotFound) => Err(ApiError {
+            status: StatusCode::NOT_FOUND,
+            code: "not_found",
+            message: "parent session not found",
+        }),
+        Err(crate::service::ServiceError::ParentDeleted) => Err(ApiError {
+            status: StatusCode::CONFLICT,
+            code: "parent_deleted",
+            message: "parent session is deleted",
+        }),
+        Err(crate::service::ServiceError::ParentUnavailable) => Err(ApiError {
+            status: StatusCode::CONFLICT,
+            code: "parent_unavailable",
+            message: "parent session is missing or deleted",
+        }),
     }
 }
 
@@ -266,13 +310,6 @@ impl IntoResponse for ApiError {
 
 type ApiResult<T> = Result<Json<T>, ApiError>;
 
-async fn store_result<T>(state: &RouterState, result: anyhow::Result<T>) -> Result<T, ApiError> {
-    match result {
-        Ok(value) => Ok(value),
-        Err(error) => Err(ApiError::store(&state.app.store, error).await),
-    }
-}
-
 fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
     body.map(|Json(value)| value)
         .map_err(|_| ApiError::invalid("invalid JSON request"))
@@ -374,21 +411,7 @@ async fn health(State(state): State<RouterState>) -> Json<DaemonHealth> {
     })
 }
 
-#[derive(Deserialize)]
-struct SessionUpdate {
-    harness: String,
-    project: String,
-    session: String,
-    parent: Option<String>,
-    parent_harness: Option<String>,
-    parent_cutoff: Option<DateTime<Utc>>,
-    retention: Option<Retention>,
-    title: Option<String>,
-    #[serde(default)]
-    require_parent: bool,
-    #[serde(default)]
-    parent_if_unset: bool,
-}
+use crate::service::SessionUpdate;
 
 mod admin;
 mod digest;
@@ -397,7 +420,9 @@ mod project_primer;
 mod search;
 mod sessions;
 
-pub use sessions::backfill_activity;
+pub async fn backfill_activity(store: &Store, now: DateTime<Utc>) -> anyhow::Result<usize> {
+    crate::service::backfill_activity(store, now).await
+}
 
 #[cfg(test)]
 mod tests {
