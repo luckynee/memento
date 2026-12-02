@@ -17,7 +17,6 @@ import time
 import urllib.error
 import urllib.request
 
-
 REPO = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_DATA = pathlib.Path(
     "/tmp/claude-1000/-home-luckynee-programming-tools-memento-pool/"
@@ -76,7 +75,7 @@ def load_inputs(data_dir):
     with (data_dir / "agent-queries.json").open(encoding="utf-8") as source:
         agent_entries = json.load(source)
     if not isinstance(questions, list) or not isinstance(agent_entries, list):
-        raise ValueError("input question and agent query files must contain lists")
+        raise TypeError("input question and agent query files must contain lists")
     questions = sorted(questions, key=lambda item: item["id"])
     ids = [item["id"] for item in questions]
     if not ids:
@@ -114,11 +113,13 @@ def ensure_binary(path):
 def copy_database(source, destination):
     if not source.is_file():
         raise ValueError(f"database not found: {source}")
-    with contextlib.closing(
-        sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)
-    ) as original:
-        with contextlib.closing(sqlite3.connect(destination)) as copy:
-            original.backup(copy)
+    with (
+        contextlib.closing(
+            sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)
+        ) as original,
+        contextlib.closing(sqlite3.connect(destination)) as copy,
+    ):
+        original.backup(copy)
 
 
 def read_segments(path):
@@ -185,7 +186,9 @@ def daemon(binary, database, port):
         deadline = time.monotonic() + 120
         while True:
             if process.poll() is not None:
-                raise RuntimeError(f"benchmark daemon exited with status {process.returncode}")
+                raise RuntimeError(
+                    f"benchmark daemon exited with status {process.returncode}"
+                )
             try:
                 health = request_json(port, "/health", timeout=1)
                 if health.get("ok") and health.get("qdrant"):
@@ -193,7 +196,9 @@ def daemon(binary, database, port):
             except (OSError, urllib.error.URLError, ValueError):
                 pass
             if time.monotonic() >= deadline:
-                raise RuntimeError("benchmark daemon did not become healthy within 120 seconds")
+                raise RuntimeError(
+                    "benchmark daemon did not become healthy within 120 seconds"
+                )
             time.sleep(0.1)
         yield process.pid
     finally:
@@ -233,15 +238,17 @@ def search(port, question, query, k, segments):
         segment = segments[segment_id]
         if segment["kind"] != hit["kind"]:
             raise RuntimeError(f"search returned inconsistent kind for {segment_id}")
-        ranking.append({
-            "id": segment_id,
-            "source_id": segment["source_id"],
-            "chunk_index": segment["chunk_index"],
-            "kind": segment["kind"],
-            "text": hit["text"],
-            "harness": hit["harness"],
-            "session": hit["session"],
-        })
+        ranking.append(
+            {
+                "id": segment_id,
+                "source_id": segment["source_id"],
+                "chunk_index": segment["chunk_index"],
+                "kind": segment["kind"],
+                "text": hit["text"],
+                "harness": hit["harness"],
+                "session": hit["session"],
+            }
+        )
     return ranking, elapsed
 
 
@@ -276,8 +283,11 @@ def target_chunks(segments, project, targets):
         for chunk in chunks:
             text = chunk["stored_text"]
             overlap = next(
-                (length for length in range(min(300, len(merged), len(text)), 0, -1)
-                 if merged.endswith(text[:length])),
+                (
+                    length
+                    for length in range(min(300, len(merged), len(text)), 0, -1)
+                    if merged.endswith(text[:length])
+                ),
                 0,
             )
             weighted.append((text[:200], len(text) - overlap))
@@ -305,9 +315,13 @@ def metrics(ranking, targets, chunks):
         weighted, total = chunks[key]
         coverage = (
             sum(
-                length for prefix, length in weighted
+                length
+                for prefix, length in weighted
                 if any(prefix in hit["text"] for hit in top)
-            ) / total if total else 1.0
+            )
+            / total
+            if total
+            else 1.0
         )
     return {
         "rank": rank,
@@ -320,7 +334,9 @@ def metrics(ranking, targets, chunks):
         "slots": {
             "total": len(top),
             "duplicate_message_chunks": len(top) - len(group_ranking(top)),
-            "kinds": {kind: counts.get(kind, 0) for kind in sorted(set(KINDS) | counts.keys())},
+            "kinds": {
+                kind: counts.get(kind, 0) for kind in sorted(set(KINDS) | counts.keys())
+            },
         },
     }
 
@@ -342,7 +358,9 @@ def merge_rankings(rankings, k):
 
 def aggregate(rows):
     ranks = [row["rank"] for row in rows if row["rank"] is not None]
-    coverage = [row["target_coverage"] for row in rows if row["target_coverage"] is not None]
+    coverage = [
+        row["target_coverage"] for row in rows if row["target_coverage"] is not None
+    ]
     chars = [row["top6_chars"] for row in rows]
     counts = collections.Counter()
     for row in rows:
@@ -352,7 +370,8 @@ def aggregate(rows):
         "top6": sum(row["top6"] for row in rows),
         "top12": sum(row["top12"] for row in rows),
         "grouped_top6": sum(row["grouped_top6"] for row in rows),
-        "mrr": sum(1 / row["rank"] for row in rows if row["rank"] is not None) / len(rows),
+        "mrr": sum(1 / row["rank"] for row in rows if row["rank"] is not None)
+        / len(rows),
         "median_rank": statistics.median(ranks) if ranks else None,
         "misses": len(rows) - len(ranks),
         "mean_target_coverage": statistics.mean(coverage) if coverage else None,
@@ -363,7 +382,9 @@ def aggregate(rows):
             "duplicate_message_chunks": sum(
                 row["slots"]["duplicate_message_chunks"] for row in rows
             ),
-            "kinds": {kind: counts.get(kind, 0) for kind in sorted(set(KINDS) | counts.keys())},
+            "kinds": {
+                kind: counts.get(kind, 0) for kind in sorted(set(KINDS) | counts.keys())
+            },
         },
     }
 
@@ -393,7 +414,9 @@ def run_benchmark(args):
                 agent_runs = []
                 agent_rankings = []
                 for query in agents[question["id"]]:
-                    ranking, latency = search(args.port, question, query, args.k, segments)
+                    ranking, latency = search(
+                        args.port, question, query, args.k, segments
+                    )
                     latencies.append(latency)
                     agent_rankings.append(ranking)
                     agent_runs.append(
@@ -404,7 +427,9 @@ def run_benchmark(args):
                         }
                     )
                 agent_metrics = [run["metrics"] for run in agent_runs]
-                found_ranks = [row["rank"] for row in agent_metrics if row["rank"] is not None]
+                found_ranks = [
+                    row["rank"] for row in agent_metrics if row["rank"] is not None
+                ]
                 merged = merge_rankings([question_ranking, *agent_rankings], args.k)
                 per_question.append(
                     {
@@ -422,11 +447,17 @@ def run_benchmark(args):
                         },
                         "agent": {
                             "best_rank": min(found_ranks) if found_ranks else None,
-                            "mean_rank_found": statistics.mean(found_ranks) if found_ranks else None,
-                            "top6_share": sum(row["top6"] for row in agent_metrics) / len(agent_metrics),
+                            "mean_rank_found": statistics.mean(found_ranks)
+                            if found_ranks
+                            else None,
+                            "top6_share": sum(row["top6"] for row in agent_metrics)
+                            / len(agent_metrics),
                             "runs": agent_runs,
                         },
-                        "merged": {"metrics": metrics(merged, target_ids, chunks), "hits": merged},
+                        "merged": {
+                            "metrics": metrics(merged, target_ids, chunks),
+                            "hits": merged,
+                        },
                     }
                 )
     aggregates = {
@@ -493,7 +524,8 @@ def summary(result):
         coverage = row["mean_target_coverage"]
         lines.append(
             f"| {variant} | {coverage:.2%} | {row['mean_top6_chars']:.1f} | {row['median_top6_chars']:.1f} |"
-            if coverage is not None else f"| {variant} | - | {row['mean_top6_chars']:.1f} | {row['median_top6_chars']:.1f} |"
+            if coverage is not None
+            else f"| {variant} | - | {row['mean_top6_chars']:.1f} | {row['median_top6_chars']:.1f} |"
         )
     lines.extend(
         [
@@ -527,9 +559,11 @@ def summary(result):
     lines.extend(
         [
             "",
-            f"Wall time: {timing['wall_seconds']:.2f}s; "
-            f"mean search latency: {timing['mean_search_seconds'] * 1000:.2f}ms "
-            f"across {timing['searches']} searches.",
+            (
+                f"Wall time: {timing['wall_seconds']:.2f}s; "
+                f"mean search latency: {timing['mean_search_seconds'] * 1000:.2f}ms "
+                f"across {timing['searches']} searches."
+            ),
             "",
         ]
     )
@@ -575,15 +609,21 @@ def compare(old_path, new_path):
         values.append(f"mrr={right['mrr'] - left['mrr']:+.4f}")
         for key in ("mean_target_coverage", "mean_top6_chars", "median_top6_chars"):
             if left.get(key) is not None and right.get(key) is not None:
-                values.append(f"{key}={left[key]:.4f}->{right[key]:.4f} ({right[key] - left[key]:+.4f})")
+                values.append(
+                    f"{key}={left[key]:.4f}->{right[key]:.4f} ({right[key] - left[key]:+.4f})"
+                )
         if left["median_rank"] is not None and right["median_rank"] is not None:
-            values.append(f"median_rank={right['median_rank'] - left['median_rank']:+g}")
+            values.append(
+                f"median_rank={right['median_rank'] - left['median_rank']:+g}"
+            )
         values.append(
             f"duplicate_slots={right['slots']['duplicate_message_chunks'] - left['slots']['duplicate_message_chunks']:+}"
         )
         values.extend(
             f"{kind}={right['slots']['kinds'].get(kind, 0) - left['slots']['kinds'].get(kind, 0):+}"
-            for kind in sorted(set(left["slots"]["kinds"]) | set(right["slots"]["kinds"]))
+            for kind in sorted(
+                set(left["slots"]["kinds"]) | set(right["slots"]["kinds"])
+            )
         )
         print(f"{variant}: {', '.join(values)}")
     print("Per-question ranks (old -> new; agent is best rank)")
@@ -612,7 +652,14 @@ def main():
             compare(*args.compare)
         else:
             run_benchmark(args)
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+        subprocess.CalledProcessError,
+    ) as error:
         print(f"retrieval-bench: {error}", file=sys.stderr)
         return 1
     return 0
