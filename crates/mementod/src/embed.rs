@@ -108,7 +108,12 @@ impl Embedder for FakeEmbedder {
                         .fold(14695981039346656037u64, |hash, byte| {
                             (hash ^ u64::from(byte)).wrapping_mul(1099511628211)
                         });
-                    vector[hash as usize % DIMENSIONS] += 1.0;
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "hash modulo the fixed 384 dimensions fits every supported usize"
+                    )]
+                    let bucket = (hash % DIMENSIONS as u64) as usize;
+                    vector[bucket] += 1.0;
                 }
                 if vector.iter().all(|value| *value == 0.0) {
                     vector[0] = 1.0;

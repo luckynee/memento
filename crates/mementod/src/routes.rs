@@ -745,8 +745,9 @@ async fn merge_session(
     if existing
         .as_ref()
         .is_some_and(|record| record.deleted_at.is_some())
+        && let Some(existing) = existing
     {
-        return Ok(existing.expect("deleted session exists"));
+        return Ok(existing);
     }
     if existing
         .as_ref()

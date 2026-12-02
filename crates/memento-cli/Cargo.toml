@@ -6,6 +6,9 @@ edition = "2024"
 rust-version = "1.94"
 build = "build.rs"
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "memento"
 path = "src/main.rs"

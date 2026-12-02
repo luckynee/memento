@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::{collections::HashMap, env, fs, path::PathBuf};
 
 use chrono::{DateTime, Utc};

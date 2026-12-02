@@ -5,6 +5,9 @@ license.workspace = true
 edition = "2024"
 rust-version = "1.94"
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow = "1.0.104"
 chrono = "0.4.45"

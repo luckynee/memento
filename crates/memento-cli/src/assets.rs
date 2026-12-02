@@ -48,7 +48,9 @@ pub(super) fn write_opencode_plugin(data_dir: &Path) -> Result<PathBuf, CliError
         "exports": { ".": "./index.js" }
     });
     let package_path = directory.join("package.json");
-    fs::write(&package_path, serde_json::to_vec_pretty(&package).unwrap()).map_err(|error| {
+    let package_bytes = serde_json::to_vec_pretty(&package)
+        .map_err(|error| CliError::other(format!("cannot serialize plugin package: {error}")))?;
+    fs::write(&package_path, package_bytes).map_err(|error| {
         CliError::other(format!("cannot write {}: {error}", package_path.display()))
     })?;
     let bundle_path = directory.join("index.js");

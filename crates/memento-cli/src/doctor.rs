@@ -539,12 +539,9 @@ fn activity_lines(path: &Path, now: i64) -> Vec<String> {
             }
         };
         for line in BufReader::new(file).lines() {
-            let line = match line {
-                Ok(line) => line,
-                Err(_) => {
-                    read_error = true;
-                    break;
-                }
+            let Ok(line) = line else {
+                read_error = true;
+                break;
             };
             let Ok(entry) = serde_json::from_str::<Value>(&line) else {
                 continue;

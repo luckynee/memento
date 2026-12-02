@@ -102,12 +102,15 @@ pub(super) async fn project_primer(
         if digest.segments == 0 || digest.text.trim().is_empty() {
             return Ok(Json(ProjectPrimerResponse { primer: None }));
         }
+        let Some(last_active_at) = candidate.last_active_at else {
+            continue;
+        };
         return Ok(Json(ProjectPrimerResponse {
             primer: Some(ProjectPrimer {
                 harness: candidate.harness,
                 project: query.project,
                 session: candidate.session,
-                last_active_at: candidate.last_active_at.expect("eligible session activity"),
+                last_active_at,
                 text: digest.text,
                 segments: digest.segments,
             }),
@@ -121,8 +124,12 @@ fn age_cutoff(now: DateTime<Utc>, max_age_hours: f64) -> Option<DateTime<Utc>> {
     if !milliseconds.is_finite() || milliseconds >= i64::MAX as f64 {
         return None;
     }
-    let milliseconds = milliseconds.ceil() as i64;
-    now.checked_sub_signed(Duration::try_milliseconds(milliseconds)?)
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "finite value was bounded below i64::MAX above"
+    )]
+    let milliseconds = Duration::try_milliseconds(milliseconds.ceil() as i64)?;
+    now.checked_sub_signed(milliseconds)
 }
 
 fn eligible_sessions(
@@ -206,7 +213,7 @@ mod tests {
                 session(
                     "h",
                     &format!("session-{index}"),
-                    &format!("2026-11-30T12:00:{:02}Z", index),
+                    &format!("2026-11-30T12:00:{index:02}Z"),
                 )
             })
             .collect();

@@ -435,9 +435,10 @@ impl SqliteStore {
                             if loaded.is_none() {
                                 loaded = Some(load_segments(&transaction, &filter)?);
                             }
-                            let candidates = loaded
-                                .as_ref()
-                                .expect("candidates loaded above")
+                            let Some(candidates) = loaded.as_ref() else {
+                                return Err(anyhow!("segments were not loaded"));
+                            };
+                            let candidates = candidates
                                 .iter()
                                 .filter(|candidate| {
                                     candidate.segment.project == segment.project

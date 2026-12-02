@@ -189,7 +189,10 @@ impl Server {
     async fn send<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T> {
         let retry = request.try_clone();
         let response = match request.send().await {
-            Err(error) if error.is_connect() && retry.is_some() => {
+            Err(error) if error.is_connect() => {
+                let Some(retry) = retry else {
+                    return Err(error).context("sending daemon request");
+                };
                 let sibling = std::env::current_exe()
                     .context("cannot find memento executable")?
                     .with_file_name("memento");
@@ -218,7 +221,7 @@ impl Server {
                 if !status.success() {
                     return Err(anyhow!("cannot start native daemon for {}", self.url));
                 }
-                retry.unwrap().send().await
+                retry.send().await
             }
             result => result,
         }

@@ -30,7 +30,10 @@ fn send_daemon(client: &Client, cli: &Cli, request: Request) -> Result<Response,
     let retry = request.try_clone();
     match client.execute(request) {
         Ok(response) => Ok(response),
-        Err(error) if error.is_connect() && retry.is_some() => {
+        Err(error) if error.is_connect() => {
+            let Some(retry) = retry else {
+                return Err(CliError::request(error, &cli.url));
+            };
             let timeout = if matches!(&cli.command, Command::Hook(_)) {
                 Duration::from_secs(6)
             } else {
@@ -38,7 +41,7 @@ fn send_daemon(client: &Client, cli: &Cli, request: Request) -> Result<Response,
             };
             daemon::ensure(cli, timeout)?;
             client
-                .execute(retry.unwrap())
+                .execute(retry)
                 .map_err(|error| CliError::request(error, &cli.url))
         }
         Err(error) => Err(CliError::request(error, &cli.url)),
@@ -829,8 +832,7 @@ fn render(command: &Command, body: &str) -> Result<String, CliError> {
                         .chars()
                         .map(|ch| if ch.is_whitespace() { ' ' } else { ch })
                         .collect();
-                    let kind =
-                        serde_json::to_value(hit.kind).expect("kind serialization is infallible");
+                    let kind = serde_json::to_value(hit.kind).unwrap_or(Value::Null);
                     let text = match hit.key.as_deref() {
                         Some(key) => format!("{} {text}", key_annotation(key, hit.superseded)),
                         None => text,
@@ -2071,7 +2073,7 @@ mod tests {
                     "GET",
                     "/v1/sessions?harness=h&project=p",
                     response,
-                )
+                );
             });
             let mut cli = parse(&[
                 "sessions",

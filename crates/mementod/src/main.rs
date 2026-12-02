@@ -161,7 +161,7 @@ async fn run() -> Result<()> {
         loop {
             let busy = reembed_activity
                 .lock()
-                .unwrap_or_else(|error| error.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .in_flight
                 > 0;
             if busy {
@@ -261,7 +261,10 @@ struct ActiveRequest(Arc<Mutex<Activity>>);
 
 impl Drop for ActiveRequest {
     fn drop(&mut self) {
-        let mut activity = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        let mut activity = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         activity.in_flight -= 1;
         activity.last_finished = Instant::now();
     }
@@ -273,7 +276,9 @@ async fn track_activity(
     next: Next,
 ) -> Response {
     {
-        let mut state = activity.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = activity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.in_flight += 1;
     }
     let _request = ActiveRequest(activity);
@@ -288,7 +293,9 @@ async fn idle_shutdown(activity: Arc<Mutex<Activity>>, seconds: u64) {
     loop {
         tokio::time::sleep(timeout.min(Duration::from_secs(1))).await;
         let idle = {
-            let state = activity.lock().unwrap_or_else(|error| error.into_inner());
+            let state = activity
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.in_flight == 0 && state.last_finished.elapsed() >= timeout
         };
         if idle {
@@ -346,7 +353,7 @@ mod tests {
     #[tokio::test]
     async fn idle_waits_for_inflight_request_and_then_exits() {
         let activity = Arc::new(Mutex::new(Activity {
-            last_finished: Instant::now() - Duration::from_secs(2),
+            last_finished: Instant::now().checked_sub(Duration::from_secs(2)).unwrap(),
             in_flight: 1,
         }));
         let task = tokio::spawn(idle_shutdown(activity.clone(), 1));
@@ -355,7 +362,7 @@ mod tests {
         {
             let mut state = activity.lock().unwrap();
             state.in_flight = 0;
-            state.last_finished = Instant::now() - Duration::from_secs(2);
+            state.last_finished = Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
         }
         tokio::time::timeout(Duration::from_secs(2), task)
             .await

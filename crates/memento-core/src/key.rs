@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(latest.len(), 2);
         assert_eq!(latest["k"].source_id, "newest");
         assert_eq!(latest["tie"].source_id, "tie-high");
-        let mut reversed = segments.clone();
+        let mut reversed = segments;
         reversed.reverse();
         assert_eq!(latest, latest_per_key(&reversed));
     }

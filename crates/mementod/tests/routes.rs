@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::sync::Arc;
 
 use mementod::{
@@ -403,7 +405,7 @@ async fn shutdown_endpoint_requires_token_and_loopback() {
             app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
         )
         .await
-        .unwrap()
+        .unwrap();
     });
     assert_eq!(
         request(&address, "POST", "/admin/shutdown", None, "")

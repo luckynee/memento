@@ -1498,7 +1498,7 @@ fn save_atomic_with_mode(path: &Path, contents: &[u8], mode: Option<u32>) -> Res
                 });
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists && attempt < 100 => {
-                attempt += 1
+                attempt += 1;
             }
             Err(error) => {
                 return Err(CliError::other(format!(
@@ -3437,7 +3437,7 @@ pub(super) fn install_skills(args: &InstallSkillsArgs, home: &Path) -> Result<()
                         CliError::other(format!("cannot create {}: {error}", destination.display()))
                     })?;
                     fs::write(destination.join("SKILL.md"), content).map_err(|error| {
-                        CliError::other(format!("cannot write skill {}: {error}", name))
+                        CliError::other(format!("cannot write skill {name}: {error}"))
                     })?;
                 }
                 let marker = destination.join(".memento-skill");
@@ -4972,8 +4972,7 @@ mod tests {
         assert!(context.contains("&lt;/memento-continuation>"));
         let project = project_key(Some(temp.path())).unwrap();
         let command = format!(
-            "memento search \"<query>\" --harness 'opencode' --project '{}' --session 'parent'",
-            project
+            "memento search \"<query>\" --harness 'opencode' --project '{project}' --session 'parent'"
         );
         assert!(context.contains(&command));
         assert!(context.contains("omits full command output and file contents"));

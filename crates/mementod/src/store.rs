@@ -46,7 +46,7 @@ pub(crate) fn shingle_jaccard(left: &str, right: &str) -> f32 {
             .filter(|word| !word.is_empty())
             .map(str::to_lowercase)
             .collect::<Vec<_>>();
-        words.windows(3).map(|window| window.to_vec()).collect()
+        words.windows(3).map(<[String]>::to_vec).collect()
     }
     let left = shingles(left);
     let right = shingles(right);

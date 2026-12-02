@@ -339,7 +339,7 @@ fn native_start(
         }
         if let Some(status) = child
             .as_mut()
-            .map(|child| child.try_wait())
+            .map(std::process::Child::try_wait)
             .transpose()
             .map_err(|error| {
                 CliError::other(format!("cannot inspect native daemon startup: {error}"))
@@ -383,12 +383,10 @@ pub(super) fn ensure(cli: &Cli, timeout: Duration) -> Result<(), CliError> {
 
 pub(super) fn start_native(cli: &Cli, idle: u64) -> Result<(), CliError> {
     let setup = serde_json::json!({"native_idle_exit_secs": idle, "daemon_url": cli.url});
-    native_start(
-        cli,
-        setup.as_object().unwrap(),
-        false,
-        Duration::from_secs(120),
-    )
+    let Some(setup) = setup.as_object() else {
+        return Err(CliError::other("native daemon setup is not an object"));
+    };
+    native_start(cli, setup, false, Duration::from_secs(120))
 }
 
 pub(super) fn restart_native(cli: &Cli, setup: &Map<String, Value>) -> Result<(), CliError> {
@@ -1276,10 +1274,13 @@ fn migrate(cli: &Cli, yes: bool, keep_docker_running: bool, force: bool) -> Resu
             return Err(CliError::other("migration cancelled"));
         }
     }
+    let database_directory = database
+        .parent()
+        .ok_or_else(|| CliError::other("native database path has no parent directory"))?;
     let cache = model_cache_dir()?;
     fs::create_dir_all(&cache)
         .map_err(|error| CliError::other(format!("cannot create {}: {error}", cache.display())))?;
-    fs::create_dir_all(database.parent().unwrap())
+    fs::create_dir_all(database_directory)
         .map_err(|error| CliError::other(format!("cannot create data directory: {error}")))?;
     let old_receipt = crate::receipt::read().map_err(CliError::other)?;
     let running_native = running_pid(&state_dir()?.join("mementod.lock"))?.is_some();
@@ -1305,7 +1306,7 @@ fn migrate(cli: &Cli, yes: bool, keep_docker_running: bool, force: bool) -> Resu
             &project,
             &identity()?,
             &cache,
-            database.parent().unwrap(),
+            database_directory,
             assets::migration_image(image_override.as_deref()),
         );
         command.stdout(Stdio::piped());
@@ -1340,10 +1341,9 @@ fn migrate(cli: &Cli, yes: bool, keep_docker_running: bool, force: bool) -> Resu
                 "segment count mismatch: migrated {reported_count} native {migrated_count}"
             )));
         }
-        if source_count.is_some_and(|count| count != migrated_count) {
+        if let Some(source_count) = source_count.filter(|count| *count != migrated_count) {
             return Err(CliError::other(format!(
-                "segment count mismatch: source {} native {migrated_count}",
-                source_count.unwrap()
+                "segment count mismatch: source {source_count} native {migrated_count}"
             )));
         }
         if !keep_docker_running {

@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::Command;
@@ -125,7 +127,7 @@ fn defaults_use_cwd_and_digest_selects_latest_active_session() {
         .to_owned();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let expected_project = project_key.clone();
+    let expected_project = project_key;
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let (line, body) = read_request(&stream);

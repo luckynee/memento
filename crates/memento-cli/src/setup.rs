@@ -327,9 +327,17 @@ fn memory_summary(entry: &HarnessEntry, enabled: bool) -> &'static str {
     }
 }
 
-fn hook_args(entry: &HarnessEntry, context: &Context, memory: bool, dry_run: bool) -> InstallArgs {
-    InstallArgs {
-        harness: entry.hook.expect("hook registry entry"),
+fn hook_args(
+    entry: &HarnessEntry,
+    context: &Context,
+    memory: bool,
+    dry_run: bool,
+) -> Result<InstallArgs, CliError> {
+    let harness = entry
+        .hook
+        .ok_or_else(|| CliError::other("hook registry entry has no harness"))?;
+    Ok(InstallArgs {
+        harness,
         project: (context.scope == Scope::Project).then(|| context.project.clone()),
         user: context.scope == Scope::User,
         dry_run,
@@ -340,12 +348,12 @@ fn hook_args(entry: &HarnessEntry, context: &Context, memory: bool, dry_run: boo
                 InstallSubagentMemory::Off
             }
         }),
-    }
+    })
 }
 
 fn plan_hook(entry: &HarnessEntry, context: &Context, memory: bool) -> Result<Change, CliError> {
     cross_harness::install(
-        &hook_args(entry, context, memory, true),
+        &hook_args(entry, context, memory, true)?,
         &context.home,
         &context.executable,
     )?;
@@ -357,7 +365,7 @@ fn plan_hook(entry: &HarnessEntry, context: &Context, memory: bool) -> Result<Ch
 
 fn apply_hook(entry: &HarnessEntry, context: &Context, memory: bool) -> Result<(), CliError> {
     cross_harness::install(
-        &hook_args(entry, context, memory, false),
+        &hook_args(entry, context, memory, false)?,
         &context.home,
         &context.executable,
     )?;
@@ -422,7 +430,16 @@ fn opencode_merge(path: &Path, context: &Context, memory: bool) -> Result<String
         ))
     })?;
     let new_entry = plugin_entry(context, memory)?;
-    let planned_package = new_entry["package"].as_str().expect("plugin package");
+    let planned_package = new_entry["package"]
+        .as_str()
+        .ok_or_else(|| CliError::other("plugin package is missing"))?;
+    let executable = if context.daemon_mode == crate::daemon::DaemonMode::Native {
+        new_entry["options"]["mementoBin"]
+            .as_str()
+            .ok_or_else(|| CliError::other("memento executable is missing"))?
+    } else {
+        ""
+    };
     if let Some(existing) = plugins.elements().into_iter().find_map(|entry| {
         let object = entry.as_object()?;
         let value = object.to_serde_value()?;
@@ -461,9 +478,6 @@ fn opencode_merge(path: &Path, context: &Context, memory: bool) -> Result<String
             }
         }
         if context.daemon_mode == crate::daemon::DaemonMode::Native {
-            let executable = new_entry["options"]["mementoBin"]
-                .as_str()
-                .expect("memento executable");
             if let Some(property) = options.get("autostart") {
                 property.set_value(true.into());
             } else {
@@ -550,13 +564,7 @@ fn opencode_merge(path: &Path, context: &Context, memory: bool) -> Result<String
         ];
         if context.daemon_mode == crate::daemon::DaemonMode::Native {
             options.push(("autostart".into(), true.into()));
-            options.push((
-                "mementoBin".into(),
-                new_entry["options"]["mementoBin"]
-                    .as_str()
-                    .expect("memento executable")
-                    .into(),
-            ));
+            options.push(("mementoBin".into(), executable.into()));
         }
         if context.resume == Some(Toggle::On) {
             options.push(("resume".into(), true.into()));
@@ -1433,7 +1441,9 @@ fn remove_hook(entry: &HarnessEntry, context: &Context) -> Result<Option<String>
     let root = value
         .as_object_mut()
         .ok_or_else(|| CliError::other(format!("{} must be an object", path.display())))?;
-    let harness = entry.hook.expect("hook registry entry");
+    let harness = entry
+        .hook
+        .ok_or_else(|| CliError::other("hook registry entry has no harness"))?;
     let is_agy = matches!(harness, Harness::Agy);
     let key = if is_agy { "memento" } else { "hooks" };
     let Some(hooks_value) = root.get_mut(key) else {

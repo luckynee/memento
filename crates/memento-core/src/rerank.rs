@@ -136,7 +136,13 @@ pub fn rerank_with_currents(
             let age_secs =
                 age.num_seconds() as f64 + f64::from(age.subsec_nanos()) / 1_000_000_000.0;
             let decay = if half_life_secs > 0.0 {
-                (-std::f64::consts::LN_2 * age_secs / half_life_secs).exp() as f32
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "preserves the existing f64-to-f32 ranking arithmetic"
+                )]
+                {
+                    (-std::f64::consts::LN_2 * age_secs / half_life_secs).exp() as f32
+                }
             } else if age_secs == 0.0 {
                 1.0
             } else {
@@ -320,7 +326,7 @@ fn contains_identifier(text: &str, identifier: &str) -> bool {
                     && !text[start + matched.len() + 1..]
                         .chars()
                         .next()
-                        .is_some_and(|ch| ch.is_alphanumeric()))
+                        .is_some_and(char::is_alphanumeric))
     })
 }
 
@@ -913,7 +919,7 @@ mod tests {
         let latest = latest_of(&[&old, &new]);
         let hits = rerank_keyed(
             "codename",
-            vec![old.clone(), new.clone(), plain.clone()],
+            vec![old, new, plain],
             &RerankConfig::default(),
             6,
             &latest,

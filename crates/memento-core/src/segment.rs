@@ -677,8 +677,14 @@ fn push_chunks(
     if chunks.is_empty() {
         return false;
     }
-    for (index, text) in chunks.into_iter().enumerate() {
-        let chunk_index = u32::try_from(index).expect("segment chunk index exceeds u32");
+    let Some(last_chunk_index) = chunks
+        .len()
+        .checked_sub(1)
+        .and_then(|last_index| u32::try_from(last_index).ok())
+    else {
+        return false;
+    };
+    for (chunk_index, text) in (0..=last_chunk_index).zip(chunks) {
         outcome.segments.push(Segment {
             id: point_id(&request.harness, &request.session, source_id, chunk_index),
             harness: request.harness.clone(),
@@ -1771,8 +1777,13 @@ mod tests {
         let outcome = run(vec![item(Role::User, "abcdefghij")], &policy);
         assert_eq!(outcome.segments.len(), 3);
         for (index, segment) in outcome.segments.iter().enumerate() {
-            assert_eq!(segment.chunk_index, index as u32);
-            assert_eq!(segment.id, point_id("h", "s", "source", index as u32));
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "this test iterates exactly three chunks"
+            )]
+            let chunk_index = index as u32;
+            assert_eq!(segment.chunk_index, chunk_index);
+            assert_eq!(segment.id, point_id("h", "s", "source", chunk_index));
             assert_eq!(
                 (&*segment.harness, &*segment.project, &*segment.session),
                 ("h", "p", "s")
