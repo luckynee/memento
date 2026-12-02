@@ -56,8 +56,7 @@ Use the bug report template and include your memento and harness versions, OS, i
 
 ## Releasing
 
-1. Bump `[workspace.package] version` in `Cargo.toml` and run `cargo update -w`.
-2. Bump `version` in `adapters/agy/plugin.json`, `adapters/codex/plugin.json`, and `adapters/claude-code/.claude-plugin/plugin.json`.
-3. Commit as `chore: release vX.Y.Z`, tag `vX.Y.Z`, and push `main` and the tag.
+1. Run `scripts/bump-version.sh X.Y.Z` to update the workspace and adapter manifest versions, refresh `Cargo.lock`, and check synchronized skills.
+2. Commit as `chore: release vX.Y.Z`, tag `vX.Y.Z`, and push `main` and the tag.
 
 `.github/workflows/release.yml` publishes release tarballs and `install.sh`.

@@ -55,4 +55,4 @@ scripts/sync-adapter-skills.sh --check
 
 ## Releasing
 
-Bump `[workspace.package] version` in `Cargo.toml` (then `cargo update -w`) and the `version` in `adapters/agy/plugin.json`, `adapters/codex/plugin.json`, and `adapters/claude-code/.claude-plugin/plugin.json`. Commit as `chore: release vX.Y.Z`, tag `vX.Y.Z`, push `main` and the tag; `.github/workflows/release.yml` publishes tarballs and `install.sh`.
+Run `scripts/bump-version.sh X.Y.Z` to update the workspace and adapter manifest versions, refresh `Cargo.lock`, and check synchronized skills. Commit as `chore: release vX.Y.Z`, tag `vX.Y.Z`, push `main` and the tag; `.github/workflows/release.yml` publishes tarballs and `install.sh`.
