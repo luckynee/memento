@@ -333,7 +333,7 @@ test("project primer sends configured policy to one daemon request for an eligib
     const hooks = new Map<string, (event: any) => Promise<void>>();
     const requests: URL[] = [];
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (url, init) => {
+    globalThis.fetch = (async (url) => {
         const request = new URL(String(url));
         requests.push(request);
         if (request.pathname === "/v1/continuations/claim") {
@@ -814,7 +814,6 @@ test("subagents skip session processing while search uses the root and forks rem
     const hooks = new Map<string, (event: any) => Promise<void>>();
     const commands = new Map<string, any>();
     let tool: any;
-    let noteTool: any;
     let finished!: () => void;
     const done = new Promise<void>((resolve) => { finished = resolve; });
     const originalFetch = globalThis.fetch;
@@ -845,7 +844,7 @@ test("subagents skip session processing while search uses the root and forks rem
             async hook(name: string, handler: (event: any) => Promise<void>) { hooks.set(name, handler); return registration(); },
             instructions: { entry: { async put() {} } },
         },
-        tool: { async transform(callback: (editor: any) => void) { callback({ add(value: any) { if (value.name === "memory_search") { tool = value; } else { noteTool = value; } } }); return registration(); } },
+        tool: { async transform(callback: (editor: any) => void) { callback({ add(value: any) { if (value.name === "memory_search") { tool = value; } } }); return registration(); } },
         command: { async transform(callback: (editor: any) => void) { callback({ add(value: any) { commands.set(value.name, value); } }); return registration(); } },
         event: {
             async *subscribe(input: { signal: AbortSignal }) {

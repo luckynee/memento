@@ -68,7 +68,7 @@ function packMessages(
         const incoming = provenanceForItems(unit.items, provenance);
         const itemBytes = unit.items.reduce((sum, item) => sum + jsonEntryBytes(item), 0);
         let addedBytes = itemBytes + referenceBytes(incoming, current?.recall);
-        if (current && current.items.length
+        if (current?.items.length
             && (current.items.length + unit.items.length > maxItems || current.bytes + addedBytes > maxBytes)) {
             finish(current);
             current = undefined;
@@ -199,7 +199,10 @@ export function createIngestor(deps: {
         sessions.delete(sessionID);
         sessions.set(sessionID, state);
         if (sessions.size > 64) {
-            sessions.delete(sessions.keys().next().value!);
+            const oldestSession = sessions.keys().next().value;
+            if (oldestSession !== undefined) {
+                sessions.delete(oldestSession);
+            }
         }
         return state;
     }
@@ -250,14 +253,13 @@ export function createIngestor(deps: {
                     throw new Error("Invalid continuation claim response");
                 }
                 if (claim.claimed) {
-                    if (typeof claim.parent_harness !== "string" || typeof claim.parent !== "string" || typeof claim.digest !== "string") {
+                    const { parent_harness: parentHarness, parent, digest } = claim;
+                    if (typeof parentHarness !== "string" || typeof parent !== "string" || typeof digest !== "string") {
                         throw new Error("Claimed continuation is missing its parent or digest");
                     }
-                }
-                if (claim.claimed) {
                     claimedParent = true;
-                    await deps.storage.set(`memento/parent/${sessionID}`, JSON.stringify({ harness: claim.parent_harness, session: claim.parent }));
-                    const framed = frameContinuation(claim.parent_harness!, claim.parent!, claim.digest!);
+                    await deps.storage.set(`memento/parent/${sessionID}`, JSON.stringify({ harness: parentHarness, session: parent }));
+                    const framed = frameContinuation(parentHarness, parent, digest);
                     await deps.putInstruction(sessionID, "memento-continuation", framed);
                     continuation = framed;
                 }
@@ -458,7 +460,10 @@ export function createIngestor(deps: {
                 const earlier = recalledTurns.get(sessionID)?.get(message.id) ?? "";
                 recalledTurns.set(sessionID, new Map([[message.id, [earlier, recalledText].filter(Boolean).join("\n")]]));
                 if (recalledTurns.size > 64) {
-                    recalledTurns.delete(recalledTurns.keys().next().value!);
+                    const oldestSession = recalledTurns.keys().next().value;
+                    if (oldestSession !== undefined) {
+                        recalledTurns.delete(oldestSession);
+                    }
                 }
                 return;
             }

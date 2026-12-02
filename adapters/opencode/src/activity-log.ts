@@ -81,7 +81,7 @@ export function createActivityLog(options: ActivityLogOptions = {}): {
     return {
         record(entry) {
             try {
-                const line = JSON.stringify({
+                const line = `${JSON.stringify({
                     ts: now(),
                     level: entry.level,
                     event: entry.event,
@@ -89,7 +89,7 @@ export function createActivityLog(options: ActivityLogOptions = {}): {
                     project: entry.project === undefined ? undefined : safeString(entry.project),
                     message: entry.message === undefined ? undefined : safeMessage(entry.message),
                     detail: sanitizeDetail(entry.detail),
-                }) + "\n";
+                })}\n`;
                 pending = pending.then(async () => {
                     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
                     const size = await stat(path).then((file) => file.size, (error: NodeJS.ErrnoException) => {

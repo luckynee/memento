@@ -35,7 +35,10 @@ export function createSwitchController(deps: {
         states.delete(sessionID);
         states.set(sessionID, state);
         if (states.size > 64) {
-            states.delete(states.keys().next().value!);
+            const oldestSession = states.keys().next().value;
+            if (oldestSession !== undefined) {
+                states.delete(oldestSession);
+            }
         }
     }
 
@@ -183,7 +186,11 @@ export function createSwitchController(deps: {
                 state = { ...state, lastModel: state.origin };
                 changed = true;
             }
-            if (Object.keys(state.snapshots).length === 0 && sameModel(event.model, state.lastModel!)) {
+            const previousModel = state.lastModel;
+            if (!previousModel) {
+                throw new Error(`Session ${event.sessionID} has no model state after initialization`);
+            }
+            if (Object.keys(state.snapshots).length === 0 && sameModel(event.model, previousModel)) {
                 if (changed) {
                     await persist(event.sessionID, state);
                 }
@@ -192,8 +199,7 @@ export function createSwitchController(deps: {
             const modelKey = `${event.model.providerID}/${event.model.id}`;
             let snapshot = state.snapshots[modelKey];
             const now = (deps.now ?? Date.now)();
-            const switched = !sameModel(event.model, state.lastModel!);
-            const previousModel = state.lastModel!;
+            const switched = !sameModel(event.model, previousModel);
             let reused = true;
             if (!snapshot || (switched && snapshotIsStale(snapshot, event.messages, now))) {
                 reused = false;

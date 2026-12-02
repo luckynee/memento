@@ -76,7 +76,9 @@ export function injectedMemoryText(event: { system: readonly unknown[]; messages
         }
     };
     event.system.forEach(collect);
-    event.messages.forEach((message) => message.content.forEach(collect));
+    event.messages.forEach((message) => {
+        message.content.forEach(collect);
+    });
     return texts.length ? texts.join("\n") : undefined;
 }
 
@@ -95,7 +97,7 @@ export default Plugin.define({
         const project = projectKey(ctx.location.project, ctx.location.directory);
         const activity = initialOptions.activityLog === false ? undefined : createActivityLog(typeof initialOptions.activityLog === "string" ? { path: initialOptions.activityLog } : {});
         const log = (message: string, error?: unknown) => {
-            console.warn("[memento] " + message, error ?? "");
+            console.warn(`[memento] ${message}`, error ?? "");
             if (error === undefined && message.startsWith("resume compaction")) {
                 return;
             }

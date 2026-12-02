@@ -125,7 +125,11 @@ export function createResumeController(deps: {
             if (!shouldCompactOnResume({ now, lastRequestAt, ...options, estimatedTokens })) {
                 return;
             }
-            deps.log(`resume compaction for ${sessionID} after ${Math.floor((now - lastRequestAt!) / 60000)} min idle, ~${Math.round(estimatedTokens)} tokens (source: ${source})`);
+            if (lastRequestAt === undefined) {
+                throw new Error(`Resume compaction passed eligibility without a request timestamp for ${sessionID}`);
+            }
+            const idleMinutes = (now - lastRequestAt) / 60000;
+            deps.log(`resume compaction for ${sessionID} after ${Math.floor(idleMinutes)} min idle, ~${Math.round(estimatedTokens)} tokens (source: ${source})`);
             const clearMarker = deps.compactionTrigger?.mark(sessionID);
             try {
                 await deps.compact({ sessionID, delivery: "steer" });
@@ -133,7 +137,7 @@ export function createResumeController(deps: {
                 clearMarker?.();
                 throw new Error(`Failed to request resume compaction for session ${sessionID}`, { cause: error });
             }
-            recordActivity(deps.activity, { level: "info", event: "resume", session: sessionID, project: deps.project, detail: { idleMinutes: (now - lastRequestAt!) / 60000, estimatedTokens, source } });
+            recordActivity(deps.activity, { level: "info", event: "resume", session: sessionID, project: deps.project, detail: { idleMinutes, estimatedTokens, source } });
             await persist(sessionID, now);
         });
     }

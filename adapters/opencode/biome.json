@@ -1,0 +1,37 @@
+{
+    "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+    "formatter": {
+        "enabled": false
+    },
+    "linter": {
+        "enabled": true,
+        "rules": {
+            "preset": "recommended",
+            "complexity": {
+                "noUselessUndefinedInitialization": "off"
+            },
+            "style": {
+                "useTemplate": "off"
+            },
+            "correctness": {
+                "noUnusedVariables": "error",
+                "noUnusedFunctionParameters": "error"
+            }
+        }
+    },
+    "overrides": [
+        {
+            "includes": ["test/**"],
+            "linter": {
+                "rules": {
+                    "style": {
+                        "noNonNullAssertion": "off"
+                    },
+                    "suspicious": {
+                        "noExplicitAny": "off"
+                    }
+                }
+            }
+        }
+    ]
+}

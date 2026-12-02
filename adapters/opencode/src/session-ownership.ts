@@ -67,7 +67,10 @@ export function createSessionOwnership(deps: {
                     sessions.delete(sessionID);
                     sessions.set(sessionID, ownership);
                     if (sessions.size > 64) {
-                        sessions.delete(sessions.keys().next().value!);
+                        const oldestSession = sessions.keys().next().value;
+                        if (oldestSession !== undefined) {
+                            sessions.delete(oldestSession);
+                        }
                     }
                 }
                 return ownership;
