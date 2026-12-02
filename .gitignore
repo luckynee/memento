@@ -8,3 +8,4 @@ node_modules
 /adapters/opencode/dist
 /.opencode/
 /adapters/claude-code/tsconfig.json
+__pycache__/
