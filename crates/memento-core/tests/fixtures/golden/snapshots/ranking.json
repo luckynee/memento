@@ -1,0 +1,26 @@
+[
+  {
+    "key": "database.engine",
+    "kind": "decision",
+    "recalled": false,
+    "score": 0.155,
+    "source_id": "key-current",
+    "superseded": false
+  },
+  {
+    "key": "database.engine",
+    "kind": "decision",
+    "recalled": false,
+    "score": 0.6499,
+    "source_id": "key-old",
+    "superseded": true
+  },
+  {
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": true,
+    "score": 1.1492,
+    "source_id": "assistant-recalled",
+    "superseded": false
+  }
+]

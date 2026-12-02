@@ -1,0 +1,20 @@
+[
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "user_request",
+    "recalled": false,
+    "role": "user",
+    "source_id": "fork-question",
+    "text": "How is the project forked?"
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": false,
+    "role": "assistant",
+    "source_id": "fork-note",
+    "text": "The fixture keeps a deterministic parent cutoff."
+  }
+]

@@ -1,0 +1,182 @@
+[
+  {
+    "chunk_index": 0,
+    "key": "storage.backend",
+    "kind": "decision",
+    "recalled": false,
+    "role": "assistant",
+    "source_id": "request-decision#decision-0",
+    "text": "decision storage.backend: SQLite"
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "user_request",
+    "recalled": false,
+    "role": "user",
+    "source_id": "request-decision",
+    "text": "Please keep the store reliable."
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "constraint",
+    "recalled": false,
+    "role": "assistant",
+    "source_id": "request-constraint",
+    "text": "We must never send test traffic to the managed daemon."
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": false,
+    "role": "assistant",
+    "source_id": "assistant-progress",
+    "text": "Checking the config now."
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": false,
+    "role": "assistant",
+    "source_id": "assistant-absence",
+    "text": "There is no migration issue."
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": true,
+    "role": "assistant",
+    "source_id": "assistant-recalled",
+    "text": "SQLite preserves the indexed decision key."
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "user_request",
+    "recalled": false,
+    "role": "user",
+    "source_id": "request-question",
+    "text": "Which backend stores the decisions?"
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "user_request",
+    "recalled": false,
+    "role": "user",
+    "source_id": "user-scaffold",
+    "text": "Store facts.  Keep the answer local."
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": false,
+    "role": "assistant",
+    "source_id": "assistant-long",
+    "text": "BEGIN LONG RETRIEVAL FIXTURE. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment "
+  },
+  {
+    "chunk_index": 1,
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": false,
+    "role": "assistant",
+    "source_id": "assistant-long",
+    "text": "stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval "
+  },
+  {
+    "chunk_index": 2,
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": false,
+    "role": "assistant",
+    "source_id": "assistant-long",
+    "text": "ring retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic "
+  },
+  {
+    "chunk_index": 3,
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": false,
+    "role": "assistant",
+    "source_id": "assistant-long",
+    "text": " deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. "
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "command",
+    "recalled": false,
+    "role": "tool",
+    "source_id": "command-success",
+    "text": "cargo test -p memento-core\nall tests passed"
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "command",
+    "recalled": false,
+    "role": "tool",
+    "source_id": "command-failure",
+    "text": "cargo test -- --broken\ntest failed\nExit code: 2"
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "file_ref",
+    "recalled": false,
+    "role": "tool",
+    "source_id": "read-file",
+    "text": "bash crates/memento-core/src/segment.rs"
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "file_change",
+    "recalled": false,
+    "role": "tool",
+    "source_id": "file-edit",
+    "text": "edit crates/memento-core/src/rerank.rs\n--- old\nold ranking\n+++ new\nstable ranking"
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "task",
+    "recalled": false,
+    "role": "tool",
+    "source_id": "task-list",
+    "text": "- [in_progress] verify golden snapshots"
+  },
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "user_request",
+    "recalled": false,
+    "role": "user",
+    "source_id": "scaffold-tag",
+    "text": "Use the fixture. --stable"
+  },
+  {
+    "chunk_index": 0,
+    "key": "database.engine",
+    "kind": "decision",
+    "recalled": false,
+    "role": "assistant",
+    "source_id": "key-old",
+    "text": "Decision: database engine is SQLite."
+  },
+  {
+    "chunk_index": 0,
+    "key": "database.engine",
+    "kind": "decision",
+    "recalled": false,
+    "role": "assistant",
+    "source_id": "key-current",
+    "text": "Decision: database engine is SQLite with WAL."
+  }
+]

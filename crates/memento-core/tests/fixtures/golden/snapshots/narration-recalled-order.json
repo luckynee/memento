@@ -1,0 +1,18 @@
+[
+  {
+    "key": null,
+    "kind": "user_request",
+    "recalled": false,
+    "score": 0.8997,
+    "source_id": "request-decision",
+    "superseded": false
+  },
+  {
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": true,
+    "score": 1.15,
+    "source_id": "assistant-recalled",
+    "superseded": false
+  }
+]

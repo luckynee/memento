@@ -1,0 +1,11 @@
+[
+  {
+    "chunk_index": 0,
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": false,
+    "role": "assistant",
+    "source_id": "other-project-note",
+    "text": "An unrelated project keeps its own notes."
+  }
+]

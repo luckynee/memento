@@ -1,0 +1,18 @@
+[
+  {
+    "key": null,
+    "kind": "assistant_note",
+    "recalled": false,
+    "score": 0.9499,
+    "source_id": "assistant-long",
+    "superseded": false
+  },
+  {
+    "key": null,
+    "kind": "command",
+    "recalled": false,
+    "score": 0.75,
+    "source_id": "command-failure",
+    "superseded": false
+  }
+]

@@ -1,0 +1,17 @@
+[
+  {"name": "backend prose", "text": "Which backend stores decisions?", "project": "golden-project", "scope": "project"},
+  {"name": "storage backend", "text": "SQLite WAL storage.backend", "project": "golden-project", "scope": "project"},
+  {"name": "failed cargo test", "text": "cargo test -- --broken", "project": "golden-project", "scope": "project"},
+  {"name": "command prose", "text": "What happened during the tests?", "project": "golden-project", "scope": "project"},
+  {"name": "file path", "text": "crates/memento-core/src/segment.rs", "project": "golden-project", "scope": "project"},
+  {"name": "file edit", "text": "rerank.rs stable ranking", "project": "golden-project", "scope": "project"},
+  {"name": "absence statement", "text": "There is no migration issue", "project": "golden-project", "scope": "project"},
+  {"name": "progress narration", "text": "Checking the config now", "project": "golden-project", "scope": "project"},
+  {"name": "decision phrase", "text": "keep the store reliable", "project": "golden-project", "scope": "project"},
+  {"name": "constraint phrase", "text": "never send test traffic to managed daemon", "project": "golden-project", "scope": "project"},
+  {"name": "task list", "text": "verify golden snapshots", "project": "golden-project", "scope": "project"},
+  {"name": "fork cutoff", "text": "deterministic parent cutoff", "project": "golden-project", "scope": "project"},
+  {"name": "other project", "text": "unrelated project notes", "project": "other-project", "scope": "project"},
+  {"name": "current keyed note", "text": "database.engine SQLite WAL", "project": "golden-project", "scope": "project"},
+  {"name": "long retrieval fixture", "text": "BEGIN LONG RETRIEVAL FIXTURE", "project": "golden-project", "scope": "project"}
+]

@@ -1,0 +1,193 @@
+{
+  "sessions": [
+    {
+      "harness": "opencode",
+      "project": "golden-project",
+      "session": "parent-session",
+      "items": [
+        {
+          "source_id": "request-decision",
+          "ts": "2026-01-01T00:00:00Z",
+          "role": "user",
+          "text": "Please keep the store reliable.\nDecision storage.backend: SQLite"
+        },
+        {
+          "source_id": "request-constraint",
+          "ts": "2026-01-01T00:01:00Z",
+          "role": "user",
+          "text": "We must never send test traffic to the managed daemon."
+        },
+        {
+          "source_id": "assistant-progress",
+          "ts": "2026-01-01T00:02:00Z",
+          "role": "assistant",
+          "text": "Checking the config now."
+        },
+        {
+          "source_id": "assistant-absence",
+          "ts": "2026-01-01T00:03:00Z",
+          "role": "assistant",
+          "kind_hint": "assistant_note",
+          "text": "There is no migration issue."
+        },
+        {
+          "source_id": "assistant-recalled",
+          "ts": "2026-01-01T00:04:00Z",
+          "role": "assistant",
+          "recalled": true,
+          "text": "SQLite preserves the indexed decision key."
+        },
+        {
+          "source_id": "request-question",
+          "ts": "2026-01-01T00:05:00Z",
+          "role": "user",
+          "text": "Which backend stores the decisions?"
+        },
+        {
+          "source_id": "user-scaffold",
+          "ts": "2026-01-01T00:06:00Z",
+          "role": "user",
+          "text": "Store facts. <system-reminder>private scaffolding</system-reminder> Keep the answer local."
+        },
+        {
+          "source_id": "assistant-long",
+          "ts": "2026-01-01T00:07:00Z",
+          "role": "assistant",
+          "kind_hint": "assistant_note",
+          "text": "BEGIN LONG RETRIEVAL FIXTURE. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. This stable segment describes identifier-bearing retrieval behavior and preserves a deterministic chunk boundary for the golden suite. "
+        },
+        {
+          "source_id": "command-success",
+          "ts": "2026-01-01T00:08:00Z",
+          "role": "tool",
+          "tool": {
+            "name": "bash",
+            "input": {
+              "command": "cargo test -p memento-core"
+            },
+            "output": "all tests passed",
+            "ok": true
+          }
+        },
+        {
+          "source_id": "command-failure",
+          "ts": "2026-01-01T00:09:00Z",
+          "role": "tool",
+          "tool": {
+            "name": "bash",
+            "input": {
+              "command": "cargo test -- --broken"
+            },
+            "output": "test failed\nExit code: 2",
+            "ok": false
+          }
+        },
+        {
+          "source_id": "read-file",
+          "ts": "2026-01-01T00:10:00Z",
+          "role": "tool",
+          "tool": {
+            "name": "bash",
+            "input": {
+              "command": "cat crates/memento-core/src/segment.rs"
+            },
+            "output": "this output must not be stored",
+            "ok": true
+          }
+        },
+        {
+          "source_id": "file-edit",
+          "ts": "2026-01-01T00:11:00Z",
+          "role": "tool",
+          "tool": {
+            "name": "edit",
+            "input": {
+              "filePath": "crates/memento-core/src/rerank.rs",
+              "oldString": "old ranking",
+              "newString": "stable ranking"
+            },
+            "output": "updated",
+            "ok": true
+          }
+        },
+        {
+          "source_id": "task-list",
+          "ts": "2026-01-01T00:12:00Z",
+          "role": "tool",
+          "tool": {
+            "name": "todowrite",
+            "input": {
+              "todos": [
+                {
+                  "content": "verify golden snapshots",
+                  "status": "in_progress"
+                }
+              ]
+            },
+            "output": null,
+            "ok": true
+          }
+        },
+        {
+          "source_id": "scaffold-tag",
+          "ts": "2026-01-01T00:13:00Z",
+          "role": "user",
+          "text": "Use the fixture. <command-args>--stable</command-args>"
+        },
+        {
+          "source_id": "key-old",
+          "ts": "2026-01-01T00:14:00Z",
+          "role": "assistant",
+          "kind_hint": "decision",
+          "key": "database.engine",
+          "text": "Decision: database engine is SQLite."
+        },
+        {
+          "source_id": "key-current",
+          "ts": "2026-01-01T00:15:00Z",
+          "role": "assistant",
+          "kind_hint": "decision",
+          "key": "database.engine",
+          "text": "Decision: database engine is SQLite with WAL."
+        }
+      ]
+    },
+    {
+      "harness": "codex",
+      "project": "golden-project",
+      "session": "fork-session",
+      "parent_harness": "opencode",
+      "parent": "parent-session",
+      "parent_cutoff": "2026-01-01T00:06:30Z",
+      "items": [
+        {
+          "source_id": "fork-question",
+          "ts": "2026-01-01T00:16:00Z",
+          "role": "user",
+          "text": "How is the project forked?"
+        },
+        {
+          "source_id": "fork-note",
+          "ts": "2026-01-01T00:17:00Z",
+          "role": "assistant",
+          "kind_hint": "assistant_note",
+          "text": "The fixture keeps a deterministic parent cutoff."
+        }
+      ]
+    },
+    {
+      "harness": "claude-code",
+      "project": "other-project",
+      "session": "other-project-session",
+      "items": [
+        {
+          "source_id": "other-project-note",
+          "ts": "2026-01-01T00:18:00Z",
+          "role": "assistant",
+          "kind_hint": "assistant_note",
+          "text": "An unrelated project keeps its own notes."
+        }
+      ]
+    }
+  ]
+}

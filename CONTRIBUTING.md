@@ -25,6 +25,17 @@ scripts/sync-adapter-skills.sh --check
 
 Run the commands from the repository root, except the adapter command.
 
+## Golden behavior snapshots
+
+The core and daemon golden tests freeze segmentation, ranking, digest, search, and project-primer output from synthetic fixtures. After an intentional behavior change, refresh snapshots with:
+
+```sh
+MEMENTO_BLESS_GOLDEN=1 cargo test -p memento-core --test golden
+MEMENTO_BLESS_GOLDEN=1 cargo test -p mementod --test golden
+```
+
+Review fixture and snapshot diffs before accepting them. Run both test commands without `MEMENTO_BLESS_GOLDEN` to check snapshots without rewriting them.
+
 ## Test safely
 
 - Never point tests, benchmarks, or experiments at a developer's managed daemon (`127.0.0.1:7377`, containers `memento-mementod-1` and `memento-qdrant-1`) or its data.
