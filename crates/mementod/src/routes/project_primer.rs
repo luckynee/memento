@@ -6,10 +6,9 @@ use chrono::{DateTime, Duration, Utc};
 use memento_core::{digest::DigestProfile, protocol::SessionRecord};
 use serde::{Deserialize, Serialize};
 
-use super::{
-    ApiError, ApiResult, RouterState, query_params, read_activity, render_session_digest, required,
-    store_result,
-};
+use super::digest::render_session_digest;
+use super::sessions::read_activity;
+use super::{ApiError, ApiResult, RouterState, query_params, required, store_result};
 use crate::store::ScopeFilter;
 
 const DEFAULT_MAX_AGE_HOURS: f64 = 72.0;

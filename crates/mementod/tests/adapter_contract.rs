@@ -6,42 +6,10 @@ use memento_core::{
     protocol::{IngestItem, IngestRequest, Kind, Role, SessionRecord},
     segment::{SegmentPolicy, segment_items},
 };
-use mementod::{
-    config::Config,
-    embed::FakeEmbedder,
-    routes::{AppState, router},
-    store::Store,
-};
+use mementod::{embed::FakeEmbedder, store::Store};
 use serde_json::{Value, json};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
-};
-
-async fn request(address: &str, path: &str, token: Option<&str>) -> (u16, Value) {
-    let mut stream = TcpStream::connect(address).await.unwrap();
-    let authorization = token
-        .map(|token| format!("Authorization: Bearer {token}\r\n"))
-        .unwrap_or_default();
-    let message = format!(
-        "GET {path} HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Length: 0\r\nConnection: close\r\n\r\n"
-    );
-    stream.write_all(message.as_bytes()).await.unwrap();
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response).await.unwrap();
-    let response = String::from_utf8(response).unwrap();
-    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
-    let status = headers
-        .lines()
-        .next()
-        .unwrap()
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse()
-        .unwrap();
-    (status, serde_json::from_str(body).unwrap_or(Value::Null))
-}
+mod support;
+use support::{request as raw_request, start_http_server};
 
 fn segment_request(
     harness: &str,
@@ -114,26 +82,19 @@ async fn project_primer_obeys_cross_harness_selection_contract() {
             .unwrap(),
     );
     store.ensure_schema().await.unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    let app = router(AppState {
-        store: Arc::clone(&store),
-        config: Config {
-            bind: listener.local_addr().unwrap(),
-            sqlite_path: path,
-            token: Some("contract-token".into()),
-            cache_dir: None,
-            duplicate_cosine_threshold: 0.95,
-            duplicate_jaccard_threshold: 0.8,
-            stale_secs: 0,
-            stale_sweep_secs: 3600,
-            idle_exit_secs: 0,
-            lock_path: None,
-        },
-        policy: Default::default(),
-        rerank: Default::default(),
-    });
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let config = mementod::config::Config {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        sqlite_path: path,
+        token: Some("contract-token".into()),
+        cache_dir: None,
+        duplicate_cosine_threshold: 0.95,
+        duplicate_jaccard_threshold: 0.8,
+        stale_secs: 0,
+        stale_sweep_secs: 3600,
+        idle_exit_secs: 0,
+        lock_path: None,
+    };
+    let (address, server) = start_http_server(config, Arc::clone(&store)).await;
     let test_store = Arc::clone(&store);
     let result = tokio::spawn(async move {
         let now = chrono::Utc::now();
@@ -276,16 +237,18 @@ async fn project_primer_obeys_cross_harness_selection_contract() {
             .unwrap();
 
         let base = "/v1/project-primer?harness=opencode&project=project&session=same-id";
-        let narrow_age = request(
+        let narrow_age = raw_request(
             &address,
+            "GET",
             &format!("{base}&max_age_hours=0.01"),
             Some("contract-token"),
+            "",
         )
         .await;
         assert_eq!(narrow_age.0, 200);
         assert_eq!(narrow_age.1["primer"], Value::Null);
 
-        let default = request(&address, base, Some("contract-token")).await;
+        let default = raw_request(&address, "GET", base, Some("contract-token"), "").await;
         assert_eq!(default.0, 200, "response: {:?}", default.1);
         assert_eq!(default.1["primer"]["harness"], "codex");
         assert_eq!(default.1["primer"]["session"], common_session);
@@ -297,10 +260,12 @@ async fn project_primer_obeys_cross_harness_selection_contract() {
         assert!(!default_text.contains("collected project decision"));
         assert!(!default_text.contains("old project decision"));
 
-        let explicit_default_budget = request(
+        let explicit_default_budget = raw_request(
             &address,
+            "GET",
             &format!("{base}&budget=4000"),
             Some("contract-token"),
+            "",
         )
         .await;
         assert_eq!(explicit_default_budget.0, 200);
@@ -308,28 +273,34 @@ async fn project_primer_obeys_cross_harness_selection_contract() {
             explicit_default_budget.1["primer"]["text"],
             default.1["primer"]["text"]
         );
-        let large_budget = request(
+        let large_budget = raw_request(
             &address,
+            "GET",
             &format!("{base}&budget=100000"),
             Some("contract-token"),
+            "",
         )
         .await;
         assert_eq!(large_budget.0, 200);
         assert!(large_budget.1["primer"]["text"].as_str().unwrap().len() >= default_text.len());
 
-        let invalid_age = request(
+        let invalid_age = raw_request(
             &address,
+            "GET",
             &format!("{base}&max_age_hours=NaN"),
             Some("contract-token"),
+            "",
         )
         .await;
         assert_eq!(invalid_age.0, 400);
-        let missing_auth = request(&address, base, None).await;
+        let missing_auth = raw_request(&address, "GET", base, None, "").await;
         assert_eq!(missing_auth.0, 401);
-        let missing_candidate = request(
+        let missing_candidate = raw_request(
             &address,
+            "GET",
             "/v1/project-primer?harness=opencode&project=unseen&session=fresh",
             Some("contract-token"),
+            "",
         )
         .await;
         assert_eq!(missing_candidate.0, 200);

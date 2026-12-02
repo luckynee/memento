@@ -9,42 +9,9 @@ use mementod::{
     store::Store,
 };
 use serde_json::{Value, json};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
-};
-
-async fn request(
-    address: &str,
-    method: &str,
-    path: &str,
-    token: Option<&str>,
-    body: &str,
-) -> (u16, Value) {
-    let mut stream = TcpStream::connect(address).await.unwrap();
-    let authorization = token
-        .map(|token| format!("Authorization: Bearer {token}\r\n"))
-        .unwrap_or_default();
-    let message = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n{authorization}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    stream.write_all(message.as_bytes()).await.unwrap();
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response).await.unwrap();
-    let response = String::from_utf8(response).unwrap();
-    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
-    let status = headers
-        .lines()
-        .next()
-        .unwrap()
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse()
-        .unwrap();
-    (status, serde_json::from_str(body).unwrap_or(Value::Null))
-}
+use tokio::net::TcpListener;
+mod support;
+use support::{request, start_http_server};
 
 #[tokio::test]
 async fn route_workflow() {
@@ -55,26 +22,19 @@ async fn route_workflow() {
             .unwrap(),
     );
     store.ensure_schema().await.unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    let app = router(AppState {
-        store: Arc::clone(&store),
-        config: Config {
-            bind: listener.local_addr().unwrap(),
-            sqlite_path: directory.path().join("routes.db"),
-            token: Some("test-token".into()),
-            cache_dir: None,
-            duplicate_cosine_threshold: 0.95,
-            duplicate_jaccard_threshold: 0.8,
-            stale_secs: 7 * 86_400,
-            stale_sweep_secs: 3600,
-            idle_exit_secs: 0,
-            lock_path: None,
-        },
-        policy: Default::default(),
-        rerank: Default::default(),
-    });
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let config = Config {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        sqlite_path: directory.path().join("routes.db"),
+        token: Some("test-token".into()),
+        cache_dir: None,
+        duplicate_cosine_threshold: 0.95,
+        duplicate_jaccard_threshold: 0.8,
+        stale_secs: 7 * 86_400,
+        stale_sweep_secs: 3600,
+        idle_exit_secs: 0,
+        lock_path: None,
+    };
+    let (address, server) = start_http_server(config, Arc::clone(&store)).await;
     let test_store = Arc::clone(&store);
     let result = tokio::spawn(async move { run_workflow(&address, &test_store).await }).await;
     server.abort();

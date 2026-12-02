@@ -1,0 +1,201 @@
+use super::*;
+
+impl SqliteStore {
+    pub async fn keyed_segments(
+        &self,
+        project: &str,
+        keys: Option<&[String]>,
+    ) -> Result<Vec<Segment>> {
+        if keys.is_some_and(<[String]>::is_empty) {
+            return Ok(Vec::new());
+        }
+        let project = project.to_owned();
+        let keys = keys.map(<[String]>::to_vec);
+        self.run(move |connection| {
+            let mut values = vec![Value::Text(project)];
+            let condition = match &keys {
+                Some(keys) => {
+                    values.extend(keys.iter().cloned().map(Value::Text));
+                    format!(
+                        "project = ? AND key IN ({})",
+                        vec!["?"; keys.len()].join(",")
+                    )
+                }
+                None => "project = ? AND key IS NOT NULL".to_owned(),
+            };
+            Ok(load_segments_where(connection, &condition, values)?
+                .into_iter()
+                .map(|item| item.segment)
+                .collect())
+        })
+        .await
+    }
+
+    pub async fn latest_by_keys(
+        &self,
+        project: &str,
+        keys: &[String],
+    ) -> Result<HashMap<String, memento_core::key::KeyLatest>> {
+        if keys.is_empty() {
+            return Ok(HashMap::new());
+        }
+        Ok(memento_core::key::latest_per_key(
+            &self.keyed_segments(project, Some(keys)).await?,
+        ))
+    }
+
+    pub async fn mark_recalled(&self, ids: &[Uuid]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let ids = ids.to_vec();
+        self.run(move |connection| {
+            connection.invalidate_dense_cache();
+            let transaction = connection
+                .transaction()
+                .context("starting SQLite recalled update")?;
+            for id in ids {
+                transaction
+                    .execute(
+                        "UPDATE segments SET recalled=1 WHERE id=?1 AND recalled=0",
+                        [id.to_string()],
+                    )
+                    .context("marking SQLite segment recalled")?;
+            }
+            transaction
+                .commit()
+                .context("committing SQLite recalled update")?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn delete_stale_chunks(
+        &self,
+        harness: &str,
+        session: &str,
+        source_id: &str,
+        count: u32,
+    ) -> Result<()> {
+        let values = (harness.to_owned(), session.to_owned(), source_id.to_owned());
+        self.run(move |connection| {
+            connection.invalidate_dense_cache();
+            connection.execute("DELETE FROM segments WHERE harness=?1 AND session=?2 AND source_id=?3 AND chunk_index>=?4", params![values.0, values.1, values.2, count])?;
+            Ok(())
+        }).await
+    }
+
+    pub async fn hybrid_candidates(
+        &self,
+        query: &str,
+        filter: &ScopeFilter,
+        limit: u64,
+    ) -> Result<Vec<(Segment, f32)>> {
+        validate_filter(filter)?;
+        let vector = self
+            .embedder
+            .embed_query(query.to_owned())
+            .await
+            .context("embedding query")?;
+        ensure!(
+            vector.len() == 384,
+            "embedder returned incorrect vector dimensions"
+        );
+        let filter = filter.clone();
+        let lexical_query = fts_query(query);
+        let model_id = self.embedder.model_id().to_owned();
+        self.run(move |connection| {
+            connection.ensure_dense_cache()?;
+            let candidates = connection.dense_cache.as_deref().unwrap_or_default();
+            let candidates: Vec<_> = candidates.iter().filter(|candidate| matches_filter(&candidate.segment, &filter)).collect();
+            let mut dense: Vec<_> = candidates.iter().filter(|candidate| candidate.vector_model == model_id).map(|candidate| (*candidate, cosine(&vector, &candidate.vector))).collect();
+            dense.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.segment.id.cmp(&b.0.segment.id)));
+            let mut scores = HashMap::<Uuid, (Segment, f32)>::new();
+            for (rank, (candidate, _)) in dense.into_iter().take(50).enumerate() {
+                scores.insert(candidate.segment.id, (candidate.segment.clone(), 1.0 / (rank + 2) as f32));
+            }
+            let candidates_by_id: HashMap<_, _> = candidates.iter().map(|candidate| (candidate.segment.id, &candidate.segment)).collect();
+            if !lexical_query.is_empty() {
+                let (condition, mut values) = sql_filter(&filter)?;
+                values.insert(0, Value::Text(lexical_query));
+                let sql = format!("SELECT segments.id FROM segments_fts CROSS JOIN segments ON segments.rowid=segments_fts.rowid WHERE segments_fts MATCH ? AND {condition} ORDER BY bm25(segments_fts), segments.id LIMIT 50");
+                let mut statement = connection.connection.prepare(&sql)?;
+                let ids = statement.query_map(params_from_iter(values), |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                for (rank, id) in ids.into_iter().enumerate() {
+                    let id = Uuid::parse_str(&id)?;
+                    if let Some((_, score)) = scores.get_mut(&id) {
+                        *score += 1.0 / (rank + 2) as f32;
+                    } else {
+                        let segment = (*candidates_by_id.get(&id).context("missing lexical segment")?).clone();
+                        scores.insert(id, (segment, 1.0 / (rank + 2) as f32));
+                    }
+                }
+            }
+            let mut result: Vec<_> = scores.into_values().collect();
+            result.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.id.cmp(&b.0.id)));
+            result.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+            Ok(result)
+        }).await
+    }
+
+    pub async fn scroll_segments(&self, filter: &ScopeFilter) -> Result<Vec<Segment>> {
+        let filter = filter.clone();
+        self.run(move |connection| {
+            Ok(load_segments(connection, &filter)?
+                .into_iter()
+                .map(|item| item.segment)
+                .collect())
+        })
+        .await
+    }
+
+    pub async fn count_segments(&self, filter: &ScopeFilter) -> Result<u64> {
+        let filter = filter.clone();
+        self.run(move |connection| {
+            let (condition, values) = sql_filter(&filter)?;
+            let count: i64 = connection
+                .query_row(
+                    &format!("SELECT count(*) FROM segments WHERE {condition}"),
+                    params_from_iter(values),
+                    |row| row.get(0),
+                )
+                .context("counting SQLite segments")?;
+            u64::try_from(count).context("invalid SQLite segment count")
+        })
+        .await
+    }
+
+    pub async fn delete_segments(&self, filter: &ScopeFilter) -> Result<u64> {
+        let filter = filter.clone();
+        self.run(move |connection| {
+            connection.invalidate_dense_cache();
+            let (condition, values) = sql_filter(&filter)?;
+            Ok(connection.execute(
+                &format!("DELETE FROM segments WHERE {condition}"),
+                params_from_iter(values),
+            )? as u64)
+        })
+        .await
+    }
+
+    pub async fn delete_sessions(&self, filter: &ScopeFilter) -> Result<()> {
+        let filter = filter.clone();
+        self.run(move |connection| {
+            let (condition, values) = sql_filter(&filter)?;
+            connection.execute(
+                &format!("DELETE FROM sessions WHERE {condition}"),
+                params_from_iter(values),
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn count_by_kind(&self, filter: &ScopeFilter) -> Result<BTreeMap<String, u64>> {
+        let mut counts = BTreeMap::new();
+        for segment in self.scroll_segments(filter).await? {
+            *counts.entry(kind_name(&segment.kind)?).or_insert(0) += 1;
+        }
+        Ok(counts)
+    }
+}

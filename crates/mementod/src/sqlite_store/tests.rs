@@ -1,0 +1,312 @@
+    use super::*;
+    use crate::embed::{Embedder, FakeEmbedder};
+    use memento_core::protocol::Kind;
+    use rusqlite::Connection;
+
+    #[tokio::test]
+    async fn fts_sanitizes_operators_and_empty_queries() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        for query in [
+            "\"quoted\"",
+            "AND OR NOT",
+            "NEAR(alpha beta)",
+            "*",
+            "field:value",
+            "",
+        ] {
+            store
+                .hybrid_candidates(query, &ScopeFilter::default(), 50)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            fts_query("\"foo\" AND NEAR(bar)*:baz"),
+            "\"foo\" OR \"AND\" OR \"NEAR\" OR \"bar\" OR \"baz\""
+        );
+        assert!(fts_query("* : \"").is_empty());
+    }
+
+    #[tokio::test]
+    async fn lineage_cutoff_is_inclusive_and_subsecond_precise() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let segment = |id: &str, timestamp: &str| Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, id.as_bytes()),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "parent".into(),
+            kind: Kind::FileRef,
+            text: id.into(),
+            source_id: id.into(),
+            chunk_index: 0,
+            ts: timestamp.parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        };
+        let boundary = segment("boundary", "2026-01-01T00:00:00.500Z");
+        let after = segment("after", "2026-01-01T00:00:00.501Z");
+        store
+            .upsert_segments(&[boundary.clone(), after])
+            .await
+            .unwrap();
+        let filter = ScopeFilter {
+            lineage: Some(vec![Ancestor {
+                key: SessionKey {
+                    harness: "h".into(),
+                    session: "parent".into(),
+                },
+                cutoff: Some("2026-01-01T00:00:00.500Z".parse().unwrap()),
+            }]),
+            ..Default::default()
+        };
+        assert_eq!(
+            store.scroll_segments(&filter).await.unwrap(),
+            vec![boundary]
+        );
+    }
+
+    async fn assert_cached_search_matches_reload(store: &SqliteStore, filters: &[ScopeFilter]) {
+        for filter in filters {
+            for query in ["alpha", "beta file", "*"] {
+                let cached = store.hybrid_candidates(query, filter, 50).await.unwrap();
+                store
+                    .run(|connection| {
+                        connection.invalidate_dense_cache();
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+                let reloaded = store.hybrid_candidates(query, filter, 50).await.unwrap();
+                assert_eq!(cached, reloaded);
+                let sql_ids: Vec<_> = store
+                    .scroll_segments(filter)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|segment| segment.id)
+                    .collect();
+                let filter = filter.clone();
+                let cached_ids = store
+                    .run(move |connection| {
+                        connection.ensure_dense_cache()?;
+                        Ok(connection
+                            .dense_cache
+                            .as_ref()
+                            .unwrap()
+                            .iter()
+                            .filter(|candidate| matches_filter(&candidate.segment, &filter))
+                            .map(|candidate| candidate.segment.id)
+                            .collect::<Vec<_>>())
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(sql_ids, cached_ids);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn dense_cache_matches_reload_after_mixed_mutations() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let segment = |source: &str, project: &str, session: &str, chunk: u32| Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("{source}-{chunk}").as_bytes()),
+            harness: "h".into(),
+            project: project.into(),
+            session: session.into(),
+            kind: Kind::FileRef,
+            text: format!("alpha {source} {chunk}"),
+            source_id: source.into(),
+            chunk_index: chunk,
+            ts: format!("2026-01-01T00:00:0{chunk}.500Z").parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        };
+        let first = segment("one", "p", "parent", 0);
+        let second = segment("one", "p", "parent", 1);
+        let other = segment("two", "other", "child", 0);
+        let filters = vec![
+            ScopeFilter::default(),
+            ScopeFilter {
+                project: Some("p".into()),
+                kinds: Some(vec![Kind::FileRef]),
+                ..Default::default()
+            },
+            ScopeFilter {
+                sessions: Some(vec![SessionKey {
+                    harness: "h".into(),
+                    session: "parent".into(),
+                }]),
+                lineage: Some(vec![Ancestor {
+                    key: SessionKey {
+                        harness: "h".into(),
+                        session: "parent".into(),
+                    },
+                    cutoff: Some("2026-01-01T00:00:00.500Z".parse().unwrap()),
+                }]),
+                ..Default::default()
+            },
+        ];
+        store
+            .upsert_segments(&[first.clone(), second.clone(), other.clone()])
+            .await
+            .unwrap();
+        assert_cached_search_matches_reload(&store, &filters).await;
+        let mut updated = first.clone();
+        updated.text = "beta replacement".into();
+        store.upsert_segments(&[updated]).await.unwrap();
+        assert_cached_search_matches_reload(&store, &filters).await;
+        store
+            .delete_stale_chunks("h", "parent", "one", 1)
+            .await
+            .unwrap();
+        assert_cached_search_matches_reload(&store, &filters).await;
+        store
+            .upsert_segments(std::slice::from_ref(&second))
+            .await
+            .unwrap();
+        assert_cached_search_matches_reload(&store, &filters).await;
+        let lineage = vec![Ancestor {
+            key: SessionKey {
+                harness: "h".into(),
+                session: "parent".into(),
+            },
+            cutoff: None,
+        }];
+        store
+            .ingest_segments(&[first], &HashMap::new(), &lineage, 0.95, 0.8)
+            .await
+            .unwrap();
+        assert_cached_search_matches_reload(&store, &filters).await;
+        store
+            .delete_segments(&ScopeFilter {
+                project: Some("other".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_cached_search_matches_reload(&store, &filters).await;
+    }
+
+    #[tokio::test]
+    async fn dense_cache_refreshes_after_external_commit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.db");
+        let first = SqliteStore::open(path.clone(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        first.ensure_schema().await.unwrap();
+        let second = SqliteStore::open(path.clone(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        let segment = Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, b"external"),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind: Kind::FileRef,
+            text: "external alpha".into(),
+            source_id: "external".into(),
+            chunk_index: 0,
+            ts: "2026-01-01T00:00:00Z".parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        };
+        assert!(
+            first
+                .hybrid_candidates("alpha", &ScopeFilter::default(), 50)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        second
+            .upsert_segments(std::slice::from_ref(&segment))
+            .await
+            .unwrap();
+        assert_eq!(
+            first
+                .hybrid_candidates("alpha", &ScopeFilter::default(), 50)
+                .await
+                .unwrap()[0]
+                .0,
+            segment
+        );
+        drop(first);
+        drop(second);
+    }
+
+    #[tokio::test]
+    async fn reembedding_updates_current_cache_and_invalidates_stale_cache() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("reembed-cache.db");
+        let store = SqliteStore::open(path.clone(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let segment = Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, b"reembed-cache"),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind: Kind::FileRef,
+            text: "cached alpha".into(),
+            source_id: "source".into(),
+            chunk_index: 0,
+            ts: "2026-01-01T00:00:00Z".parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        };
+        store.upsert_segments(&[segment]).await.unwrap();
+        store
+            .run(|connection| {
+                connection.execute("UPDATE segments SET vector_model='legacy'", [])?;
+                connection.ensure_dense_cache()
+            })
+            .await
+            .unwrap();
+        assert_eq!(store.reembed_batch(1).await.unwrap(), 1);
+        store
+            .run(|connection| {
+                let cache = connection.dense_cache.as_ref().unwrap();
+                assert_eq!(cache[0].vector_model, FakeEmbedder.model_id());
+                connection.execute("UPDATE segments SET vector_model='legacy'", [])?;
+                connection.ensure_dense_cache()?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let external = Connection::open(&path).unwrap();
+        external
+            .execute("UPDATE segments SET text='external beta'", [])
+            .unwrap();
+        assert_eq!(store.reembed_batch(1).await.unwrap(), 1);
+        store
+            .run(|connection| {
+                assert!(connection.dense_cache.is_none());
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_cached_search_matches_reload(&store, &[ScopeFilter::default()]).await;
+        drop(external);
+        drop(store);
+    }

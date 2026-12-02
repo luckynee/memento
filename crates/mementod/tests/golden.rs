@@ -3,21 +3,14 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
-use mementod::{
-    config::Config,
-    embed::FakeEmbedder,
-    routes::{AppState, router},
-    store::Store,
-};
+use mementod::{embed::FakeEmbedder, store::Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
-};
+use std::sync::Arc;
+mod support;
+use support::request as raw_request;
 
 const FIXTURE_DIR: &str = "tests/fixtures/golden";
 
@@ -55,30 +48,10 @@ fn fixture_path(name: &str) -> PathBuf {
 }
 
 async fn request(address: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
-    let mut stream = TcpStream::connect(address).await.unwrap();
-    let body = body.to_string();
-    let message = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    stream.write_all(message.as_bytes()).await.unwrap();
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response).await.unwrap();
-    let response = String::from_utf8(response).unwrap();
-    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
-    let status = headers
-        .lines()
-        .next()
-        .unwrap()
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse()
-        .unwrap();
-    (status, serde_json::from_str(body).unwrap_or(Value::Null))
+    raw_request(address, method, path, None, &body.to_string()).await
 }
 
-async fn start_server() -> (String, tempfile::TempDir, tokio::task::JoinHandle<()>) {
+async fn start_golden_server() -> (String, tempfile::TempDir, tokio::task::JoinHandle<()>) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("golden.db");
     let store = Arc::new(
@@ -87,28 +60,19 @@ async fn start_server() -> (String, tempfile::TempDir, tokio::task::JoinHandle<(
             .unwrap(),
     );
     store.ensure_schema().await.unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    let app = router(AppState {
-        store,
-        config: Config {
-            bind: listener.local_addr().unwrap(),
-            sqlite_path: path,
-            token: None,
-            cache_dir: None,
-            duplicate_cosine_threshold: 0.95,
-            duplicate_jaccard_threshold: 0.8,
-            stale_secs: 0,
-            stale_sweep_secs: 3600,
-            idle_exit_secs: 0,
-            lock_path: None,
-        },
-        policy: Default::default(),
-        rerank: Default::default(),
-    });
-    let server = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
+    let config = mementod::config::Config {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        sqlite_path: path,
+        token: None,
+        cache_dir: None,
+        duplicate_cosine_threshold: 0.95,
+        duplicate_jaccard_threshold: 0.8,
+        stale_secs: 0,
+        stale_sweep_secs: 3600,
+        idle_exit_secs: 0,
+        lock_path: None,
+    };
+    let (address, server) = support::start_http_server(config, store).await;
     (address, directory, server)
 }
 
@@ -282,7 +246,7 @@ async fn search_golden() {
         serde_json::from_slice(&fs::read(fixture_path("corpus.json")).unwrap()).unwrap();
     let queries: Vec<FixtureQuery> =
         serde_json::from_slice(&fs::read(fixture_path("queries.json")).unwrap()).unwrap();
-    let (address, _directory, server) = start_server().await;
+    let (address, _directory, server) = start_golden_server().await;
     ingest_corpus(&address, &corpus).await;
     let mut snapshots = serde_json::Map::new();
     let mut query_results = std::collections::HashMap::new();
@@ -408,7 +372,7 @@ fn fixture_heuristic_coverage_guard() {
 async fn digest_and_primer_golden() {
     let corpus: Corpus =
         serde_json::from_slice(&fs::read(fixture_path("corpus.json")).unwrap()).unwrap();
-    let (address, _directory, server) = start_server().await;
+    let (address, _directory, server) = start_golden_server().await;
     ingest_corpus(&address, &corpus).await;
     let mut digests = serde_json::Map::new();
     for session in &corpus.sessions {
@@ -445,7 +409,7 @@ async fn digest_and_primer_golden() {
 async fn project_primer_has_no_wall_clock_fields() {
     let corpus: Corpus =
         serde_json::from_slice(&fs::read(fixture_path("corpus.json")).unwrap()).unwrap();
-    let (address, _directory, server) = start_server().await;
+    let (address, _directory, server) = start_golden_server().await;
     ingest_corpus(&address, &corpus).await;
     let path = "/v1/project-primer?harness=opencode&project=golden-project&session=new-session&budget=2000&max_age_hours=100000";
     let (status, first) = request(&address, "GET", path, &Value::Null).await;

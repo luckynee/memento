@@ -1,0 +1,171 @@
+use super::*;
+
+impl SqliteStore {
+    pub async fn ensure_schema(&self) -> Result<()> {
+        let path = self.path.clone();
+        self.run(move |connection| ensure_schema(connection, &path))
+            .await
+    }
+}
+
+fn ensure_schema(connection: &mut SqliteConnection, path: &std::path::Path) -> Result<()> {
+    let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    ensure!(version <= 4, "unsupported SQLite schema version {version}");
+    upgrade_v1(connection, path, version)?;
+    upgrade_v2(connection, path, version)?;
+    upgrade_v3(connection, path, version)?;
+    if version == 4 {
+        return Ok(());
+    }
+    create_schema(connection)
+}
+
+fn upgrade_v1(
+    connection: &mut SqliteConnection,
+    path: &std::path::Path,
+    version: u32,
+) -> Result<()> {
+    if version != 1 {
+        return Ok(());
+    }
+    if path != std::path::Path::new(":memory:") {
+        write_legacy_backup(connection, path, ".v1-backup")?;
+    }
+    let transaction = connection
+        .transaction()
+        .context("starting SQLite schema upgrade")?;
+    transaction
+        .execute_batch(&format!(
+            "ALTER TABLE segments ADD COLUMN vector_model TEXT NOT NULL DEFAULT '{LEGACY_EMBEDDING_MODEL}';
+            CREATE INDEX segments_vector_model ON segments(vector_model);
+            DROP TRIGGER IF EXISTS segments_update;
+            CREATE TRIGGER segments_update AFTER UPDATE OF text ON segments BEGIN
+                INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+                INSERT INTO segments_fts(rowid, text) VALUES (new.rowid, new.text);
+            END;
+            PRAGMA user_version = 2;"
+        ))
+        .context("upgrading SQLite schema")?;
+    transaction
+        .commit()
+        .context("committing SQLite schema upgrade")
+}
+
+fn upgrade_v2(
+    connection: &mut SqliteConnection,
+    path: &std::path::Path,
+    version: u32,
+) -> Result<()> {
+    if !matches!(version, 1 | 2) {
+        return Ok(());
+    }
+    if version == 2 && path != std::path::Path::new(":memory:") {
+        write_legacy_backup(connection, path, ".v2-backup")?;
+    }
+    let transaction = connection
+        .transaction()
+        .context("starting SQLite v3 upgrade")?;
+    transaction
+        .execute_batch(
+            "ALTER TABLE segments ADD COLUMN recalled INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 3;",
+        )
+        .context("upgrading SQLite schema to v3")?;
+    transaction.commit().context("committing SQLite v3 upgrade")
+}
+
+fn upgrade_v3(
+    connection: &mut SqliteConnection,
+    path: &std::path::Path,
+    version: u32,
+) -> Result<()> {
+    if !(1..=3).contains(&version) {
+        return Ok(());
+    }
+    if version == 3 && path != std::path::Path::new(":memory:") {
+        write_backup(connection, path, ".v3-backup")?;
+    }
+    let transaction = connection
+        .transaction()
+        .context("starting SQLite v4 upgrade")?;
+    transaction
+        .execute_batch(
+            "ALTER TABLE segments ADD COLUMN key TEXT; CREATE INDEX IF NOT EXISTS segments_key ON segments(project, key, ts_seconds, ts_nanos); PRAGMA user_version = 4;",
+        )
+        .context("upgrading SQLite schema to v4")?;
+    transaction.commit().context("committing SQLite v4 upgrade")
+}
+
+fn write_legacy_backup(
+    connection: &Connection,
+    path: &std::path::Path,
+    suffix: &str,
+) -> Result<()> {
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(suffix);
+    let backup = PathBuf::from(backup);
+    let mut temporary = backup.as_os_str().to_os_string();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    temporary.push(format!(".{}.{nonce}.tmp", std::process::id()));
+    let temporary = PathBuf::from(temporary);
+    let result = (|| -> Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options
+            .open(&temporary)
+            .with_context(|| format!("creating SQLite backup {}", temporary.display()))?;
+        connection
+            .execute("VACUUM INTO ?1", [temporary.to_string_lossy().as_ref()])
+            .with_context(|| format!("backing up SQLite database to {}", temporary.display()))?;
+        std::fs::rename(&temporary, &backup)
+            .with_context(|| format!("installing SQLite backup {}", backup.display()))?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(temporary);
+    result
+}
+
+fn create_schema(connection: &Connection) -> Result<()> {
+    connection.execute_batch(
+        "BEGIN;
+        CREATE TABLE IF NOT EXISTS segments (
+            id TEXT PRIMARY KEY, harness TEXT NOT NULL, project TEXT NOT NULL, session TEXT NOT NULL,
+            kind TEXT NOT NULL, text TEXT NOT NULL, source_id TEXT NOT NULL, chunk_index INTEGER NOT NULL,
+            ts TEXT NOT NULL, ts_seconds INTEGER NOT NULL, ts_nanos INTEGER NOT NULL,
+            tool TEXT, path TEXT, paths TEXT NOT NULL, source_role TEXT, provenance TEXT, vector BLOB NOT NULL,
+            vector_model TEXT NOT NULL, recalled INTEGER NOT NULL DEFAULT 0, key TEXT
+        );
+        CREATE INDEX IF NOT EXISTS segments_project ON segments(project);
+        CREATE INDEX IF NOT EXISTS segments_session ON segments(harness, session);
+        CREATE INDEX IF NOT EXISTS segments_kind ON segments(kind);
+        CREATE INDEX IF NOT EXISTS segments_source ON segments(source_id);
+        CREATE INDEX IF NOT EXISTS segments_ts ON segments(ts_seconds, ts_nanos);
+        CREATE INDEX IF NOT EXISTS segments_vector_model ON segments(vector_model);
+        CREATE INDEX IF NOT EXISTS segments_key ON segments(project, key, ts_seconds, ts_nanos);
+        CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(text, content='segments', content_rowid='rowid', tokenize='porter unicode61');
+        CREATE TRIGGER IF NOT EXISTS segments_insert AFTER INSERT ON segments BEGIN
+            INSERT INTO segments_fts(rowid, text) VALUES (new.rowid, new.text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS segments_delete AFTER DELETE ON segments BEGIN
+            INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS segments_update AFTER UPDATE OF text ON segments BEGIN
+            INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+            INSERT INTO segments_fts(rowid, text) VALUES (new.rowid, new.text);
+        END;
+        CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, harness TEXT NOT NULL, project TEXT NOT NULL, session TEXT NOT NULL, payload TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project);
+        CREATE INDEX IF NOT EXISTS sessions_key ON sessions(harness, session);
+        CREATE TABLE IF NOT EXISTS continuations (id TEXT PRIMARY KEY, project TEXT NOT NULL, payload TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS continuations_project ON continuations(project);
+        PRAGMA user_version = 4;
+        COMMIT;",
+    )
+    .context("creating SQLite schema")
+}

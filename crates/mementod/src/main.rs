@@ -82,21 +82,12 @@ async fn run() -> Result<()> {
         validate_store_selection()?;
     }
     let config = Config::from_env()?;
-    let _lock = if matches!(cli.command, Command::Serve | Command::Reembed) {
-        match config.lock_path.as_deref().map(acquire_lock).transpose()? {
-            Some(Some(lock)) => Some(lock),
-            Some(None) => {
-                if matches!(cli.command, Command::Reembed) {
-                    anyhow::bail!("daemon already running; stop it before re-embedding");
-                }
-                tracing::info!("already running");
-                return Ok(());
-            }
-            None => None,
-        }
-    } else {
-        None
-    };
+    let has_lock_path = config.lock_path.is_some();
+    let lock = acquire_command_lock(&cli.command, &config)?;
+    if lock.is_none() && matches!(cli.command, Command::Serve) && has_lock_path {
+        return Ok(());
+    }
+    let _lock = lock;
     let embedder = Arc::new(CandleEmbedder::new().await?);
     match cli.command {
         Command::Warmup => return Ok(()),
@@ -108,25 +99,7 @@ async fn run() -> Result<()> {
         .await
         .context("ensuring store schema")?;
     if matches!(cli.command, Command::Reembed) {
-        let started = Instant::now();
-        let initial = store.reembed_pending().await?;
-        let mut converted = 0usize;
-        loop {
-            let count = store.reembed_batch(64).await?;
-            converted += count;
-            let pending = store.reembed_pending().await?;
-            if pending == 0 {
-                break;
-            }
-            anyhow::ensure!(
-                count > 0,
-                "re-embedding made no progress with {pending} segments pending"
-            );
-        }
-        println!("pending at start: {initial}");
-        println!("re-embedded: {converted}");
-        println!("pending: {}", store.reembed_pending().await?);
-        println!("elapsed: {:.3}s", started.elapsed().as_secs_f64());
+        run_reembed(&store).await?;
         return Ok(());
     }
     backfill_activity(&store, chrono::Utc::now())
@@ -198,6 +171,28 @@ async fn run() -> Result<()> {
             }
         }
     });
+    serve_daemon(
+        listener,
+        state,
+        config,
+        activity,
+        sweep_shutdown,
+        sweep_handle,
+        reembed_handle,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn serve_daemon(
+    listener: tokio::net::TcpListener,
+    state: RouterState,
+    config: Config,
+    activity: Arc<Mutex<Activity>>,
+    sweep_shutdown: tokio::sync::oneshot::Sender<()>,
+    sweep_handle: Option<tokio::task::JoinHandle<()>>,
+    reembed_handle: tokio::task::JoinHandle<()>,
+) -> Result<()> {
     let router = router_with_state(state.clone()).layer(middleware::from_fn_with_state(
         activity.clone(),
         track_activity,
@@ -221,7 +216,44 @@ async fn run() -> Result<()> {
     if let Some(handle) = sweep_handle {
         handle.await.context("joining background stale sweep")?;
     }
-    server_result.context("serving HTTP")?;
+    server_result.context("serving HTTP")
+}
+
+fn acquire_command_lock(command: &Command, config: &Config) -> Result<Option<File>> {
+    if !matches!(command, Command::Serve | Command::Reembed) {
+        return Ok(None);
+    }
+    match config.lock_path.as_deref().map(acquire_lock).transpose()? {
+        Some(Some(lock)) => Ok(Some(lock)),
+        Some(None) if matches!(command, Command::Serve) => {
+            tracing::info!("already running");
+            Ok(None)
+        }
+        Some(None) => anyhow::bail!("daemon already running; stop it before re-embedding"),
+        None => Ok(None),
+    }
+}
+
+async fn run_reembed(store: &Store) -> Result<()> {
+    let started = Instant::now();
+    let initial = store.reembed_pending().await?;
+    let mut converted = 0usize;
+    loop {
+        let count = store.reembed_batch(64).await?;
+        converted += count;
+        let pending = store.reembed_pending().await?;
+        if pending == 0 {
+            break;
+        }
+        anyhow::ensure!(
+            count > 0,
+            "re-embedding made no progress with {pending} segments pending"
+        );
+    }
+    println!("pending at start: {initial}");
+    println!("re-embedded: {converted}");
+    println!("pending: {}", store.reembed_pending().await?);
+    println!("elapsed: {:.3}s", started.elapsed().as_secs_f64());
     Ok(())
 }
 
