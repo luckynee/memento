@@ -1,4 +1,4 @@
-import { buildDigestText, isUserTurn, renderCurrentTurn, renderRecentTail, sameModel, type ConversationMessage, type ModelRef } from "./switch";
+import { buildDigestText, carriedSummaryTurns, isMementoSummaryMessage, isUserTurn, renderCurrentTurn, renderRecentTail, sameModel, type ConversationMessage, type ModelRef } from "./switch";
 
 export type CompactionMode = "native" | "memento";
 export type CompactionTriggerName = "resume" | "switch" | "opencode";
@@ -31,6 +31,13 @@ export function planCompactionSummary(input: {
             lastUserIndex = index;
             break;
         }
+    }
+    const carried = input.sameModel && lastUserIndex < input.messages.length && isMementoSummaryMessage(input.messages[lastUserIndex])
+        ? carriedSummaryTurns(input.messages[lastUserIndex])
+        : undefined;
+    if (carried) {
+        const currentTurn = renderCurrentTurn(input.messages.slice(lastUserIndex + 1), input.tailCharBudget, input.syntheticIDs, carried.currentTurnBody);
+        return [buildDigestText(input.digest), carried.recentTurns ?? "", currentTurn].filter(Boolean).join("\n\n");
     }
     const tail = input.sameModel ? renderRecentTail(input.messages.slice(0, lastUserIndex), {
         tailUserTurns: input.tailUserTurns,

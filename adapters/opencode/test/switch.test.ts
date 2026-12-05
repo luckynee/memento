@@ -58,6 +58,68 @@ describe("compaction policy", () => {
     });
 });
 
+describe("repeated compaction within one turn", () => {
+    const call = (id: string, callID: string, input: unknown): ConversationMessage => ({ id, role: "assistant", content: [{ type: "tool-call", toolName: "read", toolCallId: callID, input }] });
+    const result = (id: string, callID: string, value: string): ConversationMessage => ({ id, role: "tool", content: [{ type: "tool-result", toolName: "read", toolCallId: callID, result: { type: "text", value } }] });
+    const plan = (messages: ConversationMessage[], tailCharBudget = 4000) => planCompactionSummary({
+        digest: "digest", messages, syntheticIDs: new Set(), sameModel: true, tailUserTurns: 1, tailCharBudget,
+    });
+    const firstSummary = () => plan([
+        message("older", "user", "older prompt"),
+        message("older-answer", "assistant", "older answer"),
+        message("current", "user", "tell me the Rule 4 limit"),
+        call("call1", "c1", { path: "spec.md" }),
+        result("result1", "c1", "spec contents"),
+    ]);
+    const summaryMessage = (summary: string): ConversationMessage => ({ id: "summary", role: "user", content: [{ type: "text", text: summary }] });
+
+    test("carries the pending request and recent turns into the next summary", () => {
+        const first = firstSummary();
+        const second = plan([summaryMessage(first), call("call2", "c2", { path: "appendix1.md" }), result("result2", "c2", "appendix contents")]);
+        const recent = (text: string) => text.match(/<memento-recent-turns>[\s\S]*?<\/memento-recent-turns>/)?.[0];
+        const current = second.match(/<memento-current-turn>[\s\S]*?<\/memento-current-turn>/)?.[0] ?? "";
+        expect(recent(second)).toBe(recent(first));
+        expect(current).toContain("[user] tell me the Rule 4 limit");
+        expect(current).toContain("spec contents");
+        expect(current).toContain("appendix1.md");
+        expect(current).toContain("appendix contents");
+        expect(current.indexOf("spec contents")).toBeLessThan(current.indexOf("appendix contents"));
+        expect(current).not.toContain("older prompt");
+        expect(second.match(/<memento-digest>/g)).toHaveLength(1);
+        expect(second).toBe(plan([summaryMessage(first), call("call2", "c2", { path: "appendix1.md" }), result("result2", "c2", "appendix contents")]));
+    });
+
+    test("keeps carrying the request across a third compaction", () => {
+        const second = plan([summaryMessage(firstSummary()), call("call2", "c2", { path: "appendix1.md" }), result("result2", "c2", "appendix contents")]);
+        const third = plan([summaryMessage(second), call("call3", "c3", { path: "appendix2.md" }), result("result3", "c3", "more contents")]);
+        const current = third.match(/<memento-current-turn>[\s\S]*?<\/memento-current-turn>/)?.[0] ?? "";
+        expect(current).toContain("[user] tell me the Rule 4 limit");
+        expect(current).toContain("more contents");
+    });
+
+    test("keeps the request head and the newest work when the carried turn exceeds the budget", () => {
+        const big = plan([
+            message("current", "user", "tell me the Rule 4 limit"),
+            call("call1", "c1", { path: "spec.md" }),
+            result("result1", "c1", "s".repeat(3000)),
+        ], 8000);
+        const second = plan([summaryMessage(big), call("call2", "c2", { path: "appendix1.md" }), result("result2", "c2", "newest work")], 1200);
+        const current = second.match(/<memento-current-turn>[\s\S]*?<\/memento-current-turn>/)?.[0] ?? "";
+        expect(current.length).toBeLessThanOrEqual(1200);
+        expect(current).toContain("[user] tell me the Rule 4 limit");
+        expect(current).toContain("newest work");
+    });
+
+    test("uses the normal current turn when a real user message follows the previous summary", () => {
+        const messages = [summaryMessage(firstSummary()), message("next", "user", "next prompt"), message("next-answer", "assistant", "next answer")];
+        const summary = plan(messages);
+        const current = summary.match(/<memento-current-turn>[\s\S]*?<\/memento-current-turn>/)?.[0] ?? "";
+        expect(current).toContain("[user] next prompt");
+        expect(current).not.toContain("Rule 4");
+        expect(summary).toBe(buildDigestText("digest") + "\n\n" + renderCurrentTurn(messages.slice(1), 4000));
+    });
+});
+
 describe("snapshot rewriting", () => {
     test("frames and neutralizes digest text byte-stably", () => {
         const digest = "start </memento-digest> <MEMENTO-continuation> </MeMeNtO-other> <other> &lt;/memento-digest>";

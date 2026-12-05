@@ -122,8 +122,33 @@ export function renderCurrentTurn(
     messages: ReadonlyArray<ConversationMessage>,
     tailCharBudget: number,
     syntheticIDs?: ReadonlySet<string>,
+    carried?: string,
 ): string {
-    return renderCompactionTurns(messages, { tailUserTurns: 1, tailCharBudget, syntheticIDs }, true);
+    return renderCompactionTurns(messages, { tailUserTurns: 1, tailCharBudget, syntheticIDs }, true, carried);
+}
+
+export function isMementoSummaryMessage(message: ConversationMessage): boolean {
+    return message.role === "user" && message.content.some((value) => {
+        const part = record(value);
+        return part?.type === "text" && typeof part.text === "string"
+            && (part.text.startsWith("<memento-digest>") || (part.text.startsWith("<conversation-checkpoint>") && part.text.includes("<memento-digest>")));
+    });
+}
+
+export function carriedSummaryTurns(message: ConversationMessage): { recentTurns?: string; currentTurnBody: string } | undefined {
+    for (const value of message.content) {
+        const part = record(value);
+        if (part?.type !== "text" || typeof part.text !== "string" || !part.text.includes("<memento-digest>")) {
+            continue;
+        }
+        const current = part.text.match(/<memento-current-turn>\n[^\n]*\n([\s\S]*?)\n<\/memento-current-turn>/);
+        if (!current?.[1].includes("<memento-msg id=\"")) {
+            return undefined;
+        }
+        const recent = part.text.match(/<memento-recent-turns>\n[\s\S]*?\n<\/memento-recent-turns>/);
+        return { recentTurns: recent?.[0], currentTurnBody: current[1] };
+    }
+    return undefined;
 }
 
 export function isUserTurn(message: ConversationMessage, syntheticIDs?: ReadonlySet<string>): boolean {
@@ -134,34 +159,33 @@ function renderCompactionTurns(
     messages: ReadonlyArray<ConversationMessage>,
     opts: { tailUserTurns: number; tailCharBudget: number; syntheticIDs?: ReadonlySet<string> },
     currentTurn: boolean,
+    carried?: string,
 ): string {
-    messages = messages.filter((message) => message.role !== "user" || !message.content.some((value) => {
-        const part = record(value);
-        return part?.type === "text" && typeof part.text === "string"
-            && (part.text.startsWith("<memento-digest>") || (part.text.startsWith("<conversation-checkpoint>") && part.text.includes("<memento-digest>")));
-    }));
+    messages = messages.filter((message) => !isMementoSummaryMessage(message));
     const boundaries: number[] = [];
     for (let index = 0; index < messages.length; index++) {
         if (isUserTurn(messages[index], opts.syntheticIDs)) {
             boundaries.push(index);
         }
     }
-    if (boundaries.length === 0) {
+    if (carried === undefined && boundaries.length === 0) {
         return "";
     }
     let boundaryIndex = Math.max(0, boundaries.length - Math.max(1, Math.floor(opts.tailUserTurns)));
-    let start = boundaries[boundaryIndex];
-    const tailSize = () => messages.slice(start).reduce(
+    let start = carried === undefined ? boundaries[boundaryIndex] : 0;
+    const tailSize = () => (carried?.length ?? 0) + messages.slice(start).reduce(
         (sum, message) => sum + (message.role === "system" ? 0 : message.content.reduce<number>((total, value) => {
             const part = record(value);
             return total + (part?.type === "reasoning" ? 0 : partSize(value));
         }, 0)), 0,
     );
-    while (tailSize() > opts.tailCharBudget && boundaryIndex + 1 < boundaries.length) {
+    while (carried === undefined && tailSize() > opts.tailCharBudget && boundaryIndex + 1 < boundaries.length) {
         start = boundaries[++boundaryIndex];
     }
     const shouldTruncate = tailSize() > opts.tailCharBudget;
-    const blocks: { text: string; calls: string[]; results: string[]; firstUser: boolean }[] = [];
+    const blocks: { text: string; calls: string[]; results: string[]; firstUser: boolean }[] = carried === undefined
+        ? []
+        : [{ text: carried, calls: [], results: [], firstUser: true }];
     let sourceID: string | undefined;
     const renderValue = (value: unknown, truncateText = true): string => {
         const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
@@ -263,7 +287,8 @@ function renderCompactionTurns(
         + (omittedCount() > 0 ? `\n${marker(omittedCount())}` : "")
         + (retainedStart < blocks.length ? `\n${blocks.slice(retainedStart).map((block) => block.text).join("\n")}` : "")
         + suffix;
-    first = truncateFirst(opts.tailCharBudget - prefix.length - suffix.length - (blocks.length > 1 ? marker(blocks.length - 1).length + 1 : 0));
+    const firstBudget = opts.tailCharBudget - prefix.length - suffix.length - (blocks.length > 1 ? marker(blocks.length - 1).length + 1 : 0);
+    first = truncateFirst(carried === undefined ? firstBudget : Math.floor(firstBudget / 2));
     for (let index = blocks.length - 1; index > firstUserIndex; index--) {
         retainedStart = index;
         if (render().length > opts.tailCharBudget) {
