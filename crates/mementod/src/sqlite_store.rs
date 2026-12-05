@@ -52,6 +52,54 @@ impl SqliteConnection {
         self.dense_cache = None;
     }
 
+    pub(super) fn upsert_dense_cache(&mut self, mut segment: StoredSegment) {
+        let Some(cache) = self.dense_cache.as_mut() else {
+            return;
+        };
+        match cache.binary_search_by_key(&segment.segment.id, |entry| entry.segment.id) {
+            Ok(index) => {
+                segment.segment.recalled |= cache[index].segment.recalled;
+                cache[index] = segment;
+            }
+            Err(index) => cache.insert(index, segment),
+        }
+    }
+
+    pub(super) fn remove_dense_cache(&mut self, id: Uuid) {
+        let Some(cache) = self.dense_cache.as_mut() else {
+            return;
+        };
+        if let Ok(index) = cache.binary_search_by_key(&id, |entry| entry.segment.id) {
+            cache.remove(index);
+        }
+    }
+
+    pub(super) fn mark_dense_cache_recalled(&mut self, id: Uuid) {
+        let Some(cache) = self.dense_cache.as_mut() else {
+            return;
+        };
+        if let Ok(index) = cache.binary_search_by_key(&id, |entry| entry.segment.id) {
+            cache[index].segment.recalled = true;
+        }
+    }
+
+    pub(super) fn remove_stale_dense_cache_chunks(
+        &mut self,
+        harness: &str,
+        session: &str,
+        source_id: &str,
+        count: u32,
+    ) {
+        if let Some(cache) = self.dense_cache.as_mut() {
+            cache.retain(|entry| {
+                entry.segment.harness != harness
+                    || entry.segment.session != session
+                    || entry.segment.source_id != source_id
+                    || entry.segment.chunk_index < count
+            });
+        }
+    }
+
     pub(super) fn ensure_dense_cache(&mut self) -> Result<()> {
         let version = self
             .connection
@@ -216,9 +264,11 @@ impl SqliteStore {
                 connection.invalidate_dense_cache();
             } else if let Some(cache) = connection.dense_cache.as_mut() {
                 for (id, vector) in &changed {
-                    if let Some(entry) = cache.iter_mut().find(|entry| entry.segment.id == *id) {
-                        entry.vector.clone_from(vector);
-                        entry.vector_model.clone_from(&model_id);
+                    if let Ok(index) =
+                        cache.binary_search_by_key(id, |entry| entry.segment.id)
+                    {
+                        cache[index].vector.clone_from(vector);
+                        cache[index].vector_model.clone_from(&model_id);
                     } else {
                         connection.invalidate_dense_cache();
                         break;

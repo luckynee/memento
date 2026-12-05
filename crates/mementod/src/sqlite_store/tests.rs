@@ -113,6 +113,27 @@
         }
     }
 
+    async fn assert_dense_cache_matches_reload(store: &SqliteStore) {
+        store
+            .run(|connection| {
+                connection.ensure_dense_cache()?;
+                let cached = connection.dense_cache.as_ref().unwrap();
+                let loaded = load_segments(&connection.connection, &ScopeFilter::default())?;
+                assert_eq!(cached.len(), loaded.len());
+                for (cached, loaded) in cached.iter().zip(loaded) {
+                    assert_eq!(cached.segment, loaded.segment);
+                    assert_eq!(cached.vector, loaded.vector);
+                    assert_eq!(cached.source_role, loaded.source_role);
+                    assert_eq!(cached.provenance, loaded.provenance);
+                    assert_eq!(cached.vector_model, loaded.vector_model);
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_cached_search_matches_reload(store, &[ScopeFilter::default()]).await;
+    }
+
     #[tokio::test]
     async fn dense_cache_matches_reload_after_mixed_mutations() {
         let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
@@ -164,21 +185,21 @@
             .upsert_segments(&[first.clone(), second.clone(), other.clone()])
             .await
             .unwrap();
-        assert_cached_search_matches_reload(&store, &filters).await;
+        assert_dense_cache_matches_reload(&store).await;
         let mut updated = first.clone();
         updated.text = "beta replacement".into();
         store.upsert_segments(&[updated]).await.unwrap();
-        assert_cached_search_matches_reload(&store, &filters).await;
+        assert_dense_cache_matches_reload(&store).await;
         store
             .delete_stale_chunks("h", "parent", "one", 1)
             .await
             .unwrap();
-        assert_cached_search_matches_reload(&store, &filters).await;
+        assert_dense_cache_matches_reload(&store).await;
         store
             .upsert_segments(std::slice::from_ref(&second))
             .await
             .unwrap();
-        assert_cached_search_matches_reload(&store, &filters).await;
+        assert_dense_cache_matches_reload(&store).await;
         let lineage = vec![Ancestor {
             key: SessionKey {
                 harness: "h".into(),
@@ -190,7 +211,9 @@
             .ingest_segments(&[first], &HashMap::new(), &lineage, 0.95, 0.8)
             .await
             .unwrap();
-        assert_cached_search_matches_reload(&store, &filters).await;
+        assert_dense_cache_matches_reload(&store).await;
+        store.mark_recalled(&[second.id]).await.unwrap();
+        assert_dense_cache_matches_reload(&store).await;
         store
             .delete_segments(&ScopeFilter {
                 project: Some("other".into()),
@@ -199,6 +222,116 @@
             .await
             .unwrap();
         assert_cached_search_matches_reload(&store, &filters).await;
+    }
+
+    #[tokio::test]
+    async fn ingest_detects_duplicates_added_earlier_in_the_batch() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let segment = |source: &str, text: &str| Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, source.as_bytes()),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind: Kind::AssistantNote,
+            text: text.into(),
+            source_id: source.into(),
+            chunk_index: 0,
+            ts: "2026-01-01T00:00:00Z".parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        };
+        let first = segment("first", "shared stable words");
+        let duplicate = segment("duplicate", "shared stable words");
+        let later = segment("later", "unrelated prose to trigger initial load");
+        let roles = HashMap::from([
+            ("first".to_owned(), Role::Assistant),
+            ("duplicate".to_owned(), Role::Assistant),
+            ("later".to_owned(), Role::Assistant),
+        ]);
+        let (stored, duplicates) = store
+            .ingest_segments(
+                &[later, first, duplicate.clone()],
+                &roles,
+                &[Ancestor {
+                    key: SessionKey {
+                        harness: "h".into(),
+                        session: "s".into(),
+                    },
+                    cutoff: None,
+                }],
+                0.99,
+                0.5,
+            )
+            .await
+            .unwrap();
+        assert_eq!(duplicates, 1);
+        assert_eq!(stored, 2);
+        let segments = store.scroll_segments(&ScopeFilter::default()).await.unwrap();
+        assert!(!segments.iter().any(|segment| segment.id == duplicate.id));
+        assert_eq!(segments.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn dense_cache_mutation_patches_are_noops_without_loaded_cache() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let segment = Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, b"unloaded-cache"),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind: Kind::FileRef,
+            text: "unloaded cache".into(),
+            source_id: "source".into(),
+            chunk_index: 0,
+            ts: "2026-01-01T00:00:00.123456789Z".parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        };
+        store.upsert_segments(std::slice::from_ref(&segment)).await.unwrap();
+        store
+            .run(|connection| {
+                assert!(connection.dense_cache.is_none());
+                Ok(())
+            })
+            .await
+            .unwrap();
+        store
+            .ingest_segments(
+                std::slice::from_ref(&segment),
+                &HashMap::new(),
+                &[Ancestor {
+                    key: SessionKey {
+                        harness: "h".into(),
+                        session: "s".into(),
+                    },
+                    cutoff: None,
+                }],
+                1.0,
+                1.0,
+            )
+            .await
+            .unwrap();
+        store.mark_recalled(&[segment.id]).await.unwrap();
+        store.delete_stale_chunks("h", "s", "source", 0).await.unwrap();
+        store
+            .run(|connection| {
+                assert!(connection.dense_cache.is_none());
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

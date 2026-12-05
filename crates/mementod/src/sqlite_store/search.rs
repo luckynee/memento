@@ -50,11 +50,10 @@ impl SqliteStore {
         }
         let ids = ids.to_vec();
         self.run(move |connection| {
-            connection.invalidate_dense_cache();
             let transaction = connection
                 .transaction()
                 .context("starting SQLite recalled update")?;
-            for id in ids {
+            for id in &ids {
                 transaction
                     .execute(
                         "UPDATE segments SET recalled=1 WHERE id=?1 AND recalled=0",
@@ -65,6 +64,9 @@ impl SqliteStore {
             transaction
                 .commit()
                 .context("committing SQLite recalled update")?;
+            for id in ids {
+                connection.mark_dense_cache_recalled(id);
+            }
             Ok(())
         })
         .await
@@ -79,8 +81,8 @@ impl SqliteStore {
     ) -> Result<()> {
         let values = (harness.to_owned(), session.to_owned(), source_id.to_owned());
         self.run(move |connection| {
-            connection.invalidate_dense_cache();
             connection.execute("DELETE FROM segments WHERE harness=?1 AND session=?2 AND source_id=?3 AND chunk_index>=?4", params![values.0, values.1, values.2, count])?;
+            connection.remove_stale_dense_cache_chunks(&values.0, &values.1, &values.2, count);
             Ok(())
         }).await
     }

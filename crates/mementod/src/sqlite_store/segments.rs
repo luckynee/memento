@@ -15,14 +15,25 @@ impl SqliteStore {
             let batch = batch.to_vec();
             let model_id = self.embedder.model_id().to_owned();
             self.run(move |connection| {
-                connection.invalidate_dense_cache();
                 let transaction = connection.transaction()?;
+                let mut patched = Vec::with_capacity(batch.len());
                 for (segment, vector) in batch.iter().zip(vectors) {
                     write_segment(&transaction, segment, &vector, None, &model_id)?;
+                    patched.push(StoredSegment {
+                        segment: segment.clone(),
+                        vector,
+                        source_role: None,
+                        provenance: None,
+                        vector_model: model_id.clone(),
+                    });
                 }
                 transaction
                     .commit()
-                    .context("committing SQLite segment batch")
+                    .context("committing SQLite segment batch")?;
+                for segment in patched {
+                    connection.upsert_dense_cache(segment);
+                }
+                Ok(())
             })
             .await?;
         }
@@ -59,12 +70,12 @@ impl SqliteStore {
             let model_id = self.embedder.model_id().to_owned();
             let result = self
                 .run(move |connection| {
-                    connection.invalidate_dense_cache();
                     let transaction = connection
                         .transaction()
                         .context("starting SQLite ingest batch")?;
                     let mut counts = (0, 0);
                     let mut loaded: Option<Vec<StoredSegment>> = None;
+                    let mut patches = Vec::with_capacity(batch.len());
                     for (segment, vector) in batch.iter().zip(vectors) {
                         ensure!(
                             vector.len() == 384,
@@ -115,6 +126,7 @@ impl SqliteStore {
                             if let Some(candidates) = loaded.as_mut() {
                                 candidates.retain(|candidate| candidate.segment.id != segment.id);
                             }
+                            patches.push((segment.id, None));
                             counts.1 += 1;
                         } else {
                             write_segment(
@@ -124,22 +136,37 @@ impl SqliteStore {
                                 Some(role_name(role)),
                                 &model_id,
                             )?;
+                            let stored = StoredSegment {
+                                segment: segment.clone(),
+                                vector: vector.clone(),
+                                source_role: Some(role_name(role).to_owned()),
+                                provenance: Some(segment.tool.clone().unwrap_or_default()),
+                                vector_model: model_id.clone(),
+                            };
                             if let Some(candidates) = loaded.as_mut() {
                                 candidates.retain(|candidate| candidate.segment.id != segment.id);
                                 candidates.push(StoredSegment {
-                                    segment: segment.clone(),
-                                    vector: vector.clone(),
-                                    source_role: Some(role_name(role).to_owned()),
-                                    provenance: Some(segment.tool.clone().unwrap_or_default()),
-                                    vector_model: model_id.clone(),
+                                    segment: stored.segment.clone(),
+                                    vector: stored.vector.clone(),
+                                    source_role: stored.source_role.clone(),
+                                    provenance: stored.provenance.clone(),
+                                    vector_model: stored.vector_model.clone(),
                                 });
                             }
+                            patches.push((segment.id, Some(stored)));
                             counts.0 += 1;
                         }
                     }
                     transaction
                         .commit()
                         .context("committing SQLite ingest batch")?;
+                    for (id, patch) in patches {
+                        if let Some(segment) = patch {
+                            connection.upsert_dense_cache(segment);
+                        } else {
+                            connection.remove_dense_cache(id);
+                        }
+                    }
                     Ok(counts)
                 })
                 .await?;
