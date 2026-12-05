@@ -268,6 +268,7 @@ impl SqliteStore {
                         cache.binary_search_by_key(id, |entry| entry.segment.id)
                     {
                         cache[index].vector.clone_from(vector);
+                        cache[index].vector_norm = vector_norm(vector);
                         cache[index].vector_model.clone_from(&model_id);
                     } else {
                         connection.invalidate_dense_cache();
@@ -423,6 +424,7 @@ pub(super) fn matches_filter(segment: &Segment, filter: &ScopeFilter) -> bool {
 pub(super) struct StoredSegment {
     pub(super) segment: Segment,
     pub(super) vector: Vec<f32>,
+    pub(super) vector_norm: f32,
     pub(super) source_role: Option<String>,
     pub(super) provenance: Option<String>,
     pub(super) vector_model: String,
@@ -515,6 +517,13 @@ pub(super) fn load_segments_where(
             key,
         ) = row?;
         ensure!(vector.len() == 384 * 4, "invalid SQLite vector length");
+        let vector = vector
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|chunk| f32::from_le_bytes(*chunk))
+            .collect::<Vec<_>>();
+        let vector_norm = vector_norm(&vector);
         Ok(StoredSegment {
             segment: Segment {
                 id: Uuid::parse_str(&id)?,
@@ -532,12 +541,8 @@ pub(super) fn load_segments_where(
                 path,
                 paths: serde_json::from_str(&paths)?,
             },
-            vector: vector
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|chunk| f32::from_le_bytes(*chunk))
-                .collect(),
+            vector,
+            vector_norm,
             source_role,
             provenance,
             vector_model,
@@ -547,9 +552,22 @@ pub(super) fn load_segments_where(
 }
 
 pub(super) fn cosine(left: &[f32], right: &[f32]) -> f32 {
-    let dot: f32 = left.iter().zip(right).map(|(a, b)| a * b).sum();
     let left_norm: f32 = left.iter().map(|value| value * value).sum();
     let right_norm: f32 = right.iter().map(|value| value * value).sum();
+    cosine_with_norms(left, right, left_norm, right_norm)
+}
+
+pub(super) fn vector_norm(vector: &[f32]) -> f32 {
+    vector.iter().map(|value| value * value).sum()
+}
+
+pub(super) fn cosine_with_norms(
+    left: &[f32],
+    right: &[f32],
+    left_norm: f32,
+    right_norm: f32,
+) -> f32 {
+    let dot: f32 = left.iter().zip(right).map(|(a, b)| a * b).sum();
     if left_norm == 0.0 || right_norm == 0.0 {
         0.0
     } else {

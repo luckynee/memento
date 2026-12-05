@@ -123,6 +123,7 @@
                 for (cached, loaded) in cached.iter().zip(loaded) {
                     assert_eq!(cached.segment, loaded.segment);
                     assert_eq!(cached.vector, loaded.vector);
+                    assert_eq!(cached.vector_norm.to_bits(), vector_norm(&cached.vector).to_bits());
                     assert_eq!(cached.source_role, loaded.source_role);
                     assert_eq!(cached.provenance, loaded.provenance);
                     assert_eq!(cached.vector_model, loaded.vector_model);
@@ -132,6 +133,22 @@
             .await
             .unwrap();
         assert_cached_search_matches_reload(store, &[ScopeFilter::default()]).await;
+    }
+
+    async fn assert_cached_norms_are_consistent(store: &SqliteStore) {
+        store
+            .run(|connection| {
+                connection.ensure_dense_cache()?;
+                for cached in connection.dense_cache.as_ref().unwrap() {
+                    assert_eq!(
+                        cached.vector_norm.to_bits(),
+                        vector_norm(&cached.vector).to_bits()
+                    );
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -185,10 +202,12 @@
             .upsert_segments(&[first.clone(), second.clone(), other.clone()])
             .await
             .unwrap();
+        assert_cached_norms_are_consistent(&store).await;
         assert_dense_cache_matches_reload(&store).await;
         let mut updated = first.clone();
         updated.text = "beta replacement".into();
         store.upsert_segments(&[updated]).await.unwrap();
+        assert_cached_norms_are_consistent(&store).await;
         assert_dense_cache_matches_reload(&store).await;
         store
             .delete_stale_chunks("h", "parent", "one", 1)
@@ -211,6 +230,7 @@
             .ingest_segments(&[first], &HashMap::new(), &lineage, 0.95, 0.8)
             .await
             .unwrap();
+        assert_cached_norms_are_consistent(&store).await;
         assert_dense_cache_matches_reload(&store).await;
         store.mark_recalled(&[second.id]).await.unwrap();
         assert_dense_cache_matches_reload(&store).await;
@@ -409,6 +429,7 @@
             paths: vec![],
         };
         store.upsert_segments(&[segment]).await.unwrap();
+        assert_cached_norms_are_consistent(&store).await;
         store
             .run(|connection| {
                 connection.execute("UPDATE segments SET vector_model='legacy'", [])?;
@@ -417,10 +438,12 @@
             .await
             .unwrap();
         assert_eq!(store.reembed_batch(1).await.unwrap(), 1);
+        assert_cached_norms_are_consistent(&store).await;
         store
             .run(|connection| {
                 let cache = connection.dense_cache.as_ref().unwrap();
                 assert_eq!(cache[0].vector_model, FakeEmbedder.model_id());
+                assert_eq!(cache[0].vector_norm.to_bits(), vector_norm(&cache[0].vector).to_bits());
                 connection.execute("UPDATE segments SET vector_model='legacy'", [])?;
                 connection.ensure_dense_cache()?;
                 Ok(())
@@ -442,4 +465,35 @@
         assert_cached_search_matches_reload(&store, &[ScopeFilter::default()]).await;
         drop(external);
         drop(store);
+    }
+
+    #[tokio::test]
+    async fn cached_norm_scoring_matches_cosine_bit_for_bit() {
+        let mut vectors = vec![vec![0.0; 384]];
+        for seed in 0..64_u32 {
+            let text = format!("fake embedding vector {seed}");
+            vectors.push(
+                FakeEmbedder
+                    .embed_documents(vec![text])
+                    .await
+                    .unwrap()
+                    .remove(0),
+            );
+            vectors.push((0..384).map(|index| {
+                let value = seed.wrapping_mul(31).wrapping_add(index * 17) % 1009;
+                (value as f32 - 504.0) / 1009.0
+            }).collect());
+        }
+        for query in &vectors {
+            let query_norm = vector_norm(query);
+            for candidate in &vectors {
+                let score = cosine_with_norms(
+                    query,
+                    candidate,
+                    query_norm,
+                    vector_norm(candidate),
+                );
+                assert_eq!(score.to_bits(), cosine(query, candidate).to_bits());
+            }
+        }
     }

@@ -21,6 +21,7 @@ impl SqliteStore {
                     write_segment(&transaction, segment, &vector, None, &model_id)?;
                     patched.push(StoredSegment {
                         segment: segment.clone(),
+                        vector_norm: vector_norm(&vector),
                         vector,
                         source_role: None,
                         provenance: None,
@@ -138,6 +139,7 @@ impl SqliteStore {
                             )?;
                             let stored = StoredSegment {
                                 segment: segment.clone(),
+                                vector_norm: vector_norm(&vector),
                                 vector: vector.clone(),
                                 source_role: Some(role_name(role).to_owned()),
                                 provenance: Some(segment.tool.clone().unwrap_or_default()),
@@ -148,6 +150,7 @@ impl SqliteStore {
                                 candidates.push(StoredSegment {
                                     segment: stored.segment.clone(),
                                     vector: stored.vector.clone(),
+                                    vector_norm: stored.vector_norm,
                                     source_role: stored.source_role.clone(),
                                     provenance: stored.provenance.clone(),
                                     vector_model: stored.vector_model.clone(),

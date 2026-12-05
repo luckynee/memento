@@ -109,14 +109,35 @@ impl SqliteStore {
         self.run(move |connection| {
             connection.ensure_dense_cache()?;
             let candidates = connection.dense_cache.as_deref().unwrap_or_default();
-            let candidates: Vec<_> = candidates.iter().filter(|candidate| matches_filter(&candidate.segment, &filter)).collect();
-            let mut dense: Vec<_> = candidates.iter().filter(|candidate| candidate.vector_model == model_id).map(|candidate| (*candidate, cosine(&vector, &candidate.vector))).collect();
-            dense.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.segment.id.cmp(&b.0.segment.id)));
+            let query_norm = vector_norm(&vector);
+            let mut dense = Vec::new();
+            for candidate in candidates {
+                if matches_filter(&candidate.segment, &filter)
+                    && candidate.vector_model == model_id
+                {
+                    dense.push((
+                        candidate,
+                        cosine_with_norms(
+                            &vector,
+                            &candidate.vector,
+                            query_norm,
+                            candidate.vector_norm,
+                        ),
+                    ));
+                }
+            }
+            let comparator = |a: &(&StoredSegment, f32), b: &(&StoredSegment, f32)| {
+                b.1.total_cmp(&a.1).then(a.0.segment.id.cmp(&b.0.segment.id))
+            };
+            if dense.len() > 50 {
+                dense.select_nth_unstable_by(49, comparator);
+                dense.truncate(50);
+            }
+            dense.sort_by(comparator);
             let mut scores = HashMap::<Uuid, (Segment, f32)>::new();
-            for (rank, (candidate, _)) in dense.into_iter().take(50).enumerate() {
+            for (rank, (candidate, _)) in dense.into_iter().enumerate() {
                 scores.insert(candidate.segment.id, (candidate.segment.clone(), 1.0 / (rank + 2) as f32));
             }
-            let candidates_by_id: HashMap<_, _> = candidates.iter().map(|candidate| (candidate.segment.id, &candidate.segment)).collect();
             if !lexical_query.is_empty() {
                 let (condition, mut values) = sql_filter(&filter)?;
                 values.insert(0, Value::Text(lexical_query));
@@ -128,7 +149,15 @@ impl SqliteStore {
                     if let Some((_, score)) = scores.get_mut(&id) {
                         *score += 1.0 / (rank + 2) as f32;
                     } else {
-                        let segment = (*candidates_by_id.get(&id).context("missing lexical segment")?).clone();
+                        let candidate_index = candidates
+                            .binary_search_by_key(&id, |candidate| candidate.segment.id)
+                            .map_err(|_| anyhow!("missing lexical segment"))?;
+                        let candidate = &candidates[candidate_index];
+                        ensure!(
+                            matches_filter(&candidate.segment, &filter),
+                            "missing lexical segment"
+                        );
+                        let segment = candidate.segment.clone();
                         scores.insert(id, (segment, 1.0 / (rank + 2) as f32));
                     }
                 }
