@@ -115,7 +115,7 @@
 
     async fn assert_dense_cache_matches_reload(store: &SqliteStore) {
         store
-            .run(|connection| {
+            .run(move |connection| {
                 connection.ensure_dense_cache()?;
                 let cached = connection.dense_cache.as_ref().unwrap();
                 let loaded = load_segments(&connection.connection, &ScopeFilter::default())?;
@@ -137,7 +137,7 @@
 
     async fn assert_cached_norms_are_consistent(store: &SqliteStore) {
         store
-            .run(|connection| {
+            .run(move |connection| {
                 connection.ensure_dense_cache()?;
                 for cached in connection.dense_cache.as_ref().unwrap() {
                     assert_eq!(
@@ -320,9 +320,28 @@
             paths: vec![],
         };
         store.upsert_segments(std::slice::from_ref(&segment)).await.unwrap();
+        let cached_segment = segment.clone();
         store
-            .run(|connection| {
+            .run(move |connection| {
                 assert!(connection.dense_cache.is_none());
+                let generation = connection.cache_generation;
+                connection.invalidate_dense_cache();
+                assert_eq!(connection.cache_generation, generation + 1);
+                connection.upsert_dense_cache(StoredSegment {
+                    segment: cached_segment,
+                    vector: vec![0.0; 384],
+                    vector_norm: 0.0,
+                    source_role: None,
+                    provenance: None,
+                    vector_model: FakeEmbedder.model_id().to_owned(),
+                });
+                assert_eq!(connection.cache_generation, generation + 2);
+                connection.remove_dense_cache(segment.id);
+                assert_eq!(connection.cache_generation, generation + 3);
+                connection.mark_dense_cache_recalled(segment.id);
+                assert_eq!(connection.cache_generation, generation + 4);
+                connection.remove_stale_dense_cache_chunks("h", "s", "source", 0);
+                assert_eq!(connection.cache_generation, generation + 5);
                 Ok(())
             })
             .await
@@ -348,6 +367,184 @@
         store
             .run(|connection| {
                 assert!(connection.dense_cache.is_none());
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn hybrid_search_retries_fts_after_cache_changes_between_phases() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let segment = |source: &str, text: &str| Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, source.as_bytes()),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind: Kind::FileRef,
+            text: text.into(),
+            source_id: source.into(),
+            chunk_index: 0,
+            ts: "2026-01-01T00:00:00Z".parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        };
+        let original = segment("original", "shared interleaving token");
+        store.upsert_segments(std::slice::from_ref(&original)).await.unwrap();
+        let filter = ScopeFilter::default();
+        let lexical_query = fts_query("shared interleaving token");
+        let lexical = store
+            .run({
+                let filter = filter.clone();
+                let lexical_query = lexical_query.clone();
+                move |connection| connection.lexical_candidates(&lexical_query, &filter)
+            })
+            .await
+            .unwrap();
+        let generation = lexical.0;
+        let stale_ids = lexical.1.clone();
+        let inserted = segment("inserted", "shared interleaving token");
+        let inserted_id = inserted.id;
+        store
+            .run(move |connection| {
+                connection.execute("DELETE FROM segments WHERE id=?1", [original.id.to_string()])?;
+                connection.remove_dense_cache(original.id);
+                let vector = vec![1.0; 384];
+                write_segment(
+                    connection,
+                    &inserted,
+                    &vector,
+                    None,
+                    FakeEmbedder.model_id(),
+                )?;
+                connection.upsert_dense_cache(StoredSegment {
+                    segment: inserted,
+                    vector_norm: vector_norm(&vector),
+                    vector,
+                    source_role: None,
+                    provenance: None,
+                    vector_model: FakeEmbedder.model_id().to_owned(),
+                });
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let vector = FakeEmbedder
+            .embed_query("shared interleaving token".into())
+            .await
+            .unwrap();
+        let actual = store
+            .run({
+                let filter = filter.clone();
+                let model_id = store.model_id().to_owned();
+                let lexical_query = lexical_query.clone();
+                let vector = vector.clone();
+                move |connection| {
+                    connection.score_candidates(
+                        &vector,
+                        &filter,
+                        &model_id,
+                        &lexical_query,
+                        (generation, stale_ids),
+                        50,
+                    )
+                }
+            })
+            .await
+            .unwrap();
+        let expected = store
+            .run({
+                let filter = filter.clone();
+                let model_id = store.model_id().to_owned();
+                let lexical_query = lexical_query.clone();
+                let vector = vector.clone();
+                move |connection| {
+                    let lexical = connection.lexical_candidates(&lexical_query, &filter)?;
+                    connection.score_candidates(
+                        &vector,
+                        &filter,
+                        &model_id,
+                        &lexical_query,
+                        lexical,
+                        50,
+                    )
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(actual, expected);
+        assert!(actual.iter().any(|(candidate, _)| candidate.id == inserted_id));
+        let unchanged = store
+            .run({
+                let filter = filter.clone();
+                let lexical_query = lexical_query.clone();
+                move |connection| {
+                    let lexical = connection.lexical_candidates(&lexical_query, &filter)?;
+                    Ok((lexical.0, connection.cache_generation))
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(unchanged.0, unchanged.1);
+        store
+            .run(|connection| {
+                assert!(connection.cache_generation > 0);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn dense_cache_reload_and_reembed_advance_generation() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let segment = Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, b"generation-reembed"),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind: Kind::FileRef,
+            text: "generation reembed".into(),
+            source_id: "source".into(),
+            chunk_index: 0,
+            ts: "2026-01-01T00:00:00Z".parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        };
+        store.upsert_segments(std::slice::from_ref(&segment)).await.unwrap();
+        let before_reload = store
+            .run(|connection| {
+                let generation = connection.cache_generation;
+                connection.invalidate_dense_cache();
+                connection.ensure_dense_cache()?;
+                assert!(connection.cache_generation > generation);
+                Ok(connection.cache_generation)
+            })
+            .await
+            .unwrap();
+        store
+            .run(|connection| {
+                connection.execute("UPDATE segments SET vector_model='legacy'", [])?;
+                connection.ensure_dense_cache()
+            })
+            .await
+            .unwrap();
+        assert_eq!(store.reembed_batch(1).await.unwrap(), 1);
+        store
+            .run(move |connection| {
+                assert!(connection.cache_generation > before_reload);
                 Ok(())
             })
             .await

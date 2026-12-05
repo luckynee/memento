@@ -31,6 +31,7 @@ pub(super) struct SqliteConnection {
     pub(super) connection: Connection,
     pub(super) dense_cache: Option<Vec<StoredSegment>>,
     pub(super) data_version: i64,
+    pub(super) cache_generation: u64,
 }
 
 impl std::ops::Deref for SqliteConnection {
@@ -50,9 +51,11 @@ impl std::ops::DerefMut for SqliteConnection {
 impl SqliteConnection {
     pub(super) fn invalidate_dense_cache(&mut self) {
         self.dense_cache = None;
+        self.cache_generation = self.cache_generation.wrapping_add(1);
     }
 
     pub(super) fn upsert_dense_cache(&mut self, mut segment: StoredSegment) {
+        self.cache_generation = self.cache_generation.wrapping_add(1);
         let Some(cache) = self.dense_cache.as_mut() else {
             return;
         };
@@ -66,6 +69,7 @@ impl SqliteConnection {
     }
 
     pub(super) fn remove_dense_cache(&mut self, id: Uuid) {
+        self.cache_generation = self.cache_generation.wrapping_add(1);
         let Some(cache) = self.dense_cache.as_mut() else {
             return;
         };
@@ -75,6 +79,7 @@ impl SqliteConnection {
     }
 
     pub(super) fn mark_dense_cache_recalled(&mut self, id: Uuid) {
+        self.cache_generation = self.cache_generation.wrapping_add(1);
         let Some(cache) = self.dense_cache.as_mut() else {
             return;
         };
@@ -90,6 +95,7 @@ impl SqliteConnection {
         source_id: &str,
         count: u32,
     ) {
+        self.cache_generation = self.cache_generation.wrapping_add(1);
         if let Some(cache) = self.dense_cache.as_mut() {
             cache.retain(|entry| {
                 entry.segment.harness != harness
@@ -108,6 +114,7 @@ impl SqliteConnection {
         if self.dense_cache.is_none() || self.data_version != version {
             self.dense_cache = Some(load_segments(&self.connection, &ScopeFilter::default())?);
             self.data_version = version;
+            self.cache_generation = self.cache_generation.wrapping_add(1);
         }
         Ok(())
     }
@@ -166,6 +173,7 @@ impl SqliteStore {
                 connection,
                 dense_cache: None,
                 data_version: 0,
+                cache_generation: 0,
             })),
             embedder,
             path: database_path,
@@ -263,6 +271,7 @@ impl SqliteStore {
             if connection.data_version != data_version {
                 connection.invalidate_dense_cache();
             } else if let Some(cache) = connection.dense_cache.as_mut() {
+                connection.cache_generation = connection.cache_generation.wrapping_add(1);
                 for (id, vector) in &changed {
                     if let Ok(index) =
                         cache.binary_search_by_key(id, |entry| entry.segment.id)
