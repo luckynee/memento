@@ -341,14 +341,15 @@ export function rewriteForSwitch<M extends ConversationMessage, S extends System
             }
         }
     }
-    const addDigest = (messages: M[]): { system: S[]; messages: M[] } => {
+    const addDigest = (messages: M[], forkNotice?: string): { system: S[]; messages: M[] } => {
         const userIndex = messages.findIndex((message) => message.role === "user");
         const digest = { type: "text", text: buildDigestText(snapshot.digest) };
+        const preamble = forkNotice === undefined ? [digest] : [digest, { type: "text", text: forkNotice }];
         if (userIndex < 0) {
-            system.push(digest as S);
+            system.push(...preamble as S[]);
         } else {
             const original = messages[userIndex];
-            messages[userIndex] = opts.cloneMessage(original, [digest, ...original.content]);
+            messages[userIndex] = opts.cloneMessage(original, [...preamble, ...original.content]);
         }
         return { system, messages };
     };
@@ -380,5 +381,20 @@ export function rewriteForSwitch<M extends ConversationMessage, S extends System
             ? opts.cloneMessage(message, content)
             : message;
     });
-    return addDigest(tail.filter((message) => message.role !== "system"));
+    const keptForkNotice = input.messages.slice(start).some((message) => forkNoticeText(message) !== undefined);
+    const droppedForkNotice = keptForkNotice
+        ? undefined
+        : input.messages.slice(0, start).map(forkNoticeText).filter((text): text is string => text !== undefined).at(-1);
+    return addDigest(tail.filter((message) => message.role !== "system"), droppedForkNotice);
+}
+
+export function forkNoticeText(message: ConversationMessage): string | undefined {
+    if (message.role !== "user") {
+        return undefined;
+    }
+    const texts = message.content.flatMap((value) => {
+        const part = record(value);
+        return part?.type === "text" && typeof part.text === "string" ? [part.text] : [];
+    });
+    return texts.some((text) => text.trimStart().startsWith("<fork-notice>")) ? texts.join("") : undefined;
 }

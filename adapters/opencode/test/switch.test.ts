@@ -83,6 +83,47 @@ describe("snapshot rewriting", () => {
         expect(sameModel(a, { ...a, variant: "ignored" } as ModelRef)).toBe(true);
     });
 
+    test("keeps a fork notice that falls before the switch tail right after the digest", () => {
+        const older = "<fork-notice>\nolder\n</fork-notice>";
+        const latest = "<fork-notice>\nlatest\n</fork-notice>";
+        const messages: ConversationMessage[] = [
+            message("old", "user", "old"),
+            message("fork1", "user", older),
+            message("fork2", "user", latest),
+            message("mid", "user", "mid"),
+            message("mid-answer", "assistant", "mid answer"),
+            message("cut", "user", "cut"),
+            message("answer", "assistant", "answer"),
+        ];
+        const input = { system: system(), messages };
+        const snapshot = { cutMessageID: "cut", digest: "digest" };
+        const before = JSON.stringify(input);
+        const result = rewriteForSwitch(input, snapshot, { ...options, tailUserTurns: 1 });
+        expect(result.messages.map((entry) => entry.id)).toEqual(["mid", "mid-answer", "cut", "answer"]);
+        expect(result.messages[0].content).toEqual([
+            { type: "text", text: buildDigestText("digest") },
+            { type: "text", text: latest },
+            ...messages[3].content,
+        ]);
+        expect(JSON.stringify(result).match(/<fork-notice>/g)).toHaveLength(1);
+        expect(JSON.stringify(input)).toBe(before);
+        const grown = rewriteForSwitch({ system: system(), messages: [...messages, message("next", "user", "next")] }, snapshot, { ...options, tailUserTurns: 1 });
+        expect(JSON.stringify(grown.messages.slice(0, 4))).toBe(JSON.stringify(result.messages));
+    });
+
+    test("leaves a fork notice inside the switch tail in place", () => {
+        const notice = "<fork-notice>\ninside\n</fork-notice>";
+        const messages: ConversationMessage[] = [
+            message("old", "user", "old"),
+            message("fork", "user", notice),
+            message("cut", "user", "cut"),
+        ];
+        const result = rewriteForSwitch({ system: system(), messages }, { cutMessageID: "cut", digest: "d" }, { ...options, tailUserTurns: 1 });
+        expect(result.messages.map((entry) => entry.id)).toEqual(["fork", "cut"]);
+        expect(result.messages[0].content).toEqual([{ type: "text", text: buildDigestText("d") }, { type: "text", text: notice }]);
+        expect(JSON.stringify(result).match(/<fork-notice>/g)).toHaveLength(1);
+    });
+
     test("moves the start forward until the tail fits", () => {
         const messages = history();
         const result = rewriteForSwitch({ system: system(), messages }, { cutMessageID: "u4", digest: "d" }, { ...options, tailCharBudget: 12 });
@@ -770,8 +811,10 @@ describe("switch controller", () => {
         const event = { sessionID: "s", model: a, system: system(), messages: [original] };
         const before = JSON.stringify(original);
         await fake.controller.onContext(event);
-        const text = (event.messages[0].content.at(-1) as { text: string }).text;
-        expect(text).toBe("<fork-notice>keep me</fork-notice>");
+        expect(event.messages[0].content).toEqual([
+            { type: "text", text: "<fork-notice>keep me</fork-notice>" },
+            { type: "text", text: "<memento-digest>digest</memento-digest>" },
+        ]);
         expect(JSON.stringify(original)).toBe(before);
         expect(JSON.stringify(original.content)).not.toContain("fork-notice");
         const snapshotEvent = { sessionID: "s", model: a, system: system(), messages: [message("summary", "user", "<memento-digest>digest</memento-digest>")] };
@@ -780,6 +823,29 @@ describe("switch controller", () => {
         expect(JSON.stringify(snapshotEvent.messages)).not.toContain("<fork-notice>keep me</fork-notice><fork-notice>");
         expect(fake.calls()).toBe(0);
         expect(fake.posted).toEqual([]);
+    });
+
+    test("drops a pending fork notice without posting when OpenCode discarded the compaction", async () => {
+        const fake = setup(false, "memento");
+        fake.values.set("memento/switch/s", { origin: a, lastModel: a, snapshots: {}, pendingForkNotice: { text: "<fork-notice>keep me</fork-notice>", description: "Fork notice" } });
+        fake.setContext([{ id: "fork", type: "synthetic", text: "<fork-notice>keep me</fork-notice>", description: "Fork notice" }]);
+        await fake.controller.onPrompt("s");
+        expect(fake.posted).toEqual([]);
+        expect(fake.values.get("memento/switch/s")).not.toHaveProperty("pendingForkNotice");
+    });
+
+    test("does not inject a pending fork notice when the request still carries one", async () => {
+        const fake = setup(false, "memento");
+        fake.values.set("memento/switch/s", { origin: a, lastModel: a, snapshots: {}, pendingForkNotice: { text: "<fork-notice>keep me</fork-notice>", description: "Fork notice" } });
+        const messages = [
+            message("first", "user", "first prompt"),
+            message("fork", "user", "<fork-notice>keep me</fork-notice>"),
+            message("current", "user", "current prompt"),
+        ];
+        const event = { sessionID: "s", model: a, system: system(), messages };
+        await fake.controller.onContext(event);
+        expect(event.messages).toEqual(messages);
+        expect(JSON.stringify(event.messages).match(/<fork-notice>/g)).toHaveLength(1);
     });
 
     test("keeps a pending fork notice after posting fails and continues context injection", async () => {

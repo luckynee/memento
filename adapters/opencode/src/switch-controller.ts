@@ -2,7 +2,7 @@ import { recordActivity, type ActivitySink } from "./activity-log";
 import type { MementoClient } from "./client";
 import type { CompactionTrigger } from "./compaction-trigger";
 import { chooseCompactionPolicy, planCompactionSummary } from "./compaction-policy";
-import { cloneMessage, dedupeCompactionSummary, partSize, rewriteForSwitch, sameModel, type ConversationMessage, type ModelRef, type SwitchSnapshot, type SwitchState, type SystemText } from "./switch";
+import { cloneMessage, dedupeCompactionSummary, forkNoticeText, partSize, rewriteForSwitch, sameModel, type ConversationMessage, type ModelRef, type SwitchSnapshot, type SwitchState, type SystemText } from "./switch";
 
 const SNAPSHOT_CACHE_TTL_MS = 300000;
 
@@ -123,6 +123,16 @@ export function createSwitchController(deps: {
             if (!pendingForkNotice) {
                 return;
             }
+            const { pendingForkNotice: _discarded, ...stateWithoutNotice } = state;
+            const context = await deps.loadContext(sessionID);
+            const noticeStillInContext = context.some((entry) => {
+                const value = entry && typeof entry === "object" ? entry as { type?: unknown; text?: unknown } : undefined;
+                return value?.type === "synthetic" && typeof value.text === "string" && value.text.trimStart().startsWith("<fork-notice>");
+            });
+            if (noticeStillInContext) {
+                await persist(sessionID, stateWithoutNotice);
+                return;
+            }
             try {
                 await deps.postSynthetic({
                     sessionID,
@@ -131,8 +141,7 @@ export function createSwitchController(deps: {
                     delivery: "steer",
                     resume: false,
                 });
-                const { pendingForkNotice: _pendingForkNotice, ...nextState } = state;
-                await persist(sessionID, nextState);
+                await persist(sessionID, stateWithoutNotice);
             } catch (error) {
                 deps.log(`Failed to post fork notice for session ${sessionID}`, error);
             }
@@ -140,16 +149,21 @@ export function createSwitchController(deps: {
     }
 
     function injectPendingForkNotice<M extends ConversationMessage>(messages: M[], text: string): M[] {
-        const targetIndex = messages.findIndex((message) => message.content.some((part) => {
+        if (messages.some((message) => forkNoticeText(message) !== undefined)) {
+            return messages;
+        }
+        const isSummaryPart = (part: unknown) => {
             const value = part && typeof part === "object" ? part as { type?: unknown; text?: unknown } : undefined;
             return value?.type === "text" && typeof value.text === "string" && value.text.includes("<memento-digest");
-        }));
+        };
+        const targetIndex = messages.findIndex((message) => message.content.some(isSummaryPart));
         const index = targetIndex >= 0 ? targetIndex : messages.length > 0 ? 0 : -1;
         if (index < 0) {
             return messages;
         }
         const target = messages[index];
-        const content = [...target.content, { type: "text", text }];
+        const summaryPartIndex = Math.max(0, target.content.findIndex(isSummaryPart));
+        const content = [...target.content.slice(0, summaryPartIndex), { type: "text", text }, ...target.content.slice(summaryPartIndex)];
         const result = [...messages];
         result[index] = cloneMessage(target, content);
         return result;
