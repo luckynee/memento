@@ -31,7 +31,7 @@ pub(super) fn arrange_keyed<T: Copy>(
         let Some(group) = group_of(segment, latest) else {
             continue;
         };
-        let entry = groups.entry(group.clone()).or_insert((false, None));
+        let entry = groups.entry(group).or_insert((false, None));
         if !is_superseded(segment, latest) {
             entry.0 = true;
         } else {
