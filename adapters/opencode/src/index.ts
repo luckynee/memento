@@ -149,6 +149,7 @@ export default Plugin.define({
             storage: ctx.storage,
             flush: ingestor.flush,
             loadContext: loadContextWithFallback,
+            postSynthetic: (input) => ctx.session.synthetic(input),
             harness: options.harness,
             project,
             activity,
@@ -293,6 +294,13 @@ export default Plugin.define({
             await switchController.onCompaction(event);
         });
         const promptRegistration = await ctx.session.hook("prompt", async (event) => {
+            if (await ownsSession(event.sessionID)) {
+                try {
+                    await switchController.onPrompt(event.sessionID);
+                } catch (error) {
+                    log(`Failed to process fork notice prompt for session ${event.sessionID}`, error);
+                }
+            }
             try {
                 if (options.resume && await ownsSession(event.sessionID)) {
                     await resumeController.onPrompt(event.sessionID);

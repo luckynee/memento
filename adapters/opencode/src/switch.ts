@@ -2,7 +2,7 @@ import { MIN_COMPACTION_TAIL_CHAR_BUDGET } from "./options";
 
 export type ModelRef = { providerID: string; id: string };
 export type SwitchSnapshot = { cutMessageID: string | null; digest: string; compacted?: boolean; lastMessageID?: string; lastRequestAt?: number };
-export type SwitchState = { origin?: ModelRef; lastModel?: ModelRef; snapshots: Record<string, SwitchSnapshot> };
+export type SwitchState = { origin?: ModelRef; lastModel?: ModelRef; snapshots: Record<string, SwitchSnapshot>; pendingForkNotice?: { text: string; description: string } };
 export type ConversationMessage = { role: string; content: ReadonlyArray<unknown>; id?: string };
 export type SystemText = { type: "text"; text: string };
 

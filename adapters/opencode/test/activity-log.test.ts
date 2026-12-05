@@ -14,13 +14,13 @@ test("serializes activity records and filters detail fields", async () => {
         const path = join(directory, "state", "activity.jsonl");
         const log = createActivityLog({ path, now: () => 123 });
         log.record({ level: "info", event: "ingest", session: "ses_123", project: "/project", detail: { items: 2, model: "provider/model", reason: "autostart_deferred", prompt: "private" } });
-        log.record({ level: "info", event: "compaction", detail: { mode: "same-model", trigger: "resume" } });
+        log.record({ level: "info", event: "compaction", detail: { mode: "same-model", trigger: "resume", forkNotice: "pending" } });
         log.record({ level: "warn", event: "error", message: "failure" });
         await log.flush();
         const entries = (await readFile(path, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
         expect(entries).toEqual([
             { ts: 123, level: "info", event: "ingest", session: "ses_123", project: "/project", detail: { items: 2, model: "provider/model", reason: "autostart_deferred" } },
-            { ts: 123, level: "info", event: "compaction", detail: { mode: "same-model", trigger: "resume" } },
+            { ts: 123, level: "info", event: "compaction", detail: { mode: "same-model", trigger: "resume", forkNotice: "pending" } },
             { ts: 123, level: "warn", event: "error", message: "failure" },
         ]);
     } finally {

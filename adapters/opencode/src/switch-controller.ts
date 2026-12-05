@@ -16,6 +16,7 @@ export function createSwitchController(deps: {
     storage: Storage;
     flush(sessionID: string): Promise<void>;
     loadContext(sessionID: string): Promise<unknown[]>;
+    postSynthetic(input: { sessionID: string; text: string; description: string; delivery: "steer"; resume: false }): Promise<unknown>;
     harness: string;
     project: string;
     activity?: ActivitySink;
@@ -115,6 +116,45 @@ export function createSwitchController(deps: {
         return addedSize > deps.tailCharBudget;
     }
 
+    function onPrompt(sessionID: string): Promise<void> {
+        return serialize(sessionID, async () => {
+            const state = await load(sessionID);
+            const pendingForkNotice = state.pendingForkNotice;
+            if (!pendingForkNotice) {
+                return;
+            }
+            try {
+                await deps.postSynthetic({
+                    sessionID,
+                    text: pendingForkNotice.text,
+                    description: pendingForkNotice.description,
+                    delivery: "steer",
+                    resume: false,
+                });
+                const { pendingForkNotice: _pendingForkNotice, ...nextState } = state;
+                await persist(sessionID, nextState);
+            } catch (error) {
+                deps.log(`Failed to post fork notice for session ${sessionID}`, error);
+            }
+        });
+    }
+
+    function injectPendingForkNotice<M extends ConversationMessage>(messages: M[], text: string): M[] {
+        const targetIndex = messages.findIndex((message) => message.content.some((part) => {
+            const value = part && typeof part === "object" ? part as { type?: unknown; text?: unknown } : undefined;
+            return value?.type === "text" && typeof value.text === "string" && value.text.includes("<memento-digest");
+        }));
+        const index = targetIndex >= 0 ? targetIndex : messages.length > 0 ? 0 : -1;
+        if (index < 0) {
+            return messages;
+        }
+        const target = messages[index];
+        const content = [...target.content, { type: "text", text }];
+        const result = [...messages];
+        result[index] = cloneMessage(target, content);
+        return result;
+    }
+
     function onCompaction(event: { sessionID: string; model: ModelRef; messages?: ReadonlyArray<ConversationMessage>; result?: { summary: string; metadata?: Record<string, unknown> } }): Promise<void> {
         const resumeRequested = deps.compactionTrigger?.consume(event.sessionID) ?? false;
         return serialize(event.sessionID, async () => {
@@ -146,28 +186,70 @@ export function createSwitchController(deps: {
             const model = { providerID: event.model.providerID, id: event.model.id };
             const modelKey = `${model.providerID}/${model.id}`;
             const messages = event.messages ?? [];
-            const syntheticIDs = new Set(context.flatMap((message) => {
+            const syntheticEntries = context.flatMap((message) => {
                 if (!message || typeof message !== "object" || !("id" in message) || typeof message.id !== "string" || !("type" in message) || message.type !== "synthetic") {
                     return [];
                 }
-                return [message.id];
-            }));
+                return [message as { id: string; description?: unknown }];
+            });
+            const syntheticIDs = new Set(syntheticEntries.map((message) => message.id));
+            const forkNotices = messages.filter((message) => typeof message.id === "string"
+                && syntheticIDs.has(message.id)
+                && message.content.some((part) => {
+                    const value = part && typeof part === "object" ? part as { type?: unknown; text?: unknown } : undefined;
+                    return value?.type === "text" && typeof value.text === "string" && value.text.trimStart().startsWith("<fork-notice>");
+                }));
+            const latestForkNotice = forkNotices.at(-1);
+            const forkNoticeText = latestForkNotice?.content.flatMap((part) => {
+                const value = part && typeof part === "object" ? part as { type?: unknown; text?: unknown } : undefined;
+                return value?.type === "text" && typeof value.text === "string" ? [value.text] : [];
+            }).join("\n");
+            const forkNoticeEntry = latestForkNotice && syntheticEntries.find((entry) => entry.id === latestForkNotice.id);
+            const pendingForkNotice = latestForkNotice && forkNoticeText
+                ? { text: forkNoticeText, description: typeof forkNoticeEntry?.description === "string" ? forkNoticeEntry.description : "Fork notice" }
+                : undefined;
+            let compactedMessages = messages;
+            let forkNoticeDetail: string | undefined;
+            if (pendingForkNotice) {
+                compactedMessages = messages.filter((message) => !forkNotices.includes(message));
+                forkNoticeDetail = "pending";
+            }
             const summary = planCompactionSummary({
                 digest: digest.text,
-                messages,
+                messages: compactedMessages,
                 syntheticIDs,
                 sameModel: policy.sameModel,
                 tailUserTurns: deps.tailUserTurns,
                 tailCharBudget: deps.compactionTailCharBudget,
             });
-            await persist(event.sessionID, {
-                ...state,
-                origin: state.origin ?? previous ?? model,
-                lastModel: model,
-                snapshots: { ...state.snapshots, [modelKey]: { cutMessageID: null, digest: digest.text, compacted: true } },
-            });
+            try {
+                await persist(event.sessionID, {
+                    ...state,
+                    origin: state.origin ?? previous ?? model,
+                    lastModel: model,
+                    snapshots: { ...state.snapshots, [modelKey]: { cutMessageID: null, digest: digest.text, compacted: true } },
+                    ...(pendingForkNotice ? { pendingForkNotice } : {}),
+                });
+            } catch (error) {
+                if (!pendingForkNotice) {
+                    throw error;
+                }
+                deps.log(`Failed to persist fork notice for session ${event.sessionID}`, error);
+                forkNoticeDetail = "kept";
+                const fallbackSummary = planCompactionSummary({
+                    digest: digest.text,
+                    messages,
+                    syntheticIDs,
+                    sameModel: policy.sameModel,
+                    tailUserTurns: deps.tailUserTurns,
+                    tailCharBudget: deps.compactionTailCharBudget,
+                });
+                event.result = { summary: fallbackSummary, metadata: policy.sameModel ? { source: "memento", mode: "same-model", trigger: policy.trigger } : { source: "memento", trigger: policy.trigger } };
+                recordActivity(deps.activity, { level: "info", event: "compaction", session: event.sessionID, project: deps.project, detail: { mode: policy.sameModel ? "same-model" : "switch", trigger: policy.trigger, model: modelKey, chars: fallbackSummary.length, durationMs: Date.now() - started, forkNotice: forkNoticeDetail } });
+                return;
+            }
             event.result = { summary, metadata: policy.sameModel ? { source: "memento", mode: "same-model", trigger: policy.trigger } : { source: "memento", trigger: policy.trigger } };
-            recordActivity(deps.activity, { level: "info", event: "compaction", session: event.sessionID, project: deps.project, detail: { mode: policy.sameModel ? "same-model" : "switch", trigger: policy.trigger, model: modelKey, chars: summary.length, durationMs: Date.now() - started } });
+            recordActivity(deps.activity, { level: "info", event: "compaction", session: event.sessionID, project: deps.project, detail: { mode: policy.sameModel ? "same-model" : "switch", trigger: policy.trigger, model: modelKey, chars: summary.length, durationMs: Date.now() - started, ...(forkNoticeDetail ? { forkNotice: forkNoticeDetail } : {}) } });
         });
     }
 
@@ -175,6 +257,9 @@ export function createSwitchController(deps: {
         return serialize(event.sessionID, async () => {
             event.messages = dedupeCompactionSummary(event.messages);
             let state = await load(event.sessionID);
+            if (state.pendingForkNotice) {
+                event.messages = injectPendingForkNotice(event.messages, state.pendingForkNotice.text);
+            }
             let changed = false;
             if (!state.origin) {
                 const messages = await deps.loadContext(event.sessionID);
@@ -259,5 +344,5 @@ export function createSwitchController(deps: {
         states.delete(sessionID);
     }
 
-    return { onModelSelected, onCompaction, onContext, forget };
+    return { onModelSelected, onCompaction, onContext, onPrompt, forget };
 }

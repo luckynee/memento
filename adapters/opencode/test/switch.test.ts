@@ -406,15 +406,19 @@ describe("switch controller", () => {
         const order: string[] = [];
         const errors: unknown[] = [];
         const activity: ActivityEntry[] = [];
+        const posted: unknown[] = [];
         let context: unknown[] = [];
+        let failPost = false;
+        let failPersist = false;
         let calls = 0;
         let currentTime = 1000;
         const compactionTrigger = createCompactionTrigger(() => currentTime);
         const controller = createSwitchController({
             client: { async digest() { order.push("digest"); calls++; if (failFirst && calls === 1) { throw new Error("offline"); } return { text: `digest-${calls}`, segments: 1 }; } },
-            storage: { async get(key) { return values.get(key); }, async set(key, value) { values.set(key, value); } },
+            storage: { async get(key) { return values.get(key); }, async set(key, value) { if (failPersist) { throw new Error("persist failed"); } values.set(key, value); } },
             async flush() { order.push("flush"); if (failFlush) { throw new Error("flush failed"); } await Promise.resolve(); order.push("flushed"); },
             async loadContext() { return context; },
+            async postSynthetic(input) { posted.push(input); if (failPost) { throw new Error("post failed"); } },
             harness: "opencode", project: "p", digestBudget: 100, compactionMode, tailUserTurns: 3, tailCharBudget: 40000, compactionTailCharBudget: 16000,
             compactionTrigger,
             activity: { record(entry) { activity.push(entry); } },
@@ -422,7 +426,7 @@ describe("switch controller", () => {
             log(_message, error) { errors.push(error); },
         });
         const event = (model: ModelRef) => ({ sessionID: "s", model, system: system(), messages: history() });
-        return { controller, compactionTrigger, values, errors, activity, order, event, calls: () => calls, setContext(messages: unknown[]) { context = messages; }, setTime(value: number) { currentTime = value; } };
+        return { controller, compactionTrigger, values, errors, activity, order, event, calls: () => calls, posted, setContext(messages: unknown[]) { context = messages; }, setTime(value: number) { currentTime = value; }, setFailPost(value: boolean) { failPost = value; }, setFailPersist(value: boolean) { failPersist = value; } };
     }
 
     test("detects a fork's first switch from the most recent assistant model", async () => {
@@ -730,6 +734,100 @@ describe("switch controller", () => {
         }
     });
 
+    test("moves dropped fork notices out of the summary and posts the latest folded copy on prompt", async () => {
+        const fake = setup(false, "memento");
+        const firstNotice = "<fork-notice>\nfirst\n</fork-notice>";
+        const latestNotice = "<fork-notice>\nlatest\n</fork-notice>";
+        fake.setContext([
+            { id: "fork1", type: "synthetic", description: "Old notice" },
+            { id: "fork2", type: "synthetic", description: "Fork notice" },
+            { id: "background", type: "synthetic", description: "Shell result" },
+        ]);
+        const messages = [
+            message("prompt", "user", "continue"),
+            message("fork1", "user", firstNotice),
+            message("background", "user", "background result"),
+            message("fork2", "user", latestNotice),
+        ];
+        const event: { sessionID: string; model: ModelRef; messages: ConversationMessage[]; result?: { summary: string } } = { sessionID: "s", model: a, messages };
+        await fake.controller.onCompaction(event);
+        expect(event.result?.summary).not.toContain("<fork-notice>");
+        expect(fake.values.get("memento/switch/s")).toMatchObject({ pendingForkNotice: { text: latestNotice, description: "Fork notice" } });
+        expect(fake.posted).toEqual([]);
+        expect(fake.activity.at(-1)?.detail?.forkNotice).toBe("pending");
+        await fake.controller.onPrompt("s");
+        expect(fake.posted).toEqual([{ sessionID: "s", text: latestNotice, description: "Fork notice", delivery: "steer", resume: false }]);
+        expect(fake.values.get("memento/switch/s")).not.toHaveProperty("pendingForkNotice");
+        const afterPrompt = { sessionID: "s", model: a, system: system(), messages: [message("summary", "user", "<memento-digest>digest</memento-digest>")] };
+        await fake.controller.onContext(afterPrompt);
+        expect(JSON.stringify(afterPrompt.messages)).not.toContain("<fork-notice>");
+    });
+
+    test("injects a pending fork notice into context without mutating messages, including early returns", async () => {
+        const fake = setup(false, "memento");
+        fake.values.set("memento/switch/s", { origin: a, lastModel: a, snapshots: {}, pendingForkNotice: { text: "<fork-notice>keep me</fork-notice>", description: "Fork notice" } });
+        const original = message("summary", "user", "<memento-digest>digest</memento-digest>");
+        const event = { sessionID: "s", model: a, system: system(), messages: [original] };
+        const before = JSON.stringify(original);
+        await fake.controller.onContext(event);
+        const text = (event.messages[0].content.at(-1) as { text: string }).text;
+        expect(text).toBe("<fork-notice>keep me</fork-notice>");
+        expect(JSON.stringify(original)).toBe(before);
+        expect(JSON.stringify(original.content)).not.toContain("fork-notice");
+        const snapshotEvent = { sessionID: "s", model: a, system: system(), messages: [message("summary", "user", "<memento-digest>digest</memento-digest>")] };
+        await fake.controller.onContext(snapshotEvent);
+        expect(JSON.stringify(snapshotEvent.messages)).toContain("<fork-notice>keep me</fork-notice>");
+        expect(JSON.stringify(snapshotEvent.messages)).not.toContain("<fork-notice>keep me</fork-notice><fork-notice>");
+        expect(fake.calls()).toBe(0);
+        expect(fake.posted).toEqual([]);
+    });
+
+    test("keeps a pending fork notice after posting fails and continues context injection", async () => {
+        const fake = setup(false, "memento");
+        const pendingForkNotice = { text: "<fork-notice>retry</fork-notice>", description: "Fork notice" };
+        fake.values.set("memento/switch/s", { origin: a, lastModel: a, snapshots: {}, pendingForkNotice });
+        fake.setFailPost(true);
+        await fake.controller.onPrompt("s");
+        expect(fake.values.get("memento/switch/s")).toMatchObject({ pendingForkNotice });
+        expect(fake.errors).toHaveLength(1);
+        const context = { sessionID: "s", model: a, system: system(), messages: [message("summary", "assistant", "<memento-digest>digest</memento-digest>")] };
+        await fake.controller.onContext(context);
+        expect(JSON.stringify(context.messages)).toContain(pendingForkNotice.text);
+    });
+
+    test("keeps the fork notice in the summary when its pending state cannot be persisted", async () => {
+        const fake = setup(false, "memento");
+        fake.setContext([{ id: "fork", type: "synthetic", description: "Fork notice" }]);
+        fake.setFailPersist(true);
+        const originalSet = fake.values.set.bind(fake.values);
+        fake.values.set = (key, value) => {
+            if (key === "memento/switch/s") {
+                fake.setFailPersist(false);
+            }
+            return originalSet(key, value);
+        };
+        const notice = "<fork-notice>persist fallback</fork-notice>";
+        const event: { sessionID: string; model: ModelRef; messages: ConversationMessage[]; result?: { summary: string } } = {
+            sessionID: "s", model: a, messages: [message("prompt", "user", "continue"), message("fork", "user", notice)],
+        };
+        await fake.controller.onCompaction(event);
+        expect(event.result?.summary).toContain(notice);
+        expect(fake.activity.at(-1)?.detail?.forkNotice).toBe("kept");
+        expect(fake.errors).toHaveLength(1);
+    });
+
+    test("does not classify unrelated synthetic messages as fork notices", async () => {
+        const fake = setup(false, "memento");
+        fake.setContext([{ id: "background", type: "synthetic", description: "Shell result" }]);
+        const event: { sessionID: string; model: ModelRef; messages: ConversationMessage[]; result?: { summary: string } } = {
+            sessionID: "s", model: a, messages: [message("prompt", "user", "request"), message("background", "user", "<background-result>done</background-result>")],
+        };
+        await fake.controller.onCompaction(event);
+        expect(event.result?.summary).toContain("<background-result>done</background-result>");
+        expect(fake.values.get("memento/switch/s")).not.toHaveProperty("pendingForkNotice");
+        expect(fake.activity.at(-1)?.detail).not.toHaveProperty("forkNotice");
+    });
+
     test("resume markers take precedence over switches and are consumed once per session", async () => {
         const fake = setup(false, "memento");
         fake.setContext([{ type: "assistant", model: a }]);
@@ -911,6 +1009,7 @@ describe("switch controller", () => {
             storage: { async get(key) { return values.get(key); }, async set(key, value) { values.set(key, value); } },
             async flush() { order.push("flush"); if (fail) { throw new Error("failed"); } },
             async loadContext() { return []; },
+            async postSynthetic() {},
             harness: "h", project: "p", digestBudget: 1, tailUserTurns: 1, tailCharBudget: 100, compactionTailCharBudget: 16000,
             log(_message, error) { errors.push(error); },
         });
@@ -942,6 +1041,7 @@ describe("switch controller", () => {
             },
             async flush() {},
             async loadContext() { return []; },
+            async postSynthetic() {},
             harness: "h", project: "p", digestBudget: 1, tailUserTurns: 1, tailCharBudget: 100, compactionTailCharBudget: 16000,
             log() {},
         });
