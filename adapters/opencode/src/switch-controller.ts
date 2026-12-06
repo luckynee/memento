@@ -30,6 +30,7 @@ export function createSwitchController(deps: {
     log(message: string, error?: unknown): void;
 }) {
     const states = new Map<string, SwitchState>();
+    const syntheticIDCache = new Map<string, { cutMessageID: string; ids: ReadonlySet<string> }>();
     const chains = new Map<string, Promise<void>>();
 
     function cache(sessionID: string, state: SwitchState): void {
@@ -40,6 +41,37 @@ export function createSwitchController(deps: {
             if (oldestSession !== undefined) {
                 states.delete(oldestSession);
             }
+        }
+    }
+
+    async function syntheticIDs(sessionID: string, cutMessageID: string): Promise<ReadonlySet<string> | undefined> {
+        const cached = syntheticIDCache.get(sessionID);
+        if (cached?.cutMessageID === cutMessageID) {
+            syntheticIDCache.delete(sessionID);
+            syntheticIDCache.set(sessionID, cached);
+            return cached.ids;
+        }
+        try {
+            const context = await deps.loadContext(sessionID);
+            const ids = new Set(context.flatMap((entry) => {
+                if (!entry || typeof entry !== "object" || !("id" in entry) || typeof entry.id !== "string"
+                    || !("type" in entry) || entry.type !== "synthetic") {
+                    return [];
+                }
+                return [entry.id];
+            }));
+            syntheticIDCache.delete(sessionID);
+            syntheticIDCache.set(sessionID, { cutMessageID, ids });
+            if (syntheticIDCache.size > 64) {
+                const oldestSession = syntheticIDCache.keys().next().value;
+                if (oldestSession !== undefined) {
+                    syntheticIDCache.delete(oldestSession);
+                }
+            }
+            return ids;
+        } catch (error) {
+            deps.log(`Failed to load context for switch rewrite of session ${sessionID}`, error);
+            return undefined;
         }
     }
 
@@ -341,9 +373,13 @@ export function createSwitchController(deps: {
             if (snapshot.compacted) {
                 return;
             }
+            const synthetic = snapshot.cutMessageID === null
+                ? undefined
+                : await syntheticIDs(event.sessionID, snapshot.cutMessageID);
             const rewritten = rewriteForSwitch(event, snapshot, {
                 tailUserTurns: deps.tailUserTurns,
                 tailCharBudget: deps.tailCharBudget,
+                syntheticIDs: synthetic,
                 cloneMessage,
             });
             event.system = rewritten.system;
@@ -356,6 +392,7 @@ export function createSwitchController(deps: {
             await chains.get(sessionID);
         }
         states.delete(sessionID);
+        syntheticIDCache.delete(sessionID);
     }
 
     return { onModelSelected, onCompaction, onContext, onPrompt, forget };

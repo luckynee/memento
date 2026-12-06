@@ -145,6 +145,46 @@ describe("snapshot rewriting", () => {
         expect(sameModel(a, { ...a, variant: "ignored" } as ModelRef)).toBe(true);
     });
 
+    test("counts only real user turns while keeping synthetic results in their following turn", () => {
+        const messages = [
+            message("old", "user", "old request"),
+            message("old-answer", "assistant", "old answer"),
+            message("middle", "user", "middle request"),
+            message("background-middle", "user", "middle background result"),
+            message("middle-answer", "assistant", "middle answer"),
+            message("latest", "user", "proceed"),
+            message("background-latest", "user", "latest background result"),
+            message("cut", "user", "cut"),
+            message("answer", "assistant", "after cut"),
+        ];
+        const input = { system: system(), messages };
+        const snapshot = { cutMessageID: "cut", digest: "digest" };
+        const result = rewriteForSwitch(input, snapshot, {
+            ...options,
+            tailUserTurns: 2,
+            syntheticIDs: new Set(["background-middle", "background-latest"]),
+        });
+        expect(result.messages.map((entry) => entry.id)).toEqual([
+            "middle", "background-middle", "middle-answer", "latest", "background-latest", "cut", "answer",
+        ]);
+        expect(result.messages.find((entry) => entry.id === "latest")?.content).toEqual([
+            ...messages[5].content,
+        ]);
+    });
+
+    test("leaves switch tail selection unchanged when synthetic ids are not supplied", () => {
+        const messages = [
+            message("old", "user", "old"),
+            message("background", "user", "background"),
+            message("latest", "user", "proceed"),
+            message("cut", "user", "cut"),
+        ];
+        const input = { system: system(), messages };
+        const result = rewriteForSwitch(input, { cutMessageID: "cut", digest: "d" }, { ...options, tailUserTurns: 2 });
+        expect(result.messages.map((entry) => entry.id)).toEqual(["background", "latest", "cut"]);
+        expect(JSON.stringify(result)).toBe(JSON.stringify(rewriteForSwitch(input, { cutMessageID: "cut", digest: "d" }, { ...options, tailUserTurns: 2 })));
+    });
+
     test("keeps a fork notice that falls before the switch tail right after the digest", () => {
         const older = "<fork-notice>\nolder\n</fork-notice>";
         const latest = "<fork-notice>\nlatest\n</fork-notice>";
@@ -154,7 +194,7 @@ describe("snapshot rewriting", () => {
             message("fork2", "user", latest),
             message("mid", "user", "mid"),
             message("mid-answer", "assistant", "mid answer"),
-            message("cut", "user", "cut"),
+            message("cut", "assistant", "cut"),
             message("answer", "assistant", "answer"),
         ];
         const input = { system: system(), messages };
@@ -513,14 +553,16 @@ describe("switch controller", () => {
         let context: unknown[] = [];
         let failPost = false;
         let failPersist = false;
+        let failLoadContext = false;
         let calls = 0;
+        let contextLoads = 0;
         let currentTime = 1000;
         const compactionTrigger = createCompactionTrigger(() => currentTime);
         const controller = createSwitchController({
             client: { async digest() { order.push("digest"); calls++; if (failFirst && calls === 1) { throw new Error("offline"); } return { text: `digest-${calls}`, segments: 1 }; } },
             storage: { async get(key) { return values.get(key); }, async set(key, value) { if (failPersist) { throw new Error("persist failed"); } values.set(key, value); } },
             async flush() { order.push("flush"); if (failFlush) { throw new Error("flush failed"); } await Promise.resolve(); order.push("flushed"); },
-            async loadContext() { return context; },
+            async loadContext() { contextLoads++; if (failLoadContext) { throw new Error("context unavailable"); } return context; },
             async postSynthetic(input) { posted.push(input); if (failPost) { throw new Error("post failed"); } },
             harness: "opencode", project: "p", digestBudget: 100, compactionMode, tailUserTurns: 3, tailCharBudget: 40000, compactionTailCharBudget: 16000,
             compactionTrigger,
@@ -529,7 +571,7 @@ describe("switch controller", () => {
             log(_message, error) { errors.push(error); },
         });
         const event = (model: ModelRef) => ({ sessionID: "s", model, system: system(), messages: history() });
-        return { controller, compactionTrigger, values, errors, activity, order, event, calls: () => calls, posted, setContext(messages: unknown[]) { context = messages; }, setTime(value: number) { currentTime = value; }, setFailPost(value: boolean) { failPost = value; }, setFailPersist(value: boolean) { failPersist = value; } };
+        return { controller, compactionTrigger, values, errors, activity, order, event, calls: () => calls, contextLoads: () => contextLoads, posted, setContext(messages: unknown[]) { context = messages; }, setTime(value: number) { currentTime = value; }, setFailPost(value: boolean) { failPost = value; }, setFailPersist(value: boolean) { failPersist = value; }, setFailLoadContext(value: boolean) { failLoadContext = value; } };
     }
 
     test("detects a fork's first switch from the most recent assistant model", async () => {
@@ -550,6 +592,46 @@ describe("switch controller", () => {
         expect(fake.order).toEqual(["flush", "flushed", "digest"]);
         expect(event.messages[0].content[0]).toEqual({ type: "text", text: buildDigestText("digest-1") });
         expect(event.messages.map((entry) => entry.id)).toEqual(history().slice(1).map((entry) => entry.id));
+    });
+
+    test("filters synthetic results when keeping recent switch turns and memoizes ids per cut", async () => {
+        const fake = setup();
+        fake.setContext([{ id: "background", type: "synthetic" }]);
+        const messages = [
+            message("old", "user", "old request"),
+            message("old-answer", "assistant", "old answer"),
+            message("middle", "user", "middle request"),
+            message("middle-answer", "assistant", "middle answer"),
+            message("proceed", "user", "proceed"),
+            message("background", "user", "background result"),
+            message("cut", "user", "cut"),
+            message("after-cut", "assistant", "after cut"),
+        ];
+        const first = { sessionID: "s", model: b, system: system(), messages: [...messages] };
+        await fake.controller.onContext(first);
+        expect(first.messages.map((entry) => entry.id)).toEqual([
+            "old", "old-answer", "middle", "middle-answer", "proceed", "background", "cut", "after-cut",
+        ]);
+        expect(fake.contextLoads()).toBe(1);
+        const second = { sessionID: "s", model: b, system: system(), messages: [...messages] };
+        await fake.controller.onContext(second);
+        expect(fake.contextLoads()).toBe(1);
+    });
+
+    test("falls back to counting all user messages when synthetic context loading fails", async () => {
+        const fake = setup();
+        fake.setFailLoadContext(true);
+        const messages = [
+            message("old", "user", "old request"),
+            message("background", "user", "background result"),
+            message("proceed", "user", "proceed"),
+            message("cut", "user", "cut"),
+            message("after-cut", "assistant", "after cut"),
+        ];
+        const event = { sessionID: "s", model: b, system: system(), messages };
+        await fake.controller.onContext(event);
+        expect(event.messages.map((entry) => entry.id)).toEqual(["old", "background", "proceed", "cut", "after-cut"]);
+        expect(fake.errors).toHaveLength(1);
     });
 
     test("selection uses assistant history instead of the inherited previous model", async () => {

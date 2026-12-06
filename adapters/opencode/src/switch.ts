@@ -352,7 +352,7 @@ export function dedupeCompactionSummary<M extends ConversationMessage>(messages:
 export function rewriteForSwitch<M extends ConversationMessage, S extends SystemText>(
     input: { system: S[]; messages: M[] },
     snapshot: SwitchSnapshot,
-    opts: { tailUserTurns: number; tailCharBudget: number; cloneMessage(original: M, content: ReadonlyArray<unknown>): M },
+    opts: { tailUserTurns: number; tailCharBudget: number; syntheticIDs?: ReadonlySet<string>; cloneMessage(original: M, content: ReadonlyArray<unknown>): M },
 ): { system: S[]; messages: M[] } {
     const system = [...input.system];
     for (const message of input.messages) {
@@ -384,7 +384,7 @@ export function rewriteForSwitch<M extends ConversationMessage, S extends System
     }
     const boundaries: number[] = [];
     for (let index = 0; index < cutIndex; index++) {
-        if (input.messages[index].role === "user") {
+        if (isUserTurn(input.messages[index], opts.syntheticIDs)) {
             boundaries.push(index);
         }
     }
