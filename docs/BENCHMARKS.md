@@ -195,6 +195,12 @@ These measurements describe particular sessions and small experiments, not expec
 - **RRF k (SQLite uses 2, matching the Qdrant 1.20.2 server default):** k = 5: 24/27/0.549, 42/47/0.547, 25/28/0.601; k = 20: 24/27/0.557, 47/48/0.545, 26/27/0.554; k = 60: 24/27/0.534, 46/48/0.539, 26/27/0.551. Larger k mainly helps keyword-style agent queries and pushes some question ranks down (q03 1 -> 5 at k = 60). Not changed, because agents now write full questions and k was selected on the scored questions.
 - **Misses:** q12's target is dense rank 54 and FTS rank 37; q14's 107-character note is outside dense top 500 and at FTS rank 297, so depth or fusion changes do not reach it.
 
+## Task snapshot collapsing
+
+- **Date and environment:** 2026-12-06; throwaway release `mementod` builds (before: HEAD, after: working tree with `RerankConfig::collapse_task_snapshots`) over a backup copy of the developer's live memory; three lineage-scope questions that an agent (gpt-6.2-sol) actually asked after a model switch in the `project-z` session `ses_dbaaa0618ffeB5THJWyfthzB4X`.
+- **Results:** rank of the assistant note that held the approved plan (2026-12-05T18:54Z), before -> after: 30 -> 17, 18 -> 9, 12 -> 9. Before, older task snapshots of the same session held ranks 1-3; after, only the newest snapshot per harness and session keeps its scored position and older ones fall below the returned top 50. Fused scores are unchanged. A task demotion factor was not needed.
+- **Not measured:** `scripts/retrieval-bench.py` could not run. Its baseline database was a symlink into a cleared `/tmp` scratchpad, and none of the tuning, held-out or heldout2 targets exist in the live store or its `.v1`/`.v2`/`.v3-incident` backups (at most 6 of 60 heldout2 targets in `.v1-backup`); the projects were re-imported with new source ids. A durable evaluation corpus is needed before the next ranking change.
+
 ## Real usage audit
 
 - **Date and environment:** 2026-11-26; OpenCode 2.4.1, real sessions, read-only audit of `opencode.db`. The models and provider versions for the individual observations were not recorded in the map.

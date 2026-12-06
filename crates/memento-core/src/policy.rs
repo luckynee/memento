@@ -13,6 +13,7 @@ pub struct RerankConfig {
     pub candidate_pool_size: usize,
     pub one_chunk_per_source: bool,
     pub drop_progress_narration: bool,
+    pub collapse_task_snapshots: bool,
 }
 
 pub const DIGEST_SECTION_SHARES: [usize; 7] = [27, 8, 8, 32, 7, 11, 7];
@@ -29,6 +30,7 @@ impl Default for RerankConfig {
             candidate_pool_size: Self::DEFAULT_CANDIDATE_POOL_SIZE,
             one_chunk_per_source: true,
             drop_progress_narration: true,
+            collapse_task_snapshots: true,
         }
     }
 }
@@ -297,6 +299,7 @@ mod tests {
         );
         assert!(policy.rerank.one_chunk_per_source);
         assert!(policy.rerank.drop_progress_narration);
+        assert!(policy.rerank.collapse_task_snapshots);
         assert_eq!(
             policy.echo.min_token_length,
             EchoPolicy::DEFAULT_MIN_TOKEN_LENGTH

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::segment::Segment;
+use crate::{protocol::Kind, segment::Segment};
 
 pub type LatestKeys = std::collections::HashMap<(String, String), crate::key::KeyLatest>;
 
@@ -91,5 +91,42 @@ pub(super) fn arrange_keyed<T: Copy>(
         }
     }
     arranged.extend(tail);
+    arranged
+}
+
+pub(super) fn arrange_tasks<T: Copy>(ordered: Vec<(T, Segment)>) -> Vec<(T, Segment)> {
+    let mut newest_by_session = HashMap::new();
+    for (index, (_, segment)) in ordered.iter().enumerate() {
+        if segment.kind != Kind::Task {
+            continue;
+        }
+        let key = (segment.harness.clone(), segment.session.clone());
+        let newest = newest_by_session.get(&key).copied().is_none_or(|current| {
+            let current: usize = current;
+            (segment.ts, segment.id) > (ordered[current].1.ts, ordered[current].1.id)
+        });
+        if newest {
+            newest_by_session.insert(key, index);
+        }
+    }
+    if newest_by_session.is_empty() {
+        return ordered;
+    }
+    let mut kept_tasks = HashSet::new();
+    let mut arranged = Vec::with_capacity(ordered.len());
+    let mut older_tasks = Vec::new();
+    for (index, (score, segment)) in ordered.iter().enumerate() {
+        if segment.kind != Kind::Task {
+            arranged.push((*score, segment.clone()));
+            continue;
+        }
+        let key = (segment.harness.clone(), segment.session.clone());
+        if newest_by_session.get(&key) == Some(&index) && kept_tasks.insert(key) {
+            arranged.push((*score, segment.clone()));
+        } else {
+            older_tasks.push((*score, segment.clone()));
+        }
+    }
+    arranged.extend(older_tasks);
     arranged
 }

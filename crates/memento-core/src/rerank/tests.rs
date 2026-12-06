@@ -170,6 +170,83 @@ fn distinct_messages_keep_the_best_chunk_and_fill_k() {
 }
 
 #[test]
+fn only_newest_task_per_harness_and_session_keeps_ranked_position() {
+    let mut old_task = candidate("old-task", 0, 1.0);
+    old_task.segment.kind = Kind::Task;
+    old_task.segment.ts = "2026-01-01T00:00:00Z".parse().unwrap();
+    let mut new_task = candidate("new-task", 1, 0.4);
+    new_task.segment.kind = Kind::Task;
+    new_task.segment.ts = "2026-01-02T00:00:00Z".parse().unwrap();
+    let note = note("note", "approved implementation plan", false, 0.5);
+    let mut separate_session_task = candidate("other-task", 0, 0.3);
+    separate_session_task.segment.kind = Kind::Task;
+    separate_session_task.segment.session = "other".into();
+    let mut separate_harness_task = candidate("other-harness-task", 0, 0.2);
+    separate_harness_task.segment.kind = Kind::Task;
+    separate_harness_task.segment.harness = "other".into();
+
+    let hits = rerank(
+        "approved implementation plan",
+        vec![
+            old_task.clone(),
+            note.clone(),
+            new_task.clone(),
+            separate_session_task.clone(),
+            separate_harness_task.clone(),
+        ],
+        &RerankConfig::default(),
+        6,
+    );
+    assert_eq!(
+        hits.iter().map(|hit| hit.text.as_str()).collect::<Vec<_>>(),
+        [
+            "approved implementation plan",
+            "new-task",
+            "other-task",
+            "other-harness-task",
+            "old-task"
+        ]
+    );
+    let mut reversed = vec![
+        old_task.clone(),
+        note.clone(),
+        new_task.clone(),
+        separate_session_task.clone(),
+        separate_harness_task.clone(),
+    ];
+    reversed.reverse();
+    assert_eq!(
+        hits,
+        rerank(
+            "approved implementation plan",
+            reversed,
+            &RerankConfig::default(),
+            6
+        )
+    );
+
+    let disabled = RerankConfig {
+        collapse_task_snapshots: false,
+        ..RerankConfig::default()
+    };
+    let unchanged = rerank(
+        "approved implementation plan",
+        vec![
+            old_task,
+            note,
+            new_task,
+            separate_session_task,
+            separate_harness_task,
+        ],
+        &disabled,
+        6,
+    );
+    assert!(unchanged.iter().any(|hit| hit.text == "old-task"));
+    assert!(unchanged.iter().any(|hit| hit.text == "new-task"));
+    assert!(unchanged.iter().any(|hit| hit.text == "other-harness-task"));
+}
+
+#[test]
 fn equal_scored_chunks_select_deterministically() {
     let mut later = candidate("message", 0, 1.0);
     later.segment.chunk_index = 1;
