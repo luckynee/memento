@@ -342,6 +342,71 @@ fn shell_tools_include_output_tail_for_both_statuses() {
 }
 
 #[test]
+fn shell_commands_are_truncated_after_file_path_detection() {
+    let command = format!("cat {}\n{}", "x".repeat(600), "y".repeat(200));
+    let expected_command = format!(
+        "{}...[truncated 305 chars]",
+        command
+            .chars()
+            .take(SegmentPolicy::DEFAULT_COMMAND_MAX_CHARS)
+            .collect::<String>()
+    );
+    let outcome = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": command}),
+            Some("result"),
+            true,
+        )],
+        &SegmentPolicy::default(),
+    );
+    assert_eq!(
+        outcome.segments[0].text,
+        format!("{expected_command}\nresult")
+    );
+
+    let short_command = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": "echo short"}),
+            Some("result"),
+            true,
+        )],
+        &SegmentPolicy::default(),
+    );
+    assert_eq!(short_command.segments[0].text, "echo short\nresult");
+
+    let file_path = "src/".to_owned() + &"a".repeat(600) + ".rs";
+    let file_command = format!("cat \"{file_path}\"");
+    let file_paths = vec![file_path];
+    let file_ref = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": file_command}),
+            Some("ignored output"),
+            true,
+        )],
+        &SegmentPolicy::default(),
+    );
+    assert_eq!(file_ref.segments[0].kind, Kind::FileRef);
+    assert_eq!(file_ref.segments[0].paths, file_paths);
+
+    let failed_command = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": "x".repeat(600)}),
+            Some("failure"),
+            false,
+        )],
+        &SegmentPolicy::default(),
+    );
+    assert!(failed_command.segments[0].text.starts_with(&format!(
+        "{}...[truncated 100 chars]\nExit status: failed\nfailure",
+        "x".repeat(SegmentPolicy::DEFAULT_COMMAND_MAX_CHARS)
+    )));
+}
+
+#[test]
 fn completed_commands_reporting_nonzero_exit_use_failure_rendering() {
     let policy = SegmentPolicy {
         failed_output_max_chars: 40,
@@ -518,6 +583,7 @@ fn default_limits_and_subagent_reports() {
         ),
         (2000, 2000)
     );
+    assert_eq!(policy.command_max_chars, 500);
     for name in ["task", "SUBAGENT"] {
         let output = "é".repeat(2001);
         let outcome = run(

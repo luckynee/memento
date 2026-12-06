@@ -328,11 +328,14 @@ fn render_tool(tool: &ToolCall, policy: &SegmentPolicy) -> Option<RenderedItem> 
             };
         }
         let text = if output.is_empty() {
-            command.to_owned()
+            truncate_prefix(command, policy.command_max_chars)
         } else if command.is_empty() {
             output
         } else {
-            format!("{command}\n{output}")
+            format!(
+                "{}\n{output}",
+                truncate_prefix(command, policy.command_max_chars)
+            )
         };
         (Kind::Command, text)
     } else if policy.read_tools.contains(&name) {

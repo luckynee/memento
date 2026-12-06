@@ -250,6 +250,10 @@ mod tests {
             SegmentPolicy::DEFAULT_EDIT_INPUT_MAX_CHARS
         );
         assert_eq!(
+            policy.segment.command_max_chars,
+            SegmentPolicy::DEFAULT_COMMAND_MAX_CHARS
+        );
+        assert_eq!(
             policy.segment.failed_output_max_chars,
             SegmentPolicy::DEFAULT_FAILED_OUTPUT_MAX_CHARS
         );

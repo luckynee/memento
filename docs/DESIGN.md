@@ -40,7 +40,7 @@ OpenCode plugin (TypeScript, adapters/opencode)      memento (Rust workspace)
 
 | Heuristic | Policy field or constant | Default | What it changes | Unit-tested? | Benchmarked? | English-specific? |
 | --- | --- | --- | --- | --- | --- | --- |
-| Segment tool sets, rendering limits and chunks | `segment` (`SegmentPolicy`) | edit 2,000; failed output 1,000; successful output 400; subagent output 2,000; chunks 1,000/150 | What transcript text becomes stored segments and chunk boundaries | Yes | Not benchmarked | Tool names are harness/tool-specific; phrase classification is English-specific |
+| Segment tool sets, rendering limits and chunks | `segment` (`SegmentPolicy`) | edit 2,000; command 500; failed output 1,000; successful output 400; subagent output 2,000; chunks 1,000/150 | What transcript text becomes stored segments and chunk boundaries | Yes | Not benchmarked | Tool names are harness/tool-specific; phrase classification is English-specific |
 | Question request downweight | `rerank.question_request_factor` | 0.6 | RRF contribution of question-like user requests | Yes | Not benchmarked | Yes, question words |
 | Absence-only downweight and omission | `rerank.absence_factor`; absence phrase constants | 0.4; fixed phrase lists | Rank and omit absence-only notes/decisions/constraints | Yes | Not benchmarked | Yes |
 | Recency and identifier scoring | `rerank.recency_weight`, `half_life`, `exact_match_bonus` | 0.15; 24 hours; 0.5 | Candidate order relative to newest candidate and exact identifier/path matches | Yes | Yes, recency/pool ablation recorded in `docs/BENCHMARKS.md` | No |
@@ -155,7 +155,7 @@ Raw transcripts are not indexed. Tool output dominates coding sessions and file 
 | user text | explicit `decision` or `constraint` hint; otherwise, without a hint, a conservative decision/constraint phrase rule; else `user_request` | full text, chunked |
 | assistant text | `kind_hint` if valid (`decision`, `constraint`, `task`), else `assistant_note` | full text, chunked |
 | tool in edit set (`edit`, `write`, `patch`, `apply_patch`, `multiedit`) | `file_change` | `<tool> <paths>` plus rendered body truncated to 2000 chars |
-| tool in shell set (`bash`, `shell`) | `command` | command line plus output tail: last 1000 chars when `ok == false`, last 400 chars when `ok == true` |
+| tool in shell set (`bash`, `shell`) | `command` | command line truncated to 500 chars plus output tail: last 1000 chars when `ok == false`, last 400 chars when `ok == true` |
 | tool in read set (`read`, `grep`, `glob`, `list`, `webfetch`, `websearch`) | `file_ref` | `<tool> <path or pattern>` only, no output |
 | todo tools (`todowrite`) | `task` | rendered todo list |
 | subagent tools (`task`, `subagent`) | `assistant_note` | `<tool>` plus output truncated to 2000 chars (subagent reports are dense summaries); an output that is only OpenCode's background-launch acknowledgement is not stored |

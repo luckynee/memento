@@ -12,6 +12,7 @@ pub struct SegmentPolicy {
     pub todo_tools: HashSet<String>,
     pub subagent_tools: HashSet<String>,
     pub edit_input_max_chars: usize,
+    pub command_max_chars: usize,
     pub failed_output_max_chars: usize,
     pub successful_output_max_chars: usize,
     pub subagent_output_max_chars: usize,
@@ -46,6 +47,7 @@ impl Default for SegmentPolicy {
             todo_tools: tool_set(&["todowrite"]),
             subagent_tools: tool_set(&["task", "subagent"]),
             edit_input_max_chars: Self::DEFAULT_EDIT_INPUT_MAX_CHARS,
+            command_max_chars: Self::DEFAULT_COMMAND_MAX_CHARS,
             failed_output_max_chars: Self::DEFAULT_FAILED_OUTPUT_MAX_CHARS,
             successful_output_max_chars: Self::DEFAULT_SUCCESSFUL_OUTPUT_MAX_CHARS,
             subagent_output_max_chars: Self::DEFAULT_SUBAGENT_OUTPUT_MAX_CHARS,
@@ -57,6 +59,7 @@ impl Default for SegmentPolicy {
 
 impl SegmentPolicy {
     pub const DEFAULT_EDIT_INPUT_MAX_CHARS: usize = 2000;
+    pub const DEFAULT_COMMAND_MAX_CHARS: usize = 500;
     pub const DEFAULT_FAILED_OUTPUT_MAX_CHARS: usize = 1000;
     pub const DEFAULT_SUCCESSFUL_OUTPUT_MAX_CHARS: usize = 400;
     pub const DEFAULT_SUBAGENT_OUTPUT_MAX_CHARS: usize = 2000;
