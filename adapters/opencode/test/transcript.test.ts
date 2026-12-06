@@ -23,6 +23,48 @@ describe("transcript mapping", () => {
         expect(mapMessage({ id: "bad", type: "user", time: { created: NaN }, text: "x" })).toEqual([]);
     });
 
+    test("maps only wrapped subagent reports and caps their text", () => {
+        expect(mapMessage({
+            id: "result",
+            type: "synthetic",
+            time: { created: 1000 },
+            metadata: { source: "subagent", state: "completed" },
+            description: "Research build tech stack",
+            text: '<background-result kind="subagent" sessionID="child" state="completed" description="Research build tech stack">\nFindings\n</background-result>',
+        })).toEqual([{
+            source_id: "result",
+            ts: "1970-01-01T00:00:01.000Z",
+            role: "assistant",
+            text: "Subagent result (Research build tech stack, completed):\nFindings",
+            kind_hint: null,
+            tool: null,
+        }]);
+        expect(mapMessage({
+            id: "empty",
+            type: "synthetic",
+            time: { created: 1000 },
+            metadata: { source: "subagent", state: "completed" },
+            text: '<background-result kind="subagent">\n \n</background-result>',
+        })).toEqual([]);
+        expect(mapMessage({
+            id: "other",
+            type: "synthetic",
+            time: { created: 1000 },
+            metadata: { source: "shell" },
+            text: '<background-result kind="subagent">\nIgnored\n</background-result>',
+        })).toEqual([]);
+        const capped = mapMessage({
+            id: "large",
+            type: "synthetic",
+            time: { created: 1000 },
+            metadata: { source: "subagent", state: "completed" },
+            text: `<background-result kind="subagent">${"x".repeat(9000)}</background-result>`,
+        })[0].text;
+        expect(capped.length).toBeLessThanOrEqual(8000);
+        expect(capped).toContain("...[truncated ");
+        expect(capped.startsWith("Subagent result (completed):\n")).toBe(true);
+    });
+
     test("maps completed and failed tools including files and timestamps", () => {
         const items = mapMessage({
             id: "a", type: "assistant", time: { created: 1000 }, content: [

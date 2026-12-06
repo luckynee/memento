@@ -260,6 +260,16 @@ fn render_tool(tool: &ToolCall, policy: &SegmentPolicy) -> Option<RenderedItem> 
     if policy.ignored_tools.contains(&name) {
         return None;
     }
+    if name == "question" {
+        let text = render_question_answers(&tool.input, tool.output.as_deref()?);
+        return (!text.is_empty()).then_some(RenderedItem {
+            kind: Kind::UserRequest,
+            text,
+            tool: Some(tool.name.clone()),
+            path: None,
+            paths: Vec::new(),
+        });
+    }
     let paths = tool_paths(&name, &tool.input);
     let path = paths.first().cloned();
     let (kind, text) = if policy.edit_tools.contains(&name) {
@@ -353,6 +363,9 @@ fn render_tool(tool: &ToolCall, policy: &SegmentPolicy) -> Option<RenderedItem> 
             .output
             .as_deref()
             .filter(|output| !output.trim().is_empty())?;
+        if is_background_launch_acknowledgement(output) {
+            return None;
+        }
         (
             Kind::AssistantNote,
             format!(
@@ -371,6 +384,60 @@ fn render_tool(tool: &ToolCall, policy: &SegmentPolicy) -> Option<RenderedItem> 
         path,
         paths,
     })
+}
+
+fn render_question_answers(input: &Value, output: &str) -> String {
+    if !output
+        .trim_start()
+        .starts_with("User has answered your questions:")
+    {
+        return String::new();
+    }
+    let Some(questions) = input.get("questions").and_then(Value::as_array) else {
+        return String::new();
+    };
+    let mut rendered = Vec::new();
+    for question in questions {
+        let Some(question_text) = question.get("question").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(answer) = answer_for_question(output, question_text) else {
+            continue;
+        };
+        rendered.push(format!("Q: {}\nA: {}", question_text.trim(), answer));
+    }
+    rendered.join("\n")
+}
+
+fn answer_for_question(output: &str, question: &str) -> Option<String> {
+    let marker = format!("\"{question}\"=");
+    let start = output.find(&marker)? + marker.len();
+    let tail = &output[start..];
+    let end = tail
+        .find("\", \"")
+        .or_else(|| tail.find("\". You can now continue with the user's answers in mind."))
+        .unwrap_or(tail.len());
+    let answer = tail[..end].trim().trim_matches('"').to_owned();
+    (!answer.is_empty()).then_some(answer)
+}
+
+fn is_background_launch_acknowledgement(output: &str) -> bool {
+    let output = output.trim();
+    let Some((session_id, remainder)) = output
+        .strip_prefix("The subagent is working in the background (sessionID: ")
+        .and_then(|value| value.split_once("). "))
+    else {
+        return false;
+    };
+    !session_id.is_empty()
+        && (remainder == "You will be notified when it completes."
+        || (remainder.starts_with("You will receive a <background-result")
+            && remainder.contains(" message when it goes idle, and again after each later round of work.")
+            && remainder.contains("\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.")
+            && remainder.contains("\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.")
+            && remainder.contains("\nWork on non-overlapping tasks, or briefly tell the user what you launched and end your response.")
+            && !remainder.contains("\n<report>")
+            && !remainder.is_empty()))
 }
 
 fn render_edit_body(input: &Value) -> String {

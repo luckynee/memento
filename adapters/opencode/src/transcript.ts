@@ -4,6 +4,9 @@ export type { IngestItem } from "./client";
 
 type RecordValue = Record<string, unknown>;
 
+const MAX_SUBAGENT_REPORT_CHARS = 8000;
+const BACKGROUND_RESULT_PATTERN = /^<background-result\b[^>]*>\s*([\s\S]*?)\s*<\/background-result>\s*$/;
+
 function record(value: unknown): RecordValue | undefined {
     return value !== null && typeof value === "object" && !Array.isArray(value)
         ? value as RecordValue
@@ -42,6 +45,31 @@ export function mapMessage(value: unknown): IngestItem[] {
     const messageTimestamp = timestamp(record(message.time)?.created);
     if (!messageTimestamp) {
         return [];
+    }
+    const metadata = record(message.metadata);
+    if (message.type === "synthetic" && metadata?.source === "subagent") {
+        const text = typeof message.text === "string" ? message.text : "";
+        const report = text.match(BACKGROUND_RESULT_PATTERN)?.[1]?.trim() ?? "";
+        if (!report) {
+            return [];
+        }
+        const description = typeof message.description === "string" ? message.description.trim() : "";
+        const state = typeof metadata.state === "string" ? metadata.state.trim() : "";
+        const label = [description, state].filter(Boolean).join(", ");
+        const prefix = `Subagent result${label ? ` (${label})` : ""}:\n`;
+        const marker = `...[truncated ${report.length - MAX_SUBAGENT_REPORT_CHARS} chars]`;
+        const available = Math.max(0, MAX_SUBAGENT_REPORT_CHARS - prefix.length - marker.length);
+        const capped = report.length + prefix.length > MAX_SUBAGENT_REPORT_CHARS
+            ? `${report.slice(0, available)}${marker}`
+            : report;
+        return [{
+            source_id: message.id,
+            ts: messageTimestamp,
+            role: "assistant",
+            text: `${prefix}${capped}`,
+            kind_hint: null,
+            tool: null,
+        }];
     }
     if (message.type === "user") {
         if (typeof message.text !== "string" || !message.text.trim()) {

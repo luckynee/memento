@@ -4,9 +4,29 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { frameContinuation } from "../src/commands";
-import plugin, { projectKey } from "../src/index";
+import plugin, { injectedMemoryText, projectKey } from "../src/index";
 import { MEMORY_HINT } from "../src/memory-hint";
 import { RECORD_HINT } from "../src/record-hint";
+import { buildDigestText } from "../src/switch";
+
+test("injection tracking excludes compaction summaries but keeps switch digests", () => {
+    const digestPart = { type: "text", text: buildDigestText("old history") };
+    const summary = { role: "user", id: "summary", content: [digestPart] };
+    const summaryWithForkNotice = {
+        role: "user",
+        id: "summary-fork",
+        content: [digestPart, { type: "text", text: "<fork-notice>Continue from parent</fork-notice>" }],
+    };
+    const switchedUser = {
+        role: "user",
+        id: "switched",
+        content: [digestPart, { type: "text", text: "Current request" }],
+    };
+    expect(injectedMemoryText({ system: [], messages: [summary] })).toBeUndefined();
+    expect(injectedMemoryText({ system: [], messages: [summaryWithForkNotice] })).toBeUndefined();
+    expect(injectedMemoryText({ system: [], messages: [switchedUser] })).toContain("<memento-digest>");
+    expect(injectedMemoryText({ system: [{ type: "text", text: buildDigestText("system digest") }], messages: [] })).toContain("<memento-digest>");
+});
 
 test("uses the canonical project path when available", () => {
     expect(projectKey({ id: "id", canonical: "/checkout" }, "/location")).toBe("/checkout");

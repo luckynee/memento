@@ -549,6 +549,77 @@ fn default_limits_and_subagent_reports() {
 }
 
 #[test]
+fn subagent_launch_acknowledgements_are_dropped() {
+    let acknowledgement = "The subagent is working in the background (sessionID: ses_123). You will be notified when it completes.";
+    let current_acknowledgement = "The subagent is working in the background (sessionID: ses_dbaa98797ffeTEGRRdUB9dp7Yt). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.\nWork on non-overlapping tasks, or briefly tell the user what you launched and end your response.\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.";
+    let outcome = run(
+        vec![
+            tool_item(
+                "task",
+                json!({"description": "Review the implementation"}),
+                Some(acknowledgement),
+                true,
+            ),
+            tool_item(
+                "subagent",
+                json!({"description": "Review the implementation"}),
+                Some(current_acknowledgement),
+                true,
+            ),
+        ],
+        &SegmentPolicy::default(),
+    );
+    assert!(outcome.segments.is_empty());
+    assert_eq!(outcome.skipped, 2);
+    let report = run(
+        vec![tool_item(
+            "task",
+            json!({"description": "Review the implementation"}),
+            Some("The subagent is working in the background, but this is a report."),
+            true,
+        )],
+        &SegmentPolicy::default(),
+    );
+    assert_eq!(report.segments[0].kind, Kind::AssistantNote);
+}
+
+#[test]
+fn question_tools_store_answers_as_user_requests() {
+    let output = "User has answered your questions: \"What should the command be called?\"=\"pz\", \"Where should flows live?\"=\".projectz/ in your repo (Recommended)\". You can now continue with the user's answers in mind.";
+    let outcome = run(
+        vec![tool_item(
+            "question",
+            json!({"questions": [
+                {"question": "What should the command be called?"},
+                {"question": "Where should flows live?"}
+            ]}),
+            Some(output),
+            true,
+        )],
+        &SegmentPolicy::default(),
+    );
+    assert_eq!(outcome.segments.len(), 1);
+    assert_eq!(outcome.segments[0].kind, Kind::UserRequest);
+    assert_eq!(
+        outcome.segments[0].text,
+        "Q: What should the command be called?\nA: pz\nQ: Where should flows live?\nA: .projectz/ in your repo (Recommended)"
+    );
+    for output in [None, Some("Question dismissed"), Some("Question errored")] {
+        let outcome = run(
+            vec![tool_item(
+                "question",
+                json!({"questions": [{"question": "What should the command be called?"}]}),
+                output,
+                false,
+            )],
+            &SegmentPolicy::default(),
+        );
+        assert!(outcome.segments.is_empty());
+        assert_eq!(outcome.skipped, 1);
+    }
+}
+
+#[test]
 fn patch_paths_are_ordered_deduplicated_and_recorded() {
     let patch = "*** Begin Patch\n*** Update File: src/a.rs\n*** Add File: src/b.rs\n*** Move to: src/c.rs\n*** Delete File: src/a.rs\n+++ b/src/d.rs\n*** End Patch";
     for key in ["patch", "patchText", "diff", "input"] {

@@ -67,8 +67,42 @@ function injectContinuation<M extends ConversationMessage, S extends SystemText>
 }
 
 const INJECTED_MEMORY_PATTERN = /<memento-(?:digest|continuation|parent-memory|project-primer)\b/i;
+const MEMENTO_SUMMARY_PATTERN = /^(?:<memento-digest\b|<conversation-checkpoint\b[\s\S]*<memento-digest\b)/;
+const FORK_NOTICE_PATTERN = /^<fork-notice\b/;
 
-export function injectedMemoryText(event: { system: readonly unknown[]; messages: readonly { content: readonly unknown[] }[] }): string | undefined {
+function isMementoCompactionSummary(message: ConversationMessage): boolean {
+    if (message.role !== "user") {
+        return false;
+    }
+    let hasSummary = false;
+    for (const value of message.content) {
+        if (!value || typeof value !== "object" || !("type" in value)) {
+            return false;
+        }
+        const part = value as { type: unknown; text?: unknown };
+        if (part.type === "text" && typeof part.text === "string") {
+            const text = part.text.trim();
+            if (!text) {
+                continue;
+            }
+            if (MEMENTO_SUMMARY_PATTERN.test(text)) {
+                hasSummary = true;
+                continue;
+            }
+            if (FORK_NOTICE_PATTERN.test(text)) {
+                continue;
+            }
+            return false;
+        }
+        if (part.type === "file" || part.type === "image") {
+            return false;
+        }
+        return false;
+    }
+    return hasSummary;
+}
+
+export function injectedMemoryText(event: { system: readonly unknown[]; messages: readonly ConversationMessage[] }): string | undefined {
     const texts: string[] = [];
     const collect = (part: unknown) => {
         if (part && typeof part === "object" && "text" in part && typeof part.text === "string" && INJECTED_MEMORY_PATTERN.test(part.text)) {
@@ -76,13 +110,13 @@ export function injectedMemoryText(event: { system: readonly unknown[]; messages
         }
     };
     event.system.forEach(collect);
-    event.messages.forEach((message) => {
+    event.messages.filter((message) => !isMementoCompactionSummary(message)).forEach((message) => {
         message.content.forEach(collect);
     });
     return texts.length ? texts.join("\n") : undefined;
 }
 
-export function injectedMemoryHash(event: { system: readonly unknown[]; messages: readonly { content: readonly unknown[] }[] }): string | undefined {
+export function injectedMemoryHash(event: { system: readonly unknown[]; messages: readonly ConversationMessage[] }): string | undefined {
     const text = injectedMemoryText(event);
     return text === undefined ? undefined : createHash("sha256").update(text).digest("hex");
 }
