@@ -2,7 +2,7 @@ import { recordActivity, type ActivitySink } from "./activity-log";
 import type { MementoClient } from "./client";
 import type { CompactionTrigger } from "./compaction-trigger";
 import { chooseCompactionPolicy, planCompactionSummary } from "./compaction-policy";
-import { cloneMessage, dedupeCompactionSummary, forkNoticeText, partSize, rewriteForSwitch, sameModel, type ConversationMessage, type ModelRef, type SwitchSnapshot, type SwitchState, type SystemText } from "./switch";
+import { cloneMessage, dedupeCompactionSummary, forkNoticeText, isUserTurn, partSize, rewriteForSwitch, sameModel, type ConversationMessage, type ModelRef, type SwitchSnapshot, type SwitchState, type SystemText } from "./switch";
 
 const SNAPSHOT_CACHE_TTL_MS = 300000;
 
@@ -44,6 +44,25 @@ export function createSwitchController(deps: {
         }
     }
 
+    function extractSyntheticIDs(context: unknown[]): ReadonlySet<string> {
+        return new Set(context.flatMap((entry) => {
+            if (!entry || typeof entry !== "object" || !("id" in entry) || typeof entry.id !== "string"
+                || !("type" in entry) || entry.type !== "synthetic") {
+                return [];
+            }
+            return [entry.id];
+        }));
+    }
+
+    async function loadSyntheticIDs(sessionID: string): Promise<ReadonlySet<string> | undefined> {
+        try {
+            return extractSyntheticIDs(await deps.loadContext(sessionID));
+        } catch (error) {
+            deps.log(`Failed to load context for switch rewrite of session ${sessionID}`, error);
+            return undefined;
+        }
+    }
+
     async function syntheticIDs(sessionID: string, cutMessageID: string): Promise<ReadonlySet<string> | undefined> {
         const cached = syntheticIDCache.get(sessionID);
         if (cached?.cutMessageID === cutMessageID) {
@@ -51,28 +70,19 @@ export function createSwitchController(deps: {
             syntheticIDCache.set(sessionID, cached);
             return cached.ids;
         }
-        try {
-            const context = await deps.loadContext(sessionID);
-            const ids = new Set(context.flatMap((entry) => {
-                if (!entry || typeof entry !== "object" || !("id" in entry) || typeof entry.id !== "string"
-                    || !("type" in entry) || entry.type !== "synthetic") {
-                    return [];
-                }
-                return [entry.id];
-            }));
-            syntheticIDCache.delete(sessionID);
-            syntheticIDCache.set(sessionID, { cutMessageID, ids });
-            if (syntheticIDCache.size > 64) {
-                const oldestSession = syntheticIDCache.keys().next().value;
-                if (oldestSession !== undefined) {
-                    syntheticIDCache.delete(oldestSession);
-                }
-            }
-            return ids;
-        } catch (error) {
-            deps.log(`Failed to load context for switch rewrite of session ${sessionID}`, error);
+        const ids = await loadSyntheticIDs(sessionID);
+        if (ids === undefined) {
             return undefined;
         }
+        syntheticIDCache.delete(sessionID);
+        syntheticIDCache.set(sessionID, { cutMessageID, ids });
+        if (syntheticIDCache.size > 64) {
+            const oldestSession = syntheticIDCache.keys().next().value;
+            if (oldestSession !== undefined) {
+                syntheticIDCache.delete(oldestSession);
+            }
+        }
+        return ids;
     }
 
     async function load(sessionID: string): Promise<SwitchState> {
@@ -346,10 +356,23 @@ export function createSwitchController(deps: {
                     session: event.sessionID,
                     budget: deps.digestBudget,
                 });
+                const contextIDs = await loadSyntheticIDs(event.sessionID);
+                const initialSyntheticIDs = contextIDs ?? new Set<string>();
                 let cutMessageID: string | null = null;
                 for (const message of event.messages) {
-                    if (message.role === "user" && typeof message.id === "string") {
+                    if (isUserTurn(message, initialSyntheticIDs) && typeof message.id === "string") {
                         cutMessageID = message.id;
+                    }
+                }
+                const cutSyntheticIDs = cutMessageID === null ? contextIDs : initialSyntheticIDs;
+                if (cutMessageID !== null && cutSyntheticIDs !== undefined) {
+                    syntheticIDCache.delete(event.sessionID);
+                    syntheticIDCache.set(event.sessionID, { cutMessageID, ids: cutSyntheticIDs });
+                    if (syntheticIDCache.size > 64) {
+                        const oldestSession = syntheticIDCache.keys().next().value;
+                        if (oldestSession !== undefined) {
+                            syntheticIDCache.delete(oldestSession);
+                        }
                     }
                 }
                 snapshot = { cutMessageID, digest: digest.text };

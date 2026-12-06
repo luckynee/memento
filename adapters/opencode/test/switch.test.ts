@@ -134,7 +134,7 @@ describe("snapshot rewriting", () => {
         const snapshot = { cutMessageID: "u4", digest: "digest" };
         const before = JSON.stringify(input);
         const result = rewriteForSwitch(input, snapshot, options);
-        expect(result.system).toEqual([...input.system, { type: "text", text: "system" }]);
+        expect(result.system).toEqual(input.system);
         expect(result.messages[0]).not.toBe(messages[1]);
         expect(result.messages[0].content).toEqual([{ type: "text", text: buildDigestText("digest") }, ...messages[1].content]);
         expect(result.messages.slice(1)).toEqual(messages.slice(2));
@@ -232,7 +232,7 @@ describe("snapshot rewriting", () => {
         expect(result.messages.map((entry) => entry.id)).toEqual(["u3", "a3", "u4", "a4"]);
     });
 
-    test("hoists all system text in order across the cut without changing tail selection", () => {
+    test("hoists only retained system text in order", () => {
         const messages: ConversationMessage[] = [
             { id: "sys1", role: "system", content: [{ type: "text", text: " first \n" }, { type: "image", data: "ignored" }, { type: "text", text: "second" }] },
             message("old", "user", "old"),
@@ -249,18 +249,36 @@ describe("snapshot rewriting", () => {
         const result = rewriteForSwitch(input, snapshot, { ...options, tailUserTurns: 1 });
         expect(result.system).toEqual([
             ...input.system,
-            { type: "text", text: " first \n" },
-            { type: "text", text: "second" },
-            { type: "text", text: "before tail" },
             { type: "text", text: "before cut" },
             { type: "text", text: "after cut" },
             { type: "text", text: "" },
         ]);
         expect(result.messages.map((entry) => entry.id)).toEqual(["tail", "cut", "answer"]);
-        expect(result.messages[0].content).toEqual([{ type: "text", text: buildDigestText("digest") }, ...messages[3].content]);
         expect(result.messages.every((entry) => entry.role !== "system")).toBe(true);
+        expect(result.messages[0].content).toEqual([{ type: "text", text: buildDigestText("digest") }, ...messages[3].content]);
         expect(JSON.stringify(result)).toBe(JSON.stringify(rewriteForSwitch(input, snapshot, { ...options, tailUserTurns: 1 })));
         expect(JSON.stringify(input)).toBe(before);
+    });
+
+    test("hoists all system text when the cut is missing", () => {
+        const messages = [message("notice", "system", "old notice"), message("user", "user", "request")];
+        const input = { system: system(), messages };
+        const result = rewriteForSwitch(input, { cutMessageID: "missing", digest: "d" }, options);
+        expect(result.system).toEqual([...input.system, { type: "text", text: "old notice" }]);
+        expect(result.messages.map((entry) => entry.id)).toEqual(["user"]);
+        expect(result.messages[0].content[0]).toEqual({ type: "text", text: buildDigestText("d") });
+    });
+
+    test("does not retain system messages dropped before the selected tail", () => {
+        const messages: ConversationMessage[] = [
+            message("old", "user", "old"),
+            message("stale", "system", "stale notice"),
+            message("tail", "user", "tail"),
+            message("cut", "user", "cut"),
+        ];
+        const result = rewriteForSwitch({ system: system(), messages }, { cutMessageID: "cut", digest: "d" }, { ...options, tailUserTurns: 1 });
+        expect(result.system).toEqual(system());
+        expect(result.messages.map((entry) => entry.id)).toEqual(["tail", "cut"]);
     });
 
     test("truncates oversized tool results only before the cut without mutating input", () => {
@@ -346,11 +364,7 @@ describe("snapshot rewriting", () => {
             expect(result.messages[1].content).toEqual([{ type: "text", text: buildDigestText("d") }, ...retained[1].content]);
             expect(result.messages.slice(2)).toEqual(retained.slice(2));
             expect(result.messages.every((entry) => entry.role !== "system")).toBe(true);
-            expect(result.system).toEqual([
-                ...input.system,
-                { type: "text", text: "system" },
-                { type: "text", text: "after" },
-            ]);
+            expect(result.system).toEqual([...input.system, { type: "text", text: "system" }, { type: "text", text: "after" }]);
             expect(JSON.stringify(result)).toBe(JSON.stringify(rewriteForSwitch(input, snapshot, options)));
             expect(JSON.stringify(input)).toBe(before);
         }
@@ -360,9 +374,9 @@ describe("snapshot rewriting", () => {
         const messages = [message("sys", "system", "hoisted"), message("cut", "assistant", "answer")];
         const input = { system: system(), messages };
         const before = JSON.stringify(input);
-        for (const cutMessageID of [null, "cut"]) {
+        for (const [cutMessageID, hoisted] of [[null, [{ type: "text", text: "hoisted" }]], ["cut", []]] as const) {
             const result = rewriteForSwitch(input, { cutMessageID, digest: "d" }, options);
-            expect(result.system).toEqual([...input.system, { type: "text", text: "hoisted" }, { type: "text", text: buildDigestText("d") }]);
+            expect(result.system).toEqual([...input.system, ...hoisted, { type: "text", text: buildDigestText("d") }]);
             expect(result.messages).toEqual([messages[1]]);
             expect(result.messages[0]).toBe(messages[1]);
         }
@@ -618,6 +632,27 @@ describe("switch controller", () => {
         expect(fake.contextLoads()).toBe(1);
     });
 
+    test("cuts at the last real user turn instead of a synthetic result", async () => {
+        const fake = setup();
+        fake.setContext([{ type: "assistant", model: a }, { id: "background", type: "synthetic" }]);
+        const event = {
+            sessionID: "s",
+            model: b,
+            system: system(),
+            messages: [
+                message("old", "user", "old request"),
+                message("proceed", "user", "proceed"),
+                message("background", "user", "background result"),
+            ],
+        };
+        await fake.controller.onContext(event);
+        expect(fake.values.get("memento/switch/s")).toEqual({
+            origin: a,
+            lastModel: b,
+            snapshots: { "p/b": { cutMessageID: "proceed", digest: "digest-1", lastMessageID: "background", lastRequestAt: 1000 } },
+        });
+    });
+
     test("falls back to counting all user messages when synthetic context loading fails", async () => {
         const fake = setup();
         fake.setFailLoadContext(true);
@@ -632,6 +667,26 @@ describe("switch controller", () => {
         await fake.controller.onContext(event);
         expect(event.messages.map((entry) => entry.id)).toEqual(["old", "background", "proceed", "cut", "after-cut"]);
         expect(fake.errors).toHaveLength(1);
+    });
+
+    test("falls back to the latest user message as the cut when context loading fails", async () => {
+        const fake = setup();
+        const event = {
+            sessionID: "s",
+            model: b,
+            system: system(),
+            messages: [message("real", "user", "request"), message("synthetic-like", "user", "background")],
+        };
+        fake.setContext([{ type: "assistant", model: a }]);
+        await fake.controller.onContext(fake.event(a));
+        fake.setFailLoadContext(true);
+        await fake.controller.onContext(event);
+        expect(fake.values.get("memento/switch/s")).toEqual({
+            origin: a,
+            lastModel: b,
+            snapshots: { "p/b": { cutMessageID: "synthetic-like", digest: "digest-1", lastMessageID: "synthetic-like", lastRequestAt: 1000 } },
+        });
+        expect(fake.errors.length).toBeGreaterThan(0);
     });
 
     test("selection uses assistant history instead of the inherited previous model", async () => {

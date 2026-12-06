@@ -103,7 +103,7 @@ fn is_excluded_source(
 ) -> bool {
     segment.harness == request.harness
         && segment.session == request.session
-        && excluded_sources.contains(segment.source_id.as_str())
+        && excluded_sources.contains(memento_core::segment::base_source_id(&segment.source_id))
 }
 
 fn segment_session_key(segment: &Segment) -> SessionKey {
@@ -197,6 +197,16 @@ mod tests {
         ));
         assert!(is_excluded_source(
             &segment("h", "s", "source", 1),
+            &request,
+            &excluded_sources
+        ));
+        assert!(is_excluded_source(
+            &segment("h", "s", "source#decision-0", 0),
+            &request,
+            &excluded_sources
+        ));
+        assert!(is_excluded_source(
+            &segment("h", "s", "source#decision-12", 0),
             &request,
             &excluded_sources
         ));

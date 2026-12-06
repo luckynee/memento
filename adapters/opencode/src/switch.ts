@@ -355,17 +355,19 @@ export function rewriteForSwitch<M extends ConversationMessage, S extends System
     opts: { tailUserTurns: number; tailCharBudget: number; syntheticIDs?: ReadonlySet<string>; cloneMessage(original: M, content: ReadonlyArray<unknown>): M },
 ): { system: S[]; messages: M[] } {
     const system = [...input.system];
-    for (const message of input.messages) {
-        if (message.role !== "system") {
-            continue;
-        }
-        for (const value of message.content) {
-            const part = record(value);
-            if (part?.type === "text" && typeof part.text === "string") {
-                system.push({ type: "text", text: part.text } as S);
+    const appendSystemMessages = (messages: ReadonlyArray<M>): void => {
+        for (const message of messages) {
+            if (message.role !== "system") {
+                continue;
+            }
+            for (const value of message.content) {
+                const part = record(value);
+                if (part?.type === "text" && typeof part.text === "string") {
+                    system.push({ type: "text", text: part.text } as S);
+                }
             }
         }
-    }
+    };
     const addDigest = (messages: M[], forkNotice?: string): { system: S[]; messages: M[] } => {
         const userIndex = messages.findIndex((message) => message.role === "user");
         const digest = { type: "text", text: buildDigestText(snapshot.digest) };
@@ -380,6 +382,7 @@ export function rewriteForSwitch<M extends ConversationMessage, S extends System
     };
     const cutIndex = snapshot.cutMessageID === null ? -1 : input.messages.findIndex((message) => message.id === snapshot.cutMessageID);
     if (cutIndex < 0) {
+        appendSystemMessages(input.messages);
         return addDigest(input.messages.filter((message) => message.role !== "system"));
     }
     const boundaries: number[] = [];
@@ -410,6 +413,7 @@ export function rewriteForSwitch<M extends ConversationMessage, S extends System
     const droppedForkNotice = keptForkNotice
         ? undefined
         : input.messages.slice(0, start).map(forkNoticeText).filter((text): text is string => text !== undefined).at(-1);
+    appendSystemMessages(tail);
     return addDigest(tail.filter((message) => message.role !== "system"), droppedForkNotice);
 }
 
