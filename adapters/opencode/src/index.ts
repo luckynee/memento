@@ -206,7 +206,23 @@ export default Plugin.define({
             activity,
             log,
         });
-        const tool = createMemorySearchTool({ client, harness: options.harness, project, noteRecall: ingestor.noteRecall });
+        const currentUserSource = async (sessionID: string) => {
+            const context = await ctx.session.context({ sessionID });
+            for (let index = context.length - 1; index >= 0; index -= 1) {
+                const entry = context[index];
+                if (entry.type === "user" && typeof entry.id === "string" && entry.id.length > 0) {
+                    return entry.id;
+                }
+            }
+            return undefined;
+        };
+        const tool = createMemorySearchTool({
+            client,
+            harness: options.harness,
+            project,
+            noteRecall: ingestor.noteRecall,
+            currentUserSource,
+        });
         const noteTool = createMemoryNoteTool({ client, harness: options.harness, project });
         const command = createContinueCommand({
             client,
@@ -231,7 +247,8 @@ export default Plugin.define({
                     if (!sessionID) {
                         return { content: "memory_search: memento is not enabled for this project." };
                     }
-                    return tool.execute(input, { ...context, sessionID });
+                    const ownership = await ownsSession.lookup(context.sessionID);
+                    return tool.execute(input, { ...context, sessionID }, ownership?.parentID === undefined ? currentUserSource : async () => undefined);
                 },
             });
             editor.add({

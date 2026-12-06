@@ -148,11 +148,12 @@ export type SearchRequest = SessionIdentity & {
     scope?: SearchScope;
     k?: number;
     kinds?: string[];
+    exclude_sources?: string[];
     explain?: boolean;
 };
 export type SearchResponse = { hits: SearchHit[] };
 export const SEARCH_REQUEST_REQUIRED_KEYS = ["harness", "project", "session", "query"] as const;
-export const SEARCH_REQUEST_OPTIONAL_KEYS = ["scope", "k", "kinds", "explain"] as const;
+export const SEARCH_REQUEST_OPTIONAL_KEYS = ["scope", "k", "kinds", "exclude_sources", "explain"] as const;
 export const SEARCH_RESPONSE_REQUIRED_KEYS = ["hits"] as const;
 export const RELEASE_REQUEST_REQUIRED_KEYS = ["harness", "project", "session"] as const;
 export const RELEASE_REQUEST_OPTIONAL_KEYS = ["reason"] as const;

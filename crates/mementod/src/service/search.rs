@@ -50,12 +50,20 @@ pub(crate) async fn search_hits(
         lineage,
         kinds: request.kinds.clone(),
     };
+    let excluded_sources = request
+        .exclude_sources
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
     let candidates = store
         .hybrid_candidates(&request.query, &filter, 100)
         .await
         .map_err(ServiceError::Store)?
         .into_iter()
-        .filter(|(segment, _)| !hidden.contains(&segment_session_key(segment)))
+        .filter(|(segment, _)| {
+            !hidden.contains(&segment_session_key(segment))
+                && !is_excluded_source(segment, request, &excluded_sources)
+        })
         .map(|(segment, fused_score)| Candidate {
             segment,
             fused_score,
@@ -86,6 +94,16 @@ pub(crate) async fn search_with_state(
     lineage: Option<Vec<Ancestor>>,
 ) -> Result<Vec<SearchHit>, ServiceError> {
     search_hits(state.store(), &state.app_state().rerank, request, lineage).await
+}
+
+fn is_excluded_source(
+    segment: &Segment,
+    request: &SearchRequest,
+    excluded_sources: &HashSet<&str>,
+) -> bool {
+    segment.harness == request.harness
+        && segment.session == request.session
+        && excluded_sources.contains(segment.source_id.as_str())
 }
 
 fn segment_session_key(segment: &Segment) -> SessionKey {
@@ -134,6 +152,75 @@ async fn latest_keyed_segments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn segment(harness: &str, session: &str, source_id: &str, chunk_index: u32) -> Segment {
+        Segment {
+            id: uuid::Uuid::nil(),
+            harness: harness.into(),
+            project: "p".into(),
+            session: session.into(),
+            kind: memento_core::protocol::Kind::UserRequest,
+            text: "text".into(),
+            source_id: source_id.into(),
+            chunk_index,
+            ts: chrono::DateTime::UNIX_EPOCH,
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn excluded_source_matches_all_chunks_only_in_requesting_session() {
+        let request = SearchRequest {
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            query: "q".into(),
+            scope: Scope::Global,
+            k: 8,
+            kinds: None,
+            exclude_sources: vec!["source".into()],
+            explain: false,
+        };
+        let excluded_sources = request
+            .exclude_sources
+            .iter()
+            .map(String::as_str)
+            .collect::<HashSet<_>>();
+        assert!(is_excluded_source(
+            &segment("h", "s", "source", 0),
+            &request,
+            &excluded_sources
+        ));
+        assert!(is_excluded_source(
+            &segment("h", "s", "source", 1),
+            &request,
+            &excluded_sources
+        ));
+        assert!(!is_excluded_source(
+            &segment("h", "other", "source", 0),
+            &request,
+            &excluded_sources
+        ));
+        assert!(!is_excluded_source(
+            &segment("other", "s", "source", 0),
+            &request,
+            &excluded_sources
+        ));
+        assert!(!is_excluded_source(
+            &segment("h", "s", "different", 0),
+            &request,
+            &excluded_sources
+        ));
+        assert!(!is_excluded_source(
+            &segment("h", "s", "source", 0),
+            &request,
+            &HashSet::new()
+        ));
+    }
 
     #[test]
     fn segment_session_key_uses_both_identity_fields() {

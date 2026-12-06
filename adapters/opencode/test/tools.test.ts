@@ -33,7 +33,7 @@ describe("memory search", () => {
         });
         await tool.execute({}, context);
         expect(events).toEqual([]);
-        await tool.execute({ query: "q" }, context);
+        await tool.execute({ query: "q" }, context, async () => "user-2");
         expect(events).toEqual(["s", "search", "s"]);
     });
     test("passes the returned search text to the recall note", async () => {
@@ -62,6 +62,39 @@ describe("memory search", () => {
             expect(result.content).toContain(`(scope: ${scope})`);
             expect(calls.at(-1)).toMatchObject({ payload: { scope } });
         }
+    });
+
+    test("passes the current user source exclusion when available", async () => {
+        const calls: unknown[] = [];
+        const contextIDs: string[] = [];
+        const tool = createMemorySearchTool({
+            client: { async search(payload) { calls.push(payload); return { hits: [] }; } },
+            harness: "h",
+            project: "p",
+            currentUserSource: async (sessionID) => {
+                contextIDs.push(sessionID);
+                return "user-2";
+            },
+        });
+        await tool.execute({ query: "q" }, context);
+        expect(calls[0]).toMatchObject({ exclude_sources: ["user-2"] });
+        expect(contextIDs).toEqual(["s"]);
+    });
+
+    test("omits exclusion for subagents and falls back when context loading fails", async () => {
+        const calls: unknown[] = [];
+        const tool = createMemorySearchTool({
+            client: { async search(payload) { calls.push(payload); return { hits: [] }; } },
+            harness: "h",
+            project: "p",
+            currentUserSource: async () => { throw new Error("context unavailable"); },
+        });
+        await tool.execute({ query: "q" }, context);
+        await tool.execute({ query: "q" }, context, async () => undefined);
+        expect(calls).toEqual([
+            { harness: "h", project: "p", session: "s", query: "q", scope: "project" },
+            { harness: "h", project: "p", session: "s", query: "q", scope: "project" },
+        ]);
     });
 
     test("renders harness-qualified hits and supports global scope", async () => {

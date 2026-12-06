@@ -226,6 +226,7 @@ impl Server {
             scope: args.scope.unwrap_or(SearchScope::Project).into(),
             k: args.k.unwrap_or(DEFAULT_SEARCH_LIMIT).min(MAX_SEARCH_LIMIT),
             kinds: None,
+            exclude_sources: Vec::new(),
             explain: false,
         };
         let response: SearchResponse = self

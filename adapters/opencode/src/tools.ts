@@ -13,6 +13,7 @@ export function createMemorySearchTool(deps: {
     harness: string;
     project: string;
     noteRecall?(sessionID: string, recalledText?: string): Promise<void>;
+    currentUserSource?(sessionID: string): Promise<string | undefined>;
 }) {
     return {
         name: "memory_search",
@@ -26,7 +27,11 @@ export function createMemorySearchTool(deps: {
             required: ["query"],
             additionalProperties: false,
         },
-        async execute(input: unknown, context: { sessionID: string; signal: AbortSignal }): Promise<{ content: string }> {
+        async execute(
+            input: unknown,
+            context: { sessionID: string; signal: AbortSignal },
+            currentUserSource: ((sessionID: string) => Promise<string | undefined>) | undefined = deps.currentUserSource,
+        ): Promise<{ content: string }> {
             if (!input || typeof input !== "object" || Array.isArray(input)) {
                 return { content: "memory_search: input must be an object." };
             }
@@ -45,12 +50,22 @@ export function createMemorySearchTool(deps: {
             let recalledText = "";
             await deps.noteRecall?.(context.sessionID);
             try {
+                let excludeSources: string[] = [];
+                try {
+                    const sourceID = await currentUserSource?.(context.sessionID);
+                    if (sourceID) {
+                        excludeSources = [sourceID];
+                    }
+                } catch {
+                    excludeSources = [];
+                }
                 const result = await deps.client.search({
                     harness: deps.harness,
                     project: deps.project,
                     session: context.sessionID,
                     query,
                     scope,
+                    ...(excludeSources.length ? { exclude_sources: excludeSources } : {}),
                 }, context.signal);
                 const hits = result.hits;
                 if (!hits.length) {

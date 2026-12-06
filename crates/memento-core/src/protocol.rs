@@ -275,6 +275,8 @@ pub struct SearchRequest {
     #[serde(default = "default_search_limit")]
     pub k: usize,
     pub kinds: Option<Vec<Kind>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_sources: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub explain: bool,
 }
@@ -434,6 +436,7 @@ mod tests {
         .unwrap();
         assert_eq!(search.scope, Scope::Lineage);
         assert_eq!(search.k, DEFAULT_SEARCH_LIMIT);
+        assert!(search.exclude_sources.is_empty());
         let session: SessionRecord = serde_json::from_value(json!({
             "harness": "h", "project": "p", "session": "s"
         }))

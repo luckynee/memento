@@ -243,6 +243,7 @@ fn apply_search_request(
         scope: search_scope(args),
         k: args.k,
         kinds: (!args.kind.is_empty()).then(|| args.kind.iter().copied().map(Into::into).collect()),
+        exclude_sources: Vec::new(),
         explain: false,
     }))
 }

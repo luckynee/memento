@@ -131,6 +131,89 @@ async fn digest_and_scroll_match_sqlite_after_reopen() {
 }
 
 #[tokio::test]
+async fn search_excludes_all_chunks_of_current_source_and_caps_exclusions() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("exclude.db");
+    let store = Arc::new(
+        Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let app = router(AppState {
+        store: store.clone(),
+        config: Config {
+            bind: listener.local_addr().unwrap(),
+            sqlite_path: path,
+            token: None,
+            cache_dir: None,
+            duplicate_cosine_threshold: 0.95,
+            duplicate_jaccard_threshold: 0.8,
+            stale_secs: 0,
+            stale_sweep_secs: 3600,
+            idle_exit_secs: 0,
+            lock_path: None,
+        },
+        policy: Default::default(),
+        rerank: Default::default(),
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    for (session, text) in [
+        (
+            "requester",
+            "A long unique current prompt with project-z flow visualizer scenario.",
+        ),
+        (
+            "another",
+            "A long unique current prompt with project-z flow visualizer scenario.",
+        ),
+    ] {
+        let body = json!({
+            "harness":"opencode","project":"p","session":session,
+            "items":[{"source_id":"same-source","ts":"2026-01-01T00:00:00Z","role":"user","text":text}]
+        });
+        assert_eq!(
+            request(&address, "POST", "/v1/ingest", None, &body.to_string())
+                .await
+                .0,
+            200
+        );
+    }
+    let base = json!({
+        "harness":"opencode","project":"p","session":"requester",
+        "query":"project-z flow visualizer scenario","scope":"global","k":50
+    });
+    let empty = request(&address, "POST", "/v1/search", None, &base.to_string())
+        .await
+        .1;
+    let mut excluded = base.clone();
+    excluded["exclude_sources"] = json!(["same-source"]);
+    let filtered = request(&address, "POST", "/v1/search", None, &excluded.to_string())
+        .await
+        .1;
+    let original = empty["hits"].as_array().unwrap();
+    let remaining = filtered["hits"].as_array().unwrap();
+    assert!(original.iter().any(|hit| hit["session"] == "requester"));
+    assert!(original.iter().any(|hit| hit["session"] == "another"));
+    assert!(!remaining.iter().any(|hit| hit["session"] == "requester"));
+    assert!(remaining.iter().any(|hit| hit["session"] == "another"));
+    excluded["exclude_sources"] = json!(
+        (0..17)
+            .map(|index| format!("source-{index}"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        request(&address, "POST", "/v1/search", None, &excluded.to_string())
+            .await
+            .0,
+        400
+    );
+    server.abort();
+}
+
+#[tokio::test]
 async fn sqlite_route_workflow() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("routes.db");

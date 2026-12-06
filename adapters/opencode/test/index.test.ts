@@ -39,6 +39,78 @@ test("global project keys resolve missing directories without throwing", () => {
     }
 });
 
+test("memory search excludes only the latest real user message", async () => {
+    const values = new Map<string, unknown>();
+    const hooks = new Map<string, (event: any) => Promise<void>>();
+    const registeredTools: Array<{
+        name: string;
+        execute(input: unknown, context: { sessionID: string; signal: AbortSignal }): Promise<{ content: string }>;
+    }> = [];
+    const originalFetch = globalThis.fetch;
+    const calls: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (url, init) => {
+        if (String(url).endsWith("/v1/search")) {
+            calls.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        }
+        return Response.json({ hits: [] });
+    }) as typeof fetch;
+    const registration = () => ({ async dispose() {} });
+    const ctx = {
+        options: { reconcile: false, recordHint: false },
+        location: { project: { id: "p" }, directory: "/project" },
+        storage: {
+            async get(key: string) { return values.get(key); },
+            async set(key: string, value: unknown) { values.set(key, value); },
+        },
+        session: {
+            async get({ sessionID }: { sessionID: string }) {
+                return { projectID: "p", ...(sessionID === "child" ? { parentID: "root" } : {}) };
+            },
+            async context({ sessionID }: { sessionID: string }) {
+                if (sessionID === "failure") {
+                    throw new Error("context unavailable");
+                }
+                return [
+                    { id: "old-user", type: "user" },
+                    { id: "synthetic", type: "synthetic" },
+                    { id: "latest-user", type: "user" },
+                ];
+            },
+            async hook(name: string, handler: (event: any) => Promise<void>) { hooks.set(name, handler); return registration(); },
+            instructions: { entry: { async put() {} } },
+        },
+        tool: {
+            async transform(callback: (editor: { add(tool: { name: string; execute: (input: unknown, context: { sessionID: string; signal: AbortSignal }) => Promise<{ content: string }> }): void }) => void) {
+                callback({ add(tool) { registeredTools.push(tool); } });
+                return registration();
+            },
+        },
+        command: { async transform() { return registration(); } },
+        event: {
+            async *subscribe(input: { signal: AbortSignal }) {
+                if (!input.signal.aborted) {
+                    await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true }));
+                }
+            },
+        },
+    } as unknown as Plugin.Context;
+    let cleanup: void | (() => void | Promise<void>) = undefined;
+    try {
+        cleanup = await plugin.setup(ctx);
+        const execute = registeredTools.find((tool) => tool.name === "memory_search")?.execute;
+        expect(execute).toBeDefined();
+        await execute!({ query: "q" }, { sessionID: "root", signal: new AbortController().signal });
+        await execute!({ query: "q" }, { sessionID: "child", signal: new AbortController().signal });
+        await execute!({ query: "q" }, { sessionID: "failure", signal: new AbortController().signal });
+        expect(calls[0]).toMatchObject({ exclude_sources: ["latest-user"] });
+        expect(calls[1]).not.toHaveProperty("exclude_sources");
+        expect(calls[2]).not.toHaveProperty("exclude_sources");
+    } finally {
+        await cleanup?.();
+        globalThis.fetch = originalFetch;
+    }
+});
+
 test("context claims inject once, preserve existing continuation, and coexist with switch rewrites", async () => {
     const values = new Map<string, unknown>();
     const instructions = new Map<string, string>();
