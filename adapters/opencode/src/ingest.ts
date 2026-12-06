@@ -401,6 +401,38 @@ export function createIngestor(deps: {
         return serialize(sessionID, () => ingestSession(sessionID));
     }
 
+    function flushWithin(sessionID: string, timeoutMs: number): Promise<"complete" | "timeout"> {
+        const pending = flush(sessionID);
+        if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
+            return pending.then(() => "complete");
+        }
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            const timer = setTimeout(() => {
+                settled = true;
+                void pending.catch((error: unknown) => {
+                    deps.log(`Failed to finish background flush for session ${sessionID}`, error);
+                });
+                resolve("timeout");
+            }, timeoutMs);
+            pending.then(() => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                clearTimeout(timer);
+                resolve("complete");
+            }, (error: unknown) => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                clearTimeout(timer);
+                reject(error);
+            });
+        });
+    }
+
     function handleExecutionSucceeded(sessionID: string): Promise<void> {
         return serialize(sessionID, () => ingestSession(sessionID, false)).catch((error: unknown) => {
             if (!(error instanceof MementoError) || !error.connectionFailure || !error.startup) {
@@ -479,7 +511,7 @@ export function createIngestor(deps: {
         }
     }
 
-    return { handleExecutionSucceeded, flush, idle, forget, markRegistered, ensureRegistered, noteInjection, noteRecall };
+    return { handleExecutionSucceeded, flush, flushWithin, idle, forget, markRegistered, ensureRegistered, noteInjection, noteRecall };
 }
 
 function applyExplicitRecallReferences(

@@ -38,9 +38,10 @@ export function createSubagentMemoryController(deps: {
     harness: string;
     project: string;
     activity?: ActivitySink;
+    flushTimeoutMs: number;
     lookup(sessionID: string): Promise<{ owned: boolean; parentID?: string; agent?: string } | undefined>;
     root(sessionID: string): Promise<string | undefined>;
-    flush(sessionID: string): Promise<void>;
+    flushWithin(sessionID: string, timeoutMs: number): Promise<"complete" | "timeout">;
     client: Pick<MementoClient, "digest">;
     storage: {
         get(key: string): Promise<unknown>;
@@ -60,7 +61,10 @@ export function createSubagentMemoryController(deps: {
         if (!rootID) {
             throw new Error(`Could not resolve root for subagent ${sessionID}`);
         }
-        await deps.flush(rootID);
+        const flushResult = await deps.flushWithin(rootID, deps.flushTimeoutMs);
+        if (flushResult === "timeout") {
+            recordActivity(deps.activity, { level: "info", event: "ingest", session: rootID, project: deps.project, detail: { reason: "flush_timeout", durationMs: deps.flushTimeoutMs } });
+        }
         const digest = await deps.client.digest({
             harness: deps.harness,
             project: deps.project,

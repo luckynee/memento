@@ -25,6 +25,7 @@ function fixture(mode: SubagentMemoryMode = "digest") {
         mode,
         agents: {} as Record<string, SubagentMemoryMode>,
         budget: 456,
+        flushTimeoutMs: 1234,
         harness: "opencode",
         project: "project",
         activity: { record(entry: ActivityEntry) { activity.push(entry); } },
@@ -36,8 +37,9 @@ function fixture(mode: SubagentMemoryMode = "digest") {
             calls.push(`root:${sessionID}`);
             return "root";
         },
-        async flush(sessionID: string) {
+        async flushWithin(sessionID: string, _timeoutMs: number): Promise<"complete" | "timeout"> {
             calls.push(`flush:${sessionID}`);
+            return "complete" as const;
         },
         client: {
             async digest(payload: { harness: string; project: string; session: string; budget: number }) {
@@ -93,6 +95,20 @@ test("flushes root before digest and reuses stored text across requests and cont
         'digest:{"harness":"opencode","project":"project","session":"root","budget":456}',
         "lookup:child",
     ]);
+});
+
+test("uses stored parent digest after flush timeout and records activity", async () => {
+    const { deps, activity, calls } = fixture();
+    deps.flushWithin = async (sessionID: string, _timeoutMs: number): Promise<"complete" | "timeout"> => {
+        calls.push(`flush:${sessionID}`);
+        return "timeout";
+    };
+    const input = event();
+    await createSubagentMemoryController(deps).onContext(input);
+    expect(input.messages[1].content[0]).toEqual({ type: "text", text: frameParentMemory("recorded memory") });
+    expect(activity).toContainEqual({
+        level: "info", event: "ingest", session: "root", project: "project", detail: { reason: "flush_timeout", durationMs: 1234 },
+    });
 });
 
 test("shares one digest fetch for simultaneous requests", async () => {
@@ -193,7 +209,7 @@ test("lookup, root, flush, digest, and storage errors leave the request untouche
         const reject = async (): Promise<never> => { throw new Error(failure); };
         if (failure === "lookup") { deps.lookup = reject; }
         if (failure === "root") { deps.root = reject; }
-        if (failure === "flush") { deps.flush = reject; }
+        if (failure === "flush") { deps.flushWithin = reject; }
         if (failure === "digest") { deps.client.digest = reject; }
         if (failure === "get") { deps.storage.get = reject; }
         if (failure === "set") { deps.storage.set = reject; }

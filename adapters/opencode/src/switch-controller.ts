@@ -14,7 +14,8 @@ type Storage = {
 export function createSwitchController(deps: {
     client: Pick<MementoClient, "digest">;
     storage: Storage;
-    flush(sessionID: string): Promise<void>;
+    flushWithin(sessionID: string, timeoutMs: number): Promise<"complete" | "timeout">;
+    flushTimeoutMs: number;
     loadContext(sessionID: string): Promise<unknown[]>;
     postSynthetic(input: { sessionID: string; text: string; description: string; delivery: "steer"; resume: false }): Promise<unknown>;
     harness: string;
@@ -232,7 +233,10 @@ export function createSwitchController(deps: {
             if (!policy.useMemento) {
                 return;
             }
-            await deps.flush(event.sessionID);
+            const flushResult = await deps.flushWithin(event.sessionID, deps.flushTimeoutMs);
+            if (flushResult === "timeout") {
+                recordActivity(deps.activity, { level: "info", event: "ingest", session: event.sessionID, project: deps.project, detail: { reason: "flush_timeout", durationMs: deps.flushTimeoutMs } });
+            }
             const digest = await deps.client.digest({
                 harness: deps.harness,
                 project: deps.project,
@@ -345,7 +349,10 @@ export function createSwitchController(deps: {
             if (!snapshot || (switched && snapshotIsStale(snapshot, event.messages, now))) {
                 reused = false;
                 try {
-                    await deps.flush(event.sessionID);
+                    const flushResult = await deps.flushWithin(event.sessionID, deps.flushTimeoutMs);
+                    if (flushResult === "timeout") {
+                        recordActivity(deps.activity, { level: "info", event: "ingest", session: event.sessionID, project: deps.project, detail: { reason: "flush_timeout", durationMs: deps.flushTimeoutMs } });
+                    }
                 } catch (error) {
                     deps.log(`Failed to flush session ${event.sessionID} before snapshot`, error);
                     return;

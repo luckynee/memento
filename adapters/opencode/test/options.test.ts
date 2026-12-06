@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DEFAULT_COMPACTION_TAIL_CHAR_BUDGET, MIN_COMPACTION_TAIL_CHAR_BUDGET, resolveOptions } from "../src/options";
+import { DEFAULT_COMPACTION_TAIL_CHAR_BUDGET, DEFAULT_HOOK_FLUSH_TIMEOUT_MS, MIN_COMPACTION_TAIL_CHAR_BUDGET, resolveOptions } from "../src/options";
 test("validates adapter options", () => {
     const defaults = resolveOptions({ tailUserTurns: 0, tailCharBudget: -1, digestBudget: 1.5, enabled: "no", harness: "" });
     expect(defaults).toMatchObject({ tailUserTurns: 3, tailCharBudget: 40000, enabled: true, reconcile: true, harness: "opencode" });
@@ -9,6 +9,7 @@ test("validates adapter options", () => {
     expect(resolveOptions({}).subagentDigestBudget).toBeUndefined();
     expect(resolveOptions({}).compaction).toBe("native");
     expect(resolveOptions({}).activityLog).toBe(true);
+    expect(resolveOptions({}).hookFlushTimeoutMs).toBe(DEFAULT_HOOK_FLUSH_TIMEOUT_MS);
     expect(resolveOptions({ activityLog: false }).activityLog).toBe(false);
     expect(resolveOptions({ activityLog: "/custom/activity.jsonl" }).activityLog).toBe("/custom/activity.jsonl");
     expect(resolveOptions({ activityLog: "" }).activityLog).toBe(true);
@@ -33,6 +34,13 @@ test("validates adapter options", () => {
         expect(resolveOptions({ subagentDigestBudget: value }).subagentDigestBudget).toBeUndefined();
     }
     expect(resolveOptions({ digestBudget: 42, subagentDigestBudget: 43 })).toMatchObject({ digestBudget: 42, subagentDigestBudget: 43 });
+});
+
+test("validates the positive integer hook flush timeout", () => {
+    for (const value of [0, -1, 1.5, "1000", Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(resolveOptions({ hookFlushTimeoutMs: value }).hookFlushTimeoutMs).toBe(DEFAULT_HOOK_FLUSH_TIMEOUT_MS);
+    }
+    expect(resolveOptions({ hookFlushTimeoutMs: 2500 }).hookFlushTimeoutMs).toBe(2500);
 });
 
 test("validates the independent compaction budget", () => {

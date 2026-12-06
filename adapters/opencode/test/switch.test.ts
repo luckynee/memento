@@ -378,7 +378,9 @@ describe("snapshot rewriting", () => {
             const result = rewriteForSwitch(input, { cutMessageID, digest: "d" }, options);
             expect(result.system).toEqual([...input.system, { type: "text", text: buildDigestText("d") }]);
             expect(result.messages).toEqual([...kept]);
-            result.messages.forEach((entry, index) => expect(entry).toBe(kept[index]));
+            result.messages.forEach((entry, index) => {
+                expect(entry).toBe(kept[index]);
+            });
         }
         expect(JSON.stringify(input)).toBe(before);
     });
@@ -575,10 +577,10 @@ describe("switch controller", () => {
         const controller = createSwitchController({
             client: { async digest() { order.push("digest"); calls++; if (failFirst && calls === 1) { throw new Error("offline"); } return { text: `digest-${calls}`, segments: 1 }; } },
             storage: { async get(key) { return values.get(key); }, async set(key, value) { if (failPersist) { throw new Error("persist failed"); } values.set(key, value); } },
-            async flush() { order.push("flush"); if (failFlush) { throw new Error("flush failed"); } await Promise.resolve(); order.push("flushed"); },
+            async flushWithin(_sessionID: string, _timeoutMs: number) { order.push("flush"); if (failFlush) { throw new Error("flush failed"); } await Promise.resolve(); order.push("flushed"); return "complete" as const; },
             async loadContext() { contextLoads++; if (failLoadContext) { throw new Error("context unavailable"); } return context; },
             async postSynthetic(input) { posted.push(input); if (failPost) { throw new Error("post failed"); } },
-            harness: "opencode", project: "p", digestBudget: 100, compactionMode, tailUserTurns: 3, tailCharBudget: 40000, compactionTailCharBudget: 16000,
+            harness: "opencode", project: "p", digestBudget: 100, compactionMode, flushTimeoutMs: 10000, tailUserTurns: 3, tailCharBudget: 40000, compactionTailCharBudget: 16000,
             compactionTrigger,
             activity: { record(entry) { activity.push(entry); } },
             now: () => currentTime,
@@ -1272,10 +1274,10 @@ describe("switch controller", () => {
         const controller = createSwitchController({
             client: { async digest() { order.push("digest"); return { text: "d", segments: 1 }; } },
             storage: { async get(key) { return values.get(key); }, async set(key, value) { values.set(key, value); } },
-            async flush() { order.push("flush"); if (fail) { throw new Error("failed"); } },
+            async flushWithin(_sessionID: string, _timeoutMs: number) { order.push("flush"); if (fail) { throw new Error("failed"); } return "complete" as const; },
             async loadContext() { return []; },
             async postSynthetic() {},
-            harness: "h", project: "p", digestBudget: 1, tailUserTurns: 1, tailCharBudget: 100, compactionTailCharBudget: 16000,
+            harness: "h", project: "p", digestBudget: 1, flushTimeoutMs: 10000, tailUserTurns: 1, tailCharBudget: 100, compactionTailCharBudget: 16000,
             log(_message, error) { errors.push(error); },
         });
         await controller.onContext({ sessionID: "s", model: a, system: system(), messages: history() });
@@ -1294,6 +1296,55 @@ describe("switch controller", () => {
         expect(event.messages[0].content[0]).toEqual({ type: "text", text: buildDigestText("d") });
     });
 
+    test("creates a snapshot from stored memory and records a bounded flush timeout", async () => {
+        const fake = setup();
+        const values = fake.values;
+        const errors = fake.errors;
+        const timed = createSwitchController({
+            client: { async digest() { return { text: "stored digest", segments: 1 }; } },
+            storage: { async get(key) { return values.get(key); }, async set(key, value) { values.set(key, value); } },
+            async flushWithin(_sessionID: string, _timeoutMs: number) { return "timeout" as const; },
+            async loadContext() { return [{ type: "assistant", model: a }]; },
+            async postSynthetic() {},
+            harness: "opencode", project: "p", flushTimeoutMs: 1234, tailUserTurns: 3, tailCharBudget: 40000, compactionTailCharBudget: 16000,
+            activity: { record(entry) { fake.activity.push(entry); } },
+            log(_message, error) { errors.push(error); },
+        });
+        const event = fake.event(b);
+        await timed.onContext(event);
+        expect(event.messages[0].content[0]).toEqual({ type: "text", text: buildDigestText("stored digest") });
+        expect(fake.activity).toContainEqual({
+            level: "info", event: "ingest", session: "s", project: "p", detail: { reason: "flush_timeout", durationMs: 1234 },
+        });
+        const compacted = { sessionID: "s", model: a, messages: history(), result: undefined as { summary: string } | undefined };
+        await timed.onCompaction(compacted);
+        expect(compacted.result?.summary).toBe(buildDigestText("stored digest"));
+        expect(fake.activity.filter((entry) => entry.event === "ingest" && entry.detail?.reason === "flush_timeout")).toHaveLength(2);
+    });
+
+    test("memento compaction continues with stored digest after a bounded flush timeout", async () => {
+        const fake = setup(false, "memento");
+        const timeoutController = createSwitchController({
+            client: { async digest() { return { text: "stored digest", segments: 1 }; } },
+            storage: { async get(key) { return fake.values.get(key); }, async set(key, value) { fake.values.set(key, value); } },
+            async flushWithin(_sessionID: string, _timeoutMs: number) { return "timeout" as const; },
+            async loadContext() { return [{ type: "assistant", model: a }]; },
+            async postSynthetic() {},
+            harness: "opencode", project: "p", flushTimeoutMs: 2000, compactionMode: "memento",
+            tailUserTurns: 3, tailCharBudget: 40000, compactionTailCharBudget: 16000,
+            activity: { record(entry) { fake.activity.push(entry); } },
+            log() {},
+        });
+        const event: { sessionID: string; model: ModelRef; messages: ConversationMessage[]; result?: { summary: string } } = {
+            sessionID: "s", model: a, messages: history(),
+        };
+        await timeoutController.onCompaction(event);
+        expect(event.result?.summary).toContain(buildDigestText("stored digest"));
+        expect(fake.activity).toContainEqual({
+            level: "info", event: "ingest", session: "s", project: "p", detail: { reason: "flush_timeout", durationMs: 2000 },
+        });
+    });
+
     test("evicts least recently used sessions and reloads persisted snapshots", async () => {
         const values = new Map<string, unknown>();
         const reads: string[] = [];
@@ -1304,10 +1355,10 @@ describe("switch controller", () => {
                 async get(key) { reads.push(key); return values.get(key); },
                 async set(key, value) { values.set(key, value); },
             },
-            async flush() {},
+            async flushWithin(_sessionID: string, _timeoutMs: number) { return "complete" as const; },
             async loadContext() { return []; },
             async postSynthetic() {},
-            harness: "h", project: "p", digestBudget: 1, tailUserTurns: 1, tailCharBudget: 100, compactionTailCharBudget: 16000,
+            harness: "h", project: "p", digestBudget: 1, flushTimeoutMs: 10000, tailUserTurns: 1, tailCharBudget: 100, compactionTailCharBudget: 16000,
             log() {},
         });
         const event = (sessionID: string, model: ModelRef) => ({ sessionID, model, system: system(), messages: history() });

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type { ActivityEntry } from "../src/activity-log";
 import { MementoClient, MementoError } from "../src/client";
 import { createIngestor } from "../src/ingest";
@@ -6,6 +6,13 @@ import type { IngestItem } from "../src/transcript";
 
 const user = (id: string) => ({ id, type: "user", time: { created: 0 }, text: id });
 const assistant = (id: string, text: string) => ({ id, type: "assistant", time: { created: 0 }, content: [{ type: "text", text }] });
+const originalSetTimeout = globalThis.setTimeout;
+const originalClearTimeout = globalThis.clearTimeout;
+
+afterEach(() => {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+});
 
 function setup(loadSession?: (sessionID: string) => Promise<{ fork?: { sessionID: string }; time: { created: number | Date | string } }>) {
     const values = new Map<string, unknown>();
@@ -624,6 +631,88 @@ describe("incremental ingestion", () => {
         release!();
         await Promise.all([first, second]);
         expect(order).toEqual(["start-1", "end-1", "start-2", "end-2"]);
+    });
+
+    test("flushWithin reports completion and timeout without cancelling serialized ingest", async () => {
+        const fast = setup();
+        fast.contexts.set("fast", [user("a")]);
+        expect(await fast.ingestor.flushWithin("fast", 1000)).toBe("complete");
+
+        const values = new Map<string, unknown>();
+        let release!: () => void;
+        let started!: () => void;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        const begin = new Promise<void>((resolve) => { started = resolve; });
+        const ingestor = createIngestor({
+            client: {
+                async claimContinuation() { return { claimed: false }; },
+                async putSession() {},
+                async ingest() { started(); await gate; return { segments: 1, skipped: 0 }; },
+            },
+            storage: { async get(key) { return values.get(key); }, async set(key, value) { values.set(key, value); } },
+            async loadContext() { return [user("a")]; },
+            async putInstruction() {},
+            harness: "h", project: "p", log() {},
+        });
+        expect(await ingestor.flushWithin("slow", 1)).toBe("timeout");
+        await begin;
+        let idleFinished = false;
+        const idle = ingestor.idle().then(() => { idleFinished = true; });
+        await Promise.resolve();
+        expect(idleFinished).toBe(false);
+        release();
+        await idle;
+        expect(idleFinished).toBe(true);
+        expect(values.get("memento/ingest/slow")).toBe("a");
+    });
+
+    test("flushWithin propagates a rejection that wins before the timeout", async () => {
+        const fake = setup();
+        fake.contexts.set("s", [user("a")]);
+        fake.setFail(true);
+        await expect(fake.ingestor.flushWithin("s", 1000)).rejects.toThrow("ingest failed");
+    });
+
+    test("flushWithin logs a late rejection after its timeout", async () => {
+        const logs: unknown[] = [];
+        let rejectIngest!: (error: Error) => void;
+        let started!: () => void;
+        const begin = new Promise<void>((resolve) => { started = resolve; });
+        const values = new Map<string, unknown>();
+        const ingestor = createIngestor({
+            client: {
+                async claimContinuation() { return { claimed: false }; },
+                async putSession() {},
+                ingest() {
+                    started();
+                    return new Promise<never>((_resolve, reject) => { rejectIngest = reject; });
+                },
+            },
+            storage: { async get(key) { return values.get(key); }, async set(key, value) { values.set(key, value); } },
+            async loadContext() { return [user("a")]; },
+            async putInstruction() {},
+            harness: "h", project: "p",
+            log(message, error) { logs.push([message, error]); },
+        });
+        expect(await ingestor.flushWithin("s", 1)).toBe("timeout");
+        await begin;
+        const failure = new Error("late failure");
+        rejectIngest(failure);
+        await ingestor.idle();
+        expect(logs).toEqual([["Failed to finish background flush for session s", failure]]);
+    });
+
+    test("flushWithin clears its timer when ingestion wins", async () => {
+        const cleared: unknown[] = [];
+        globalThis.setTimeout = ((callback: TimerHandler) => {
+            void callback;
+            return 123 as unknown as ReturnType<typeof setTimeout>;
+        }) as unknown as typeof setTimeout;
+        globalThis.clearTimeout = ((timer: ReturnType<typeof setTimeout>) => { cleared.push(timer); }) as typeof clearTimeout;
+        const fake = setup();
+        fake.contexts.set("s", [user("a")]);
+        expect(await fake.ingestor.flushWithin("s", 1000)).toBe("complete");
+        expect(cleared).toEqual([123]);
     });
 });
 
