@@ -22,18 +22,17 @@ export function createSessionOwnership(deps: {
     projectID: string;
     directory: string;
     log(message: string, error?: unknown): void;
+    onProjectDrift?(sessionID: string, sessionProjectID: string): void;
 }) {
     type SessionOwnership = { owned: boolean; parentID?: string; agent?: string };
     const sessions = new Map<string, SessionOwnership>();
     const pending = new Map<string, Promise<SessionOwnership | undefined>>();
+    const reportedProjectDrift = new Set<string>();
 
     const isOwned = (session: SessionInfo): boolean => {
-        if (session.projectID !== deps.projectID) {
-            return false;
-        }
         const directory = session.location?.directory;
         if (typeof directory !== "string" || directory.length === 0) {
-            return deps.projectID !== "global";
+            return session.projectID === deps.projectID && deps.projectID !== "global";
         }
         return normalizeDirectory(directory) === normalizeDirectory(deps.directory);
     };
@@ -63,6 +62,22 @@ export function createSessionOwnership(deps: {
                     parentID: session.parentID,
                     ...(typeof session.agent === "string" ? { agent: session.agent } : {}),
                 };
+                if (
+                    ownership.owned
+                    && typeof session.location?.directory === "string"
+                    && session.location.directory.length > 0
+                    && session.projectID !== deps.projectID
+                    && !reportedProjectDrift.has(sessionID)
+                ) {
+                    reportedProjectDrift.add(sessionID);
+                    if (reportedProjectDrift.size > 256) {
+                        const oldestSession = reportedProjectDrift.values().next().value;
+                        if (oldestSession !== undefined) {
+                            reportedProjectDrift.delete(oldestSession);
+                        }
+                    }
+                    deps.onProjectDrift?.(sessionID, session.projectID);
+                }
                 if (pending.get(sessionID) === lookup) {
                     sessions.delete(sessionID);
                     sessions.set(sessionID, ownership);

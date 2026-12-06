@@ -141,9 +141,10 @@ test("global ownership requires the same normalized directory", async () => {
     });
     expect(await ownsSession("same")).toBe(true);
     expect(await ownsSession("multipleSlashes")).toBe(true);
-    for (const sessionID of ["other", "missingLocation", "missingDirectory", "emptyDirectory", "otherProject"]) {
+    for (const sessionID of ["other", "missingLocation", "missingDirectory", "emptyDirectory"]) {
         expect(await ownsSession(sessionID)).toBe(false);
     }
+    expect(await ownsSession("otherProject")).toBe(true);
     expect(ownsSession.isOwned({ projectID: "global", location: { directory: "/project" } })).toBe(true);
 });
 
@@ -211,14 +212,34 @@ test("non-global ownership matches the session directory and preserves missing-l
         directory: "/project/sub",
         log() {},
     });
-    for (const sessionID of ["same", "missingLocation", "missingDirectory", "emptyDirectory"]) {
+    for (const sessionID of ["same", "missingLocation", "missingDirectory", "emptyDirectory", "otherProject"]) {
         expect(await root(sessionID)).toBe(true);
     }
-    for (const sessionID of ["other", "subfolder", "otherProject"]) {
+    for (const sessionID of ["other", "subfolder"]) {
         expect(await root(sessionID)).toBe(false);
     }
     expect(await subfolder("subfolder")).toBe(true);
     expect(await subfolder("same")).toBe(false);
+});
+
+test("project drift is reported once while missing-directory ownership still requires the project ID", async () => {
+    const reports: string[][] = [];
+    const sessions: Record<string, { projectID: string; location?: { directory?: string } }> = {
+        drifted: { projectID: "old-project", location: { directory: "/project" } },
+        missingLocation: { projectID: "old-project" },
+    };
+    const ownsSession = createSessionOwnership({
+        async getSession(sessionID) { return sessions[sessionID]; },
+        projectID: "project",
+        directory: "/project",
+        log() {},
+        onProjectDrift(sessionID, projectID) { reports.push([sessionID, projectID]); },
+    });
+    expect(await ownsSession("drifted")).toBe(true);
+    ownsSession.forget("drifted");
+    expect(await ownsSession("drifted")).toBe(true);
+    expect(await ownsSession("missingLocation")).toBe(false);
+    expect(reports).toEqual([["drifted", "old-project"]]);
 });
 
 test("non-global ownership resolves symlink aliases", async () => {
@@ -242,7 +263,7 @@ test("non-global ownership resolves symlink aliases", async () => {
 
 test("child root resolution requires matching directories for every ancestor", async () => {
     const sessions: Record<string, { projectID: string; parentID?: string; location: { directory: string } }> = {
-        root: { projectID: "project", location: { directory: "/project" } },
+        root: { projectID: "old-project", location: { directory: "/project" } },
         child: { projectID: "project", parentID: "root", location: { directory: "/project" } },
         foreignChild: { projectID: "project", parentID: "root", location: { directory: "/other" } },
         foreignRoot: { projectID: "project", location: { directory: "/other" } },

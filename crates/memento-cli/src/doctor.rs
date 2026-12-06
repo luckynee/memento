@@ -518,6 +518,7 @@ fn check_registration(setup: &Value) -> bool {
 
 fn activity_lines(path: &Path, now: i64) -> Vec<String> {
     let mut counts = [0_u64; 6];
+    let mut project_drift_count = 0_u64;
     let mut latest = None::<i64>;
     let mut errors = Vec::<(i64, String)>::new();
     let mut found = false;
@@ -571,6 +572,16 @@ fn activity_lines(path: &Path, now: i64) -> Vec<String> {
             {
                 counts[index] += 1;
             }
+            if now.saturating_sub(ts) <= 7 * 24 * 60 * 60 * 1000
+                && entry.get("event").and_then(Value::as_str) == Some("ownership")
+                && entry
+                    .get("detail")
+                    .and_then(|detail| detail.get("outcome"))
+                    .and_then(Value::as_str)
+                    == Some("project_drift")
+            {
+                project_drift_count += 1;
+            }
             if now.saturating_sub(ts) <= 24 * 60 * 60 * 1000
                 && matches!(
                     entry.get("level").and_then(Value::as_str),
@@ -611,6 +622,11 @@ fn activity_lines(path: &Path, now: i64) -> Vec<String> {
         "ok: opencode activity last={last} events(7d): ingest={} compaction={} switch={} subagent_digest={} resume={} primer={}",
         counts[0], counts[1], counts[2], counts[3], counts[4], counts[5]
     )];
+    if project_drift_count > 0 {
+        lines.push(format!(
+            "ok: opencode sessions matched by directory after a project id change(7d)={project_drift_count}"
+        ));
+    }
     if !errors.is_empty() {
         errors.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         let mut groups = Vec::<(&str, usize)>::new();
@@ -937,6 +953,29 @@ mod tests {
                 "warn: opencode activity warnings(24h)=2 latest: {} (x1); first (x1)",
                 "x".repeat(300)
             )
+        );
+    }
+
+    #[test]
+    fn activity_reports_project_drift_matches() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("activity.jsonl");
+        let now = 1_700_000_000_000_i64;
+        let day = 24 * 60 * 60 * 1000;
+        fs::write(
+            &path,
+            format!(
+                "{{\"ts\":{},\"level\":\"info\",\"event\":\"ownership\",\"detail\":{{\"outcome\":\"project_drift\"}}}}\n{{\"ts\":{},\"level\":\"info\",\"event\":\"ownership\",\"detail\":{{\"outcome\":\"other\"}}}}\n{{\"ts\":{},\"level\":\"info\",\"event\":\"ownership\",\"detail\":{{\"outcome\":\"project_drift\"}}}}\n",
+                now - day,
+                now - 100,
+                now - 8 * day
+            ),
+        )
+        .unwrap();
+        let lines = activity_lines(&path, now);
+        assert_eq!(
+            lines[1],
+            "ok: opencode sessions matched by directory after a project id change(7d)=1"
         );
     }
 

@@ -131,6 +131,15 @@ export default Plugin.define({
             projectID: ctx.location.project.id,
             directory: ctx.location.directory,
             log,
+            onProjectDrift: (sessionID) => {
+                recordActivity(activity, {
+                    level: "info",
+                    event: "ownership",
+                    session: sessionID,
+                    project,
+                    detail: { outcome: "project_drift" },
+                });
+            },
         });
         const ingestor = createIngestor({
             client,
