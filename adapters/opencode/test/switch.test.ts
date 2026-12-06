@@ -232,7 +232,7 @@ describe("snapshot rewriting", () => {
         expect(result.messages.map((entry) => entry.id)).toEqual(["u3", "a3", "u4", "a4"]);
     });
 
-    test("hoists only retained system text in order", () => {
+    test("keeps retained system messages in place and drops earlier ones", () => {
         const messages: ConversationMessage[] = [
             { id: "sys1", role: "system", content: [{ type: "text", text: " first \n" }, { type: "image", data: "ignored" }, { type: "text", text: "second" }] },
             message("old", "user", "old"),
@@ -240,33 +240,30 @@ describe("snapshot rewriting", () => {
             message("tail", "user", "tail"),
             message("sys3", "system", "before cut"),
             message("cut", "user", "cut"),
-            { id: "sys4", role: "system", content: [{ type: "reasoning", text: "ignored" }, { type: "text", text: "after cut" }, { type: "text", text: "" }] },
+            message("sys4", "system", "after cut"),
             message("answer", "assistant", "answer"),
         ];
         const input = { system: [{ type: "text" as const, text: "base" }, { type: "text" as const, text: "base two" }], messages };
         const snapshot = { cutMessageID: "cut", digest: "digest" };
         const before = JSON.stringify(input);
         const result = rewriteForSwitch(input, snapshot, { ...options, tailUserTurns: 1 });
-        expect(result.system).toEqual([
-            ...input.system,
-            { type: "text", text: "before cut" },
-            { type: "text", text: "after cut" },
-            { type: "text", text: "" },
-        ]);
-        expect(result.messages.map((entry) => entry.id)).toEqual(["tail", "cut", "answer"]);
-        expect(result.messages.every((entry) => entry.role !== "system")).toBe(true);
+        expect(result.system).toEqual(input.system);
+        expect(result.messages.map((entry) => entry.id)).toEqual(["tail", "sys3", "cut", "sys4", "answer"]);
+        expect(result.messages[1]).toBe(messages[4]);
+        expect(result.messages[3]).toBe(messages[6]);
         expect(result.messages[0].content).toEqual([{ type: "text", text: buildDigestText("digest") }, ...messages[3].content]);
         expect(JSON.stringify(result)).toBe(JSON.stringify(rewriteForSwitch(input, snapshot, { ...options, tailUserTurns: 1 })));
         expect(JSON.stringify(input)).toBe(before);
     });
 
-    test("hoists all system text when the cut is missing", () => {
+    test("keeps system messages in place when the cut is missing", () => {
         const messages = [message("notice", "system", "old notice"), message("user", "user", "request")];
         const input = { system: system(), messages };
         const result = rewriteForSwitch(input, { cutMessageID: "missing", digest: "d" }, options);
-        expect(result.system).toEqual([...input.system, { type: "text", text: "old notice" }]);
-        expect(result.messages.map((entry) => entry.id)).toEqual(["user"]);
-        expect(result.messages[0].content[0]).toEqual({ type: "text", text: buildDigestText("d") });
+        expect(result.system).toEqual(input.system);
+        expect(result.messages.map((entry) => entry.id)).toEqual(["notice", "user"]);
+        expect(result.messages[0]).toBe(messages[0]);
+        expect(result.messages[1].content[0]).toEqual({ type: "text", text: buildDigestText("d") });
     });
 
     test("does not retain system messages dropped before the selected tail", () => {
@@ -351,34 +348,37 @@ describe("snapshot rewriting", () => {
         expect(JSON.stringify(input)).toBe(before);
     });
 
-    test("compacted or missing cut hoists system text and retains other messages", () => {
+    test("compacted or missing cut keeps every message in place and adds the digest", () => {
         const messages = [message("initial", "assistant", "initial"), ...history(), message("sys2", "system", "after"), message("end", "user", "end")];
         for (const cutMessageID of [null, "missing"]) {
             const input = { system: system(), messages };
             const snapshot = { cutMessageID, digest: "d" };
             const before = JSON.stringify(input);
             const result = rewriteForSwitch(input, snapshot, options);
-            const retained = messages.filter((entry) => entry.role !== "system");
-            expect(result.messages[0]).toBe(retained[0]);
-            expect(result.messages[1]).not.toBe(retained[1]);
-            expect(result.messages[1].content).toEqual([{ type: "text", text: buildDigestText("d") }, ...retained[1].content]);
-            expect(result.messages.slice(2)).toEqual(retained.slice(2));
-            expect(result.messages.every((entry) => entry.role !== "system")).toBe(true);
-            expect(result.system).toEqual([...input.system, { type: "text", text: "system" }, { type: "text", text: "after" }]);
+            const firstUser = messages.findIndex((entry) => entry.role === "user");
+            expect(result.messages).toHaveLength(messages.length);
+            result.messages.forEach((entry, index) => {
+                if (index !== firstUser) {
+                    expect(entry).toBe(messages[index]);
+                }
+            });
+            expect(result.messages[firstUser]).not.toBe(messages[firstUser]);
+            expect(result.messages[firstUser].content).toEqual([{ type: "text", text: buildDigestText("d") }, ...messages[firstUser].content]);
+            expect(result.system).toEqual(input.system);
             expect(JSON.stringify(result)).toBe(JSON.stringify(rewriteForSwitch(input, snapshot, options)));
             expect(JSON.stringify(input)).toBe(before);
         }
     });
 
     test("falls back to a system digest when no user message remains", () => {
-        const messages = [message("sys", "system", "hoisted"), message("cut", "assistant", "answer")];
+        const messages = [message("sys", "system", "notice"), message("cut", "assistant", "answer")];
         const input = { system: system(), messages };
         const before = JSON.stringify(input);
-        for (const [cutMessageID, hoisted] of [[null, [{ type: "text", text: "hoisted" }]], ["cut", []]] as const) {
+        for (const [cutMessageID, kept] of [[null, messages], ["cut", [messages[1]]]] as const) {
             const result = rewriteForSwitch(input, { cutMessageID, digest: "d" }, options);
-            expect(result.system).toEqual([...input.system, ...hoisted, { type: "text", text: buildDigestText("d") }]);
-            expect(result.messages).toEqual([messages[1]]);
-            expect(result.messages[0]).toBe(messages[1]);
+            expect(result.system).toEqual([...input.system, { type: "text", text: buildDigestText("d") }]);
+            expect(result.messages).toEqual([...kept]);
+            result.messages.forEach((entry, index) => expect(entry).toBe(kept[index]));
         }
         expect(JSON.stringify(input)).toBe(before);
     });
