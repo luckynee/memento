@@ -219,7 +219,7 @@ function renderCompactionTurns(
             const pairKey = callID ? `id:${callID}` : `name:${name}`;
             if (part.type === "tool-call") {
                 calls.push(pairKey);
-                lines.push(`[tool call ${label}] ${renderValue(JSON.stringify(part.input ?? null) ?? "", false)}`);
+                lines.push(`[tool call ${label}] ${renderValue(JSON.stringify(part.input ?? null) ?? "", shouldTruncate)}`);
                 continue;
             }
             results.push(pairKey);

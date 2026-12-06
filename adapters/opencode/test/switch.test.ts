@@ -56,6 +56,22 @@ describe("compaction policy", () => {
         expect(sameModelSummary).toContain("[user] current prompt");
         expect(sameModelSummary.match(/<memento-(?:recent|current)-turns?>/g)).not.toBeNull();
     });
+
+    test("truncates tool-call inputs only when the tail exceeds its budget", () => {
+        const oversized = { payload: "x".repeat(5000) };
+        const messages: ConversationMessage[] = [
+            message("request", "user", "current request"),
+            { id: "write-call", role: "assistant", content: [{ type: "tool-call", toolName: "write", input: oversized }] },
+        ];
+        const truncated = renderCurrentTurn(messages, 4000);
+        expect(truncated).toContain("[tool call write]");
+        expect(truncated).toContain("truncated");
+        expect(truncated).not.toContain("x".repeat(5000));
+
+        const intact = renderCurrentTurn(messages, 8000);
+        expect(intact).toContain("x".repeat(5000));
+        expect(intact).not.toContain("...[truncated ");
+    });
 });
 
 describe("repeated compaction within one turn", () => {
@@ -439,8 +455,9 @@ describe("recent tail rendering", () => {
         ];
         const rendered = renderRecentTail(messages, { tailUserTurns: 3, tailCharBudget: 9000 });
         expect(rendered).not.toContain("old turn");
-        expect(rendered.match(/\[\.\.\. truncated by memento \.\.\.\]/g)).toHaveLength(1);
-        expect(rendered).toContain(`[tool call search] ${JSON.stringify({ query: long })}`);
+        expect(rendered.match(/\[\.\.\. truncated by memento \.\.\.\]/g)).toHaveLength(2);
+        expect(rendered).toContain("[tool call search]");
+        expect(rendered.match(/\[\.\.\. truncated by memento \.\.\.\]/g)).toHaveLength(2);
         expect(rendered).toContain(`[tool result search] ${JSON.stringify({ output: long })}`);
     });
 
