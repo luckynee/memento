@@ -131,6 +131,7 @@ impl Default for NarrationPolicy {
 pub struct DigestPolicy {
     pub section_shares: [usize; 7],
     pub decision_max_chars: usize,
+    pub keyed_decision_max_chars: usize,
     pub request_max_chars: usize,
     pub subagent_note_min_chars: usize,
     pub command_max_count: usize,
@@ -168,6 +169,7 @@ impl Default for DigestPolicy {
         Self {
             section_shares: DIGEST_SECTION_SHARES,
             decision_max_chars: Self::DEFAULT_DECISION_MAX_CHARS,
+            keyed_decision_max_chars: Self::DEFAULT_KEYED_DECISION_MAX_CHARS,
             request_max_chars: Self::DEFAULT_REQUEST_MAX_CHARS,
             subagent_note_min_chars: Self::DEFAULT_SUBAGENT_NOTE_MIN_CHARS,
             command_max_count: Self::DEFAULT_COMMAND_MAX_COUNT,
@@ -189,6 +191,7 @@ impl Default for DigestPolicy {
 
 impl DigestPolicy {
     pub const DEFAULT_DECISION_MAX_CHARS: usize = 300;
+    pub const DEFAULT_KEYED_DECISION_MAX_CHARS: usize = 1000;
     pub const DEFAULT_REQUEST_MAX_CHARS: usize = 600;
     pub const DEFAULT_SUBAGENT_NOTE_MIN_CHARS: usize = 40;
     pub const DEFAULT_COMMAND_MAX_COUNT: usize = 5;
@@ -340,6 +343,10 @@ mod tests {
         assert_eq!(
             policy.digest.decision_max_chars,
             DigestPolicy::DEFAULT_DECISION_MAX_CHARS
+        );
+        assert_eq!(
+            policy.digest.keyed_decision_max_chars,
+            DigestPolicy::DEFAULT_KEYED_DECISION_MAX_CHARS
         );
         assert_eq!(
             policy.digest.request_max_chars,

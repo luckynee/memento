@@ -56,6 +56,38 @@ fn subagent_profile_filters_latest_request_and_short_notes() {
 }
 
 #[test]
+fn filters_progress_and_tool_preamble_notes_from_digest_profiles() {
+    let data = input(vec![
+        segment(
+            Kind::AssistantNote,
+            "progress",
+            0,
+            "Checking whether the build passes:",
+        ),
+        segment(Kind::AssistantNote, "preamble", 1, "Reflowing them:"),
+        segment(
+            Kind::AssistantNote,
+            "decision",
+            2,
+            "Decided to use SQLite: This decision carries useful detail.",
+        ),
+        segment(
+            Kind::AssistantNote,
+            "fact",
+            3,
+            "The daemon is healthy and has sufficient detail for a useful note.",
+        ),
+    ]);
+    for profile in [DigestProfile::Default, DigestProfile::Subagent] {
+        let digest = render_digest_with_profile(&data, 8000, profile);
+        assert!(!digest.text.contains("Checking whether"));
+        assert!(!digest.text.contains("Reflowing"));
+        assert!(digest.text.contains("Decided to use SQLite:"));
+        assert!(digest.text.contains("The daemon is healthy"));
+    }
+}
+
+#[test]
 fn overlap_is_character_based() {
     assert_eq!(merge_chunks(&["abcde", "defgh"], 3), "abcdefgh");
     assert_eq!(merge_chunks(&["abc", "xyz"], 3), "abcxyz");
@@ -172,7 +204,7 @@ fn decision_section_omits_only_bare_acknowledgements() {
 #[test]
 fn decision_excerpts_are_bounded_unicode_safe_and_stable() {
     let long_text = format!("{}\nLater detail", "é".repeat(300));
-    let mut data = input(vec![
+    let data = input(vec![
         segment(Kind::Decision, "long", 0, &long_text),
         segment(Kind::Constraint, "short", 1, "keep this constraint"),
     ]);
@@ -183,8 +215,112 @@ fn decision_excerpts_are_bounded_unicode_safe_and_stable() {
     )));
     assert!(!digest.text.contains("Later detail"));
     assert_eq!(digest.segments, 2);
-    data.segments.reverse();
-    assert_eq!(digest, render_digest(&data, 4000));
+    let mut reversed = data;
+    reversed.segments.reverse();
+    assert_eq!(digest, render_digest(&reversed, 4000));
+}
+
+#[test]
+fn keyed_decisions_slightly_over_the_short_limit_render_in_full() {
+    let text = "a".repeat(310);
+    let data = input(vec![keyed_segment(
+        Kind::Decision,
+        "slightly-long",
+        0,
+        &text,
+        "decision.slightly-long",
+    )]);
+    let digest = render_digest(&data, 4000);
+    assert!(digest.text.contains(&format!("{text}\n")));
+    assert!(!digest.text.contains("[truncated"));
+}
+
+#[test]
+fn keyed_decisions_use_long_excerpt_when_it_fits_and_fall_back_when_needed() {
+    let long = "é".repeat(800);
+    let data = input(vec![keyed_segment(
+        Kind::Decision,
+        "long-keyed",
+        0,
+        &long,
+        "decision.key",
+    )]);
+    let expanded = render_digest(&data, 4000);
+    assert!(expanded.text.contains(&long));
+    assert!(!expanded.text.contains("[truncated"));
+
+    let normal = "Please keep this unkeyed decision.".to_string();
+    let data = input(vec![
+        segment(Kind::Decision, "plain", 0, &normal),
+        keyed_segment(
+            Kind::Decision,
+            "keyed",
+            1,
+            &"k".repeat(800),
+            "decision.keyed",
+        ),
+    ]);
+    let expanded = render_digest(&data, 4000);
+    assert!(expanded.text.contains(&normal));
+    assert!(expanded.text.contains(&"k".repeat(800)));
+}
+
+#[test]
+fn newest_keyed_decisions_expand_only_after_all_short_items_are_selected() {
+    let mut policy = crate::policy::MemoryPolicy::default();
+    policy.digest.section_shares = [27, 8, 8, 32, 7, 11, 7];
+    let data = input(vec![
+        segment(
+            Kind::Decision,
+            "unkeyed",
+            0,
+            &format!("Please retain this unkeyed decision {}.", "u".repeat(100)),
+        ),
+        keyed_segment(
+            Kind::Decision,
+            "older",
+            1,
+            &"o".repeat(800),
+            "decision.older",
+        ),
+        keyed_segment(
+            Kind::Decision,
+            "newer",
+            2,
+            &"n".repeat(800),
+            "decision.newer",
+        ),
+        keyed_segment(
+            Kind::Decision,
+            "newest",
+            3,
+            &"z".repeat(800),
+            "decision.newest",
+        ),
+    ]);
+    let budget = 12000;
+    let digest = render_digest_with_memory_policy(&data, budget, &policy);
+    assert!(
+        digest
+            .text
+            .contains("[decision] Please retain this unkeyed")
+    );
+    assert!(digest.text.contains("[key: decision.newest]"));
+    assert!(digest.text.contains("[key: decision.newer]"));
+    assert!(digest.text.contains("[key: decision.older]"));
+    assert!(digest.text.contains(&"o".repeat(800)));
+    assert!(
+        digest
+            .text
+            .contains("[decision] Please retain this unkeyed")
+    );
+    assert!(digest.text.contains(&"z".repeat(800)));
+    assert!(digest.text.contains(&"n".repeat(800)));
+    assert!(
+        !digest
+            .text
+            .contains(&format!("{}...[truncated 500 chars]", "o".repeat(300)))
+    );
 }
 
 #[test]
@@ -354,6 +490,35 @@ fn renders_commands_and_inspected_paths_safely_and_deterministically() {
 }
 
 #[test]
+fn normalizes_project_paths_deduplicates_and_pushes_temporary_paths_last() {
+    let mut changed = segment(Kind::FileChange, "changed", 5, "edit");
+    changed.project = "/repo".into();
+    changed.paths = vec![
+        "AGENTS.md".into(),
+        "/repo/AGENTS.md".into(),
+        "/tmp/scratch.rs".into(),
+    ];
+    let mut inspected = segment(Kind::FileRef, "inspected", 6, "read");
+    inspected.project = "/repo".into();
+    inspected.ts = "2026-01-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap() + Duration::seconds(10);
+    inspected.session = "other".into();
+    inspected.paths = vec!["/repo/AGENTS.md".into(), "/tmp/other.rs".into()];
+    let digest = render_digest(&input(vec![changed, inspected]), 4000);
+    assert_eq!(digest.text.matches("AGENTS.md").count(), 1);
+    assert!(!digest.text.contains("src/lib.rs"));
+    assert!(
+        digest
+            .text
+            .contains("## Files changed\n- AGENTS.md\n- /tmp/scratch.rs\n")
+    );
+    assert!(
+        digest
+            .text
+            .contains("## Files inspected\n- /tmp/other.rs\n")
+    );
+}
+
+#[test]
 fn command_selection_prefers_failures_but_renders_newest_first() {
     let mut segments = vec![segment(
         Kind::Command,
@@ -374,6 +539,77 @@ fn command_selection_prefers_failures_but_renders_newest_first() {
     assert!(!digest.text.contains("- success1 "));
     assert!(!digest.text.contains("- success2 "));
     assert!(digest.text.find("- success6 ").unwrap() < digest.text.find("- false ").unwrap());
+}
+
+#[test]
+fn benign_exit_one_commands_compete_by_recency_but_other_failures_are_prioritized() {
+    let segments = vec![
+        segment(
+            Kind::Command,
+            "older-failure",
+            0,
+            "false\nProcess exited with code 2",
+        ),
+        segment(
+            Kind::Command,
+            "check",
+            1,
+            "rg needle file\nProcess exited with code 1",
+        ),
+        segment(
+            Kind::Command,
+            "newest",
+            2,
+            "cargo test\nProcess exited with code 0",
+        ),
+        segment(
+            Kind::Command,
+            "test",
+            3,
+            "test -e missing\nProcess exited with code 1",
+        ),
+        segment(
+            Kind::Command,
+            "newer-success",
+            4,
+            "python3 check.py\nProcess exited with code 0",
+        ),
+        segment(
+            Kind::Command,
+            "newest-success",
+            5,
+            "cargo test\nProcess exited with code 0",
+        ),
+    ];
+    let digest = render_digest(&input(segments), 4000);
+    let commands = digest.text.split("## Recent commands\n").nth(1).unwrap();
+    let newest_command = commands.rfind("- cargo test").unwrap();
+    let benign_test = commands.find("- test -e").unwrap();
+    assert!(benign_test < newest_command);
+    assert!(commands.contains("- false"));
+}
+
+#[test]
+fn benign_exit_one_detection_uses_the_rendered_command_headline() {
+    let digest = render_digest(
+        &input(vec![
+            segment(
+                Kind::Command,
+                "grep",
+                0,
+                "set -e\ngrep -q x f\nProcess exited with code 1",
+            ),
+            segment(
+                Kind::Command,
+                "newer",
+                1,
+                "cargo test\nProcess exited with code 0",
+            ),
+        ]),
+        4000,
+    );
+    let commands = digest.text.split("## Recent commands\n").nth(1).unwrap();
+    assert!(commands.find("- cargo test").unwrap() < commands.find("- grep -q").unwrap());
 }
 
 #[test]
@@ -406,6 +642,21 @@ fn command_status_formats_unknown_and_failed_and_prioritizes_failure() {
     assert!(digest.text.contains("- false (failed)"));
     assert!(!digest.text.contains("- success1\n"));
     assert!(!digest.text.contains("- success2\n"));
+}
+
+#[test]
+fn command_headline_skips_shell_setup_lines() {
+    let item = command_item(
+        "#!/bin/bash\nset -euo pipefail\nset -o noclobber\nset -x\ncargo test\nExit code: 0",
+    );
+    assert_eq!(
+        item,
+        "- cargo test (exit: 0)\n  set -euo pipefail\n  set -o noclobber\n  set -x\n  Exit code: 0\n"
+    );
+    assert_eq!(
+        command_item("set -e\ngrep -q x f\nProcess exited with code 1"),
+        "- grep -q x f (exit: 1)\n  Process exited with code 1\n"
+    );
 }
 
 #[test]

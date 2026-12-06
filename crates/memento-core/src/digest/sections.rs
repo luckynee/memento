@@ -53,15 +53,16 @@ pub(super) fn is_bare_acknowledgement(text: &str, policy: &DigestPolicy) -> bool
 }
 
 pub(super) fn decision_excerpt(text: &str, policy: &DigestPolicy) -> String {
+    decision_excerpt_with_limit(text, policy.decision_max_chars)
+}
+
+pub(super) fn decision_excerpt_with_limit(text: &str, max_chars: usize) -> String {
     let count = text.chars().count();
-    if count <= policy.decision_max_chars {
+    if count <= max_chars {
         return text.to_owned();
     }
-    let prefix: String = text.chars().take(policy.decision_max_chars).collect();
-    format!(
-        "{prefix}...[truncated {} chars]",
-        count - policy.decision_max_chars
-    )
+    let prefix: String = text.chars().take(max_chars).collect();
+    format!("{prefix}...[truncated {} chars]", count - max_chars)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -100,7 +101,8 @@ fn without_truncation_markers(text: &str) -> &str {
 }
 
 pub(super) fn command_item(text: &str, policy: &DigestPolicy) -> String {
-    let (command, output) = text.split_once('\n').unwrap_or((text, ""));
+    let (_, output) = text.split_once('\n').unwrap_or((text, ""));
+    let command = command_headline(text);
     let command: String = command.chars().take(policy.command_max_chars).collect();
     let status = match command_status(output) {
         Some(CommandStatus::Code(code)) => format!(" (exit: {code})"),
@@ -115,12 +117,48 @@ pub(super) fn command_item(text: &str, policy: &DigestPolicy) -> String {
         .chars()
         .rev()
         .collect();
+    let tail = tail
+        .lines()
+        .filter(|line| !line.trim().eq(&command))
+        .collect::<Vec<_>>()
+        .join("\n");
     let text = if tail.is_empty() {
         format!("{command}{status}")
     } else {
         format!("{command}{status}\n{tail}")
     };
     list_item(&neutralize_wrappers_with_policy(&text, policy))
+}
+
+pub(super) fn command_headline(text: &str) -> &str {
+    text.split('\n')
+        .find(|line| {
+            let line = line.trim();
+            !line.is_empty() && !is_shell_setup_line(line) && command_exit_header(line).is_none()
+        })
+        .unwrap_or(text)
+        .trim()
+}
+
+pub(super) fn is_shell_setup_line(line: &str) -> bool {
+    if line.starts_with("#!") {
+        return true;
+    }
+    let Some(options) = line.strip_prefix("set ") else {
+        return false;
+    };
+    if let Some(option) = options.strip_prefix("-o ") {
+        return !option.trim().is_empty();
+    }
+    let flags = options
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('-');
+    !flags.is_empty()
+        && flags
+            .chars()
+            .all(|character| character.is_ascii_alphabetic())
 }
 
 #[cfg(test)]

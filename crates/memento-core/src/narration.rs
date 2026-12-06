@@ -40,6 +40,18 @@ pub fn is_progress_narration_with_policy(text: &str, policy: &NarrationPolicy) -
     starts_with_trigger && !has_keep_veto(&text, policy)
 }
 
+pub fn is_tool_preamble(text: &str) -> bool {
+    is_tool_preamble_with_policy(text, &NarrationPolicy::default())
+}
+
+pub(crate) fn is_tool_preamble_with_policy(text: &str, policy: &NarrationPolicy) -> bool {
+    let text = text.trim();
+    text.chars().count() < policy.max_characters
+        && text.ends_with(':')
+        && !text.contains(['\n', '\r'])
+        && !has_keep_veto(&text.to_lowercase(), policy)
+}
+
 pub fn is_progress_narration_with_memory_policy(
     text: &str,
     policy: &crate::policy::MemoryPolicy,
@@ -95,7 +107,22 @@ fn has_keep_veto(text: &str, policy: &NarrationPolicy) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_progress_narration;
+    use super::{is_progress_narration, is_tool_preamble};
+
+    #[test]
+    fn identifies_conservative_tool_preambles() {
+        for text in ["Reflowing them:", "Updating the test:"] {
+            assert!(is_tool_preamble(text), "{text}");
+        }
+        for text in [
+            "Decided to use SQLite:",
+            "First line:\nsecond line:",
+            &format!("{}:", "x".repeat(200)),
+            "Updating the test",
+        ] {
+            assert!(!is_tool_preamble(text), "{text}");
+        }
+    }
 
     #[test]
     fn recognizes_short_progress_narration() {

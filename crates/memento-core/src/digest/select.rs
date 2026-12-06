@@ -3,13 +3,15 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::policy::{DigestPolicy, MemoryPolicy};
+use crate::narration::{is_progress_narration_with_policy, is_tool_preamble_with_policy};
+use crate::policy::{DigestPolicy, MemoryPolicy, NarrationPolicy};
 use crate::protocol::{DigestResponse, Kind};
 use crate::segment::{Segment, SegmentPolicy, strip_scaffolding};
 
 use super::sections::{
-    CommandStatus, append_list_section, command_item, command_status, decision_excerpt,
-    is_bare_acknowledgement, list_item, neutralize_wrappers_with_policy, truncate_request,
+    CommandStatus, append_list_section, command_headline, command_item, command_status,
+    decision_excerpt, decision_excerpt_with_limit, is_bare_acknowledgement, list_item,
+    neutralize_wrappers_with_policy, truncate_request,
 };
 use super::{DigestInput, DigestProfile, entries};
 
@@ -121,7 +123,7 @@ fn render_digest_with_profile_and_memory_policy(
         profile,
         &latest_by_key,
         budgets,
-        &policy.digest,
+        policy,
     );
     DigestResponse { text, segments }
 }
@@ -182,28 +184,42 @@ fn render_sections(
     profile: DigestProfile,
     latest_by_key: &HashMap<&str, (DateTime<Utc>, Uuid)>,
     budgets: [usize; 7],
-    policy: &DigestPolicy,
+    policy: &MemoryPolicy,
 ) -> usize {
     let newest_request = newest_request_index(entries, profile);
+    let digest_policy = &policy.digest;
     let mut rendered = 0;
-    let (used, count) = render_decisions(text, entries, latest_by_key, budgets[0], policy);
+    let (used, count) = render_decisions(text, entries, latest_by_key, budgets[0], digest_policy);
     rendered += count;
     let mut carry = budgets[0] - used;
-    let (used, count) = render_current_task(text, entries, budgets[1] + carry, policy);
+    let (used, count) = render_current_task(text, entries, budgets[1] + carry, digest_policy);
     rendered += count;
     carry = budgets[1] + carry - used;
-    let (used, count) = render_recent_notes(text, entries, profile, budgets[2] + carry, policy);
+    let (used, count) = render_recent_notes(
+        text,
+        entries,
+        profile,
+        budgets[2] + carry,
+        digest_policy,
+        &policy.narration,
+    );
     rendered += count;
     carry = budgets[2] + carry - used;
-    let (used, count) =
-        render_user_requests(text, entries, newest_request, budgets[3] + carry, policy);
+    let (used, count) = render_user_requests(
+        text,
+        entries,
+        newest_request,
+        budgets[3] + carry,
+        digest_policy,
+    );
     rendered += count;
     carry = budgets[3] + carry - used;
     let changed_paths = collected_changed_paths(&input.segments);
-    let (used, count) = render_changed_paths(text, &changed_paths, budgets[4] + carry, policy);
+    let (used, count) =
+        render_changed_paths(text, &changed_paths, budgets[4] + carry, digest_policy);
     rendered += count;
     carry = budgets[4] + carry - used;
-    let (used, count) = render_recent_commands(text, entries, budgets[5] + carry, policy);
+    let (used, count) = render_recent_commands(text, entries, budgets[5] + carry, digest_policy);
     rendered += count;
     carry = budgets[5] + carry - used;
     let (_, count) = render_inspected_paths(
@@ -211,7 +227,7 @@ fn render_sections(
         &input.segments,
         &changed_paths,
         budgets[6] + carry,
-        policy,
+        digest_policy,
     );
     rendered + count
 }
@@ -223,36 +239,75 @@ fn render_decisions(
     budget: usize,
     policy: &DigestPolicy,
 ) -> (usize, usize) {
-    let (used, count) = append_list_section(
-        text,
-        policy.section_headings[0],
-        entries.iter().rev().filter_map(|entry| {
-            let label = match entry.kind {
-                Kind::Constraint => "constraint",
-                Kind::Decision => "decision",
-                _ => return None,
-            };
-            if is_bare_acknowledgement(&entry.text, policy) {
-                return None;
-            }
-            let key_tag = match entry.key.as_deref() {
-                Some(key) => {
-                    if latest_by_key.get(key) != Some(&(entry.ts, entry.id)) {
-                        return None;
-                    }
-                    format!(" [key: {}]", neutralize_wrappers_with_policy(key, policy))
-                }
-                None => String::new(),
-            };
-            Some(list_item(&format!(
-                "[{label}]{key_tag} {}",
-                neutralize_wrappers_with_policy(&decision_excerpt(&entry.text, policy), policy)
-            )))
-        }),
-        budget,
-        true,
-        policy,
+    let heading = format!(
+        "{}{}{}",
+        policy.heading_prefix, policy.section_headings[0], policy.heading_suffix
     );
+    let heading_len = heading.chars().count();
+    let mut remaining = budget.saturating_sub(heading_len);
+    let mut selected = Vec::new();
+    for entry in entries.iter().rev() {
+        let label = match entry.kind {
+            Kind::Constraint => "constraint",
+            Kind::Decision => "decision",
+            _ => continue,
+        };
+        if is_bare_acknowledgement(&entry.text, policy) {
+            continue;
+        }
+        let key_tag = match entry.key.as_deref() {
+            Some(key) => {
+                if latest_by_key.get(key) != Some(&(entry.ts, entry.id)) {
+                    continue;
+                }
+                format!(" [key: {}]", neutralize_wrappers_with_policy(key, policy))
+            }
+            None => String::new(),
+        };
+        let normal_item = list_item(&format!(
+            "[{label}]{key_tag} {}",
+            neutralize_wrappers_with_policy(&decision_excerpt(&entry.text, policy), policy)
+        ));
+        let length = normal_item.chars().count();
+        if length > remaining || budget < heading_len {
+            continue;
+        }
+        remaining -= length;
+        let long_item = entry.key.as_ref().map(|_| {
+            list_item(&format!(
+                "[{label}]{key_tag} {}",
+                neutralize_wrappers_with_policy(
+                    &decision_excerpt_with_limit(&entry.text, policy.keyed_decision_max_chars),
+                    policy,
+                )
+            ))
+        });
+        selected.push((normal_item, long_item));
+    }
+    let mut available = remaining;
+    for (normal_item, long_item) in &mut selected {
+        let Some(long_item) = long_item.as_ref() else {
+            continue;
+        };
+        let extra_length = long_item
+            .chars()
+            .count()
+            .saturating_sub(normal_item.chars().count());
+        if extra_length <= available {
+            available -= extra_length;
+            *normal_item = long_item.clone();
+        }
+    }
+    if selected.is_empty() {
+        return (0, 0);
+    }
+    selected.reverse();
+    text.push_str(&heading);
+    let used = budget - available;
+    let count = selected.len();
+    for (item, _) in selected {
+        text.push_str(&item);
+    }
     (used, count)
 }
 
@@ -290,6 +345,7 @@ fn render_recent_notes(
     profile: DigestProfile,
     budget: usize,
     policy: &DigestPolicy,
+    narration_policy: &NarrationPolicy,
 ) -> (usize, usize) {
     let (used, count) = append_list_section(
         text,
@@ -298,6 +354,10 @@ fn render_recent_notes(
             .iter()
             .rev()
             .filter(|entry| entry.kind == Kind::AssistantNote)
+            .filter(|entry| {
+                !is_progress_narration_with_policy(&entry.text, narration_policy)
+                    && !is_tool_preamble_with_policy(&entry.text, narration_policy)
+            })
             .filter(|entry| {
                 profile != DigestProfile::Subagent
                     || entry.text.trim().chars().count() >= policy.subagent_note_min_chars
@@ -356,12 +416,25 @@ fn collected_changed_paths(segments: &[Segment]) -> Vec<String> {
             .then_with(|| left.paths.cmp(&right.paths))
     });
     let mut seen = HashSet::new();
-    files
+    let mut paths: Vec<String> = files
         .into_iter()
-        .flat_map(|segment| segment.paths.iter())
-        .filter(|path| seen.insert(*path))
-        .cloned()
-        .collect()
+        .flat_map(|segment| {
+            segment
+                .paths
+                .iter()
+                .map(move |path| normalize_path(path, &segment.project))
+        })
+        .filter(|path| seen.insert(path.clone()))
+        .collect();
+    paths.sort_by_key(|path| path.starts_with("/tmp/"));
+    paths
+}
+
+fn normalize_path(path: &str, project: &str) -> String {
+    path.strip_prefix(project)
+        .and_then(|relative| relative.strip_prefix('/'))
+        .unwrap_or(path)
+        .to_owned()
 }
 
 fn render_changed_paths(
@@ -402,38 +475,54 @@ fn render_recent_commands(
     .chars()
     .count();
     let mut available = budget.saturating_sub(heading_len);
-    for entry in commands
+    let prioritized: Vec<_> = commands
         .iter()
-        .filter(|entry| {
-            command_status(&entry.text).is_some_and(|status| status != CommandStatus::Code(0))
-        })
-        .chain(commands.iter().filter(|entry| {
-            !command_status(&entry.text).is_some_and(|status| status != CommandStatus::Code(0))
-        }))
-    {
+        .filter(|entry| is_prioritized_failure(&entry.text))
+        .collect();
+    let prioritized_count = prioritized.len();
+    let mut candidates = prioritized;
+    candidates.extend(
+        commands
+            .iter()
+            .filter(|entry| !is_prioritized_failure(&entry.text)),
+    );
+    for (candidate_index, entry) in candidates.into_iter().enumerate() {
         let item = command_item(&entry.text, policy);
         let length = item.chars().count();
         if selected.len() < policy.command_max_count && length <= available && budget >= heading_len
         {
             available -= length;
-            selected.push((entry.ts, &entry.source_id, entry.chunk_index, item));
+            selected.push((
+                candidate_index < prioritized_count,
+                entry.ts,
+                &entry.source_id,
+                entry.chunk_index,
+                item,
+            ));
         }
     }
     selected.sort_by(|left, right| {
         right
-            .0
-            .cmp(&left.0)
-            .then_with(|| right.1.cmp(left.1))
-            .then_with(|| right.2.cmp(&left.2))
+            .1
+            .cmp(&left.1)
+            .then_with(|| right.2.cmp(left.2))
+            .then_with(|| right.3.cmp(&left.3))
     });
     append_list_section(
         text,
         policy.section_headings[5],
-        selected.into_iter().map(|(_, _, _, item)| item),
+        selected.into_iter().map(|(_, _, _, _, item)| item),
         budget,
         false,
         policy,
     )
+}
+
+fn is_prioritized_failure(text: &str) -> bool {
+    command_status(text).is_some_and(|status| {
+        status != CommandStatus::Code(0)
+            && !(status == CommandStatus::Code(1) && is_benign_exit_one(text))
+    })
 }
 
 fn render_inspected_paths(
@@ -459,27 +548,49 @@ fn render_inspected_paths(
             .then_with(|| left.path.cmp(&right.path))
     });
     let mut seen = HashSet::new();
-    let paths = inspected
+    let mut paths: Vec<(bool, String)> = inspected
         .into_iter()
         .flat_map(|segment| {
             segment
                 .paths
                 .iter()
                 .chain(segment.path.iter().filter(|_| segment.paths.is_empty()))
+                .map(move |path| normalize_path(path, &segment.project))
         })
-        .filter(|path| seen.insert(*path))
-        .filter(|path| !changed_paths.iter().any(|changed| changed == *path))
+        .filter(|path| seen.insert(path.clone()))
+        .filter(|path| !changed_paths.iter().any(|changed| changed == path))
         .filter_map(|path| {
-            let path = strip_scaffolding(path, &SegmentPolicy::default());
-            (!path.trim().is_empty())
-                .then(|| list_item(&neutralize_wrappers_with_policy(&path, policy)))
-        });
+            let path = strip_scaffolding(&path, &SegmentPolicy::default());
+            (!path.trim().is_empty()).then(|| {
+                (
+                    path.starts_with("/tmp/"),
+                    list_item(&neutralize_wrappers_with_policy(&path, policy)),
+                )
+            })
+        })
+        .collect();
+    paths.sort_by_key(|(temporary, _)| *temporary);
     append_list_section(
         text,
         policy.section_headings[6],
-        paths,
+        paths.into_iter().map(|(_, item)| item),
         budget,
         false,
         policy,
     )
+}
+
+fn is_benign_exit_one(text: &str) -> bool {
+    command_headline(text)
+        .split("||")
+        .flat_map(|part| part.split('|'))
+        .flat_map(|part| part.split("&&"))
+        .flat_map(|part| part.split(';'))
+        .filter_map(|stage| stage.split_whitespace().next())
+        .any(|word| {
+            matches!(
+                word.rsplit('/').next().unwrap_or(word),
+                "grep" | "egrep" | "fgrep" | "rg" | "ss" | "diff" | "cmp" | "test" | "["
+            )
+        })
 }
