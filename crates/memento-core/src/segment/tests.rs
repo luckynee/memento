@@ -863,6 +863,198 @@ fn read_tools_record_only_target_and_use_path_precedence() {
     }
 }
 
+fn single_segment_text(name: &str, input: Value, ok: bool) -> String {
+    let outcome = run(
+        vec![tool_item(
+            name,
+            input,
+            Some("file contents output secret"),
+            ok,
+        )],
+        &SegmentPolicy::default(),
+    );
+    assert_eq!(outcome.segments.len(), 1);
+    outcome.segments[0].text.clone()
+}
+
+#[test]
+fn successful_reads_record_valid_requested_line_ranges() {
+    for (input, expected) in [
+        (
+            json!({"filePath": "src/lib.rs", "offset": 101, "limit": 20}),
+            "read src/lib.rs (requested lines 101-120)",
+        ),
+        (
+            json!({"filePath": "src/lib.rs", "offset": 7, "limit": 1}),
+            "read src/lib.rs (requested line 7)",
+        ),
+        (
+            json!({"path": "src/lib.rs", "offset": 40}),
+            "read src/lib.rs (requested start line 40)",
+        ),
+        (
+            json!({"file": "src/lib.rs", "limit": 50}),
+            "read src/lib.rs (requested first 50 lines)",
+        ),
+        (
+            json!({"filePath": "src/lib.rs", "limit": 1}),
+            "read src/lib.rs (requested first line)",
+        ),
+        (
+            json!({"filePath": "src/lib.rs", "offset": 1, "limit": u32::MAX}),
+            "read src/lib.rs (requested lines 1-4294967295)",
+        ),
+        (
+            json!({"filePath": "src/lib.rs", "offset": u32::MAX, "limit": 1}),
+            "read src/lib.rs (requested line 4294967295)",
+        ),
+        (
+            json!({"filePath": "src/lib.rs", "offset": u32::MAX}),
+            "read src/lib.rs (requested start line 4294967295)",
+        ),
+        (
+            json!({"filePath": "src/lib.rs", "offset": 5, "limit": null}),
+            "read src/lib.rs (requested start line 5)",
+        ),
+    ] {
+        assert_eq!(
+            single_segment_text("read", input.clone(), true),
+            expected,
+            "{input}"
+        );
+    }
+    assert_eq!(
+        single_segment_text(
+            "Read",
+            json!({"filePath": "a.rs", "offset": 3, "limit": 2}),
+            true
+        ),
+        "Read a.rs (requested lines 3-4)"
+    );
+}
+
+#[test]
+fn malformed_read_ranges_keep_original_text() {
+    for (offset, limit) in [
+        (json!(0), json!(20)),
+        (json!(101), json!(0)),
+        (json!(-1), json!(20)),
+        (json!(101), json!(-20)),
+        (json!("101"), json!(20)),
+        (json!(101), json!("20")),
+        (json!(1.5), json!(20)),
+        (json!(101), json!(20.0)),
+        (json!(true), json!(20)),
+        (json!([101]), json!(20)),
+        (json!({"line": 101}), json!(20)),
+        (json!(u64::from(u32::MAX) + 1), json!(20)),
+        (json!(101), json!(u64::from(u32::MAX) + 1)),
+        (json!(u32::MAX), json!(2)),
+        (json!(u32::MAX - 9), json!(11)),
+        (json!(u64::MAX), json!(u64::MAX)),
+        (json!(1e300), json!(20)),
+    ] {
+        let input = json!({"filePath": "src/lib.rs", "offset": offset, "limit": limit});
+        assert_eq!(
+            single_segment_text("read", input.clone(), true),
+            "read src/lib.rs",
+            "{input}"
+        );
+    }
+    for input in [
+        json!({"filePath": "src/lib.rs", "offset": "abc"}),
+        json!({"filePath": "src/lib.rs", "limit": -5}),
+        json!({"filePath": "src/lib.rs"}),
+        json!({"filePath": "src/lib.rs", "offset": null, "limit": null}),
+    ] {
+        assert_eq!(
+            single_segment_text("read", input.clone(), true),
+            "read src/lib.rs",
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn read_ranges_never_include_output_or_unrelated_fields() {
+    let text = single_segment_text(
+        "read",
+        json!({
+            "filePath": "src/lib.rs",
+            "offset": 101,
+            "limit": 20,
+            "note": "unrelated input secret",
+            "range": "lines 9000-9999",
+            "content": "inline content secret"
+        }),
+        true,
+    );
+    assert_eq!(text, "read src/lib.rs (requested lines 101-120)");
+    for leaked in ["secret", "9000", "output", "content", "note"] {
+        assert!(!text.contains(leaked), "{leaked}");
+    }
+}
+
+#[test]
+fn read_ranges_keep_ids_paths_and_tool_stable() {
+    let render = |input: Value| {
+        let mut item = tool_item("read", input, Some("contents"), true);
+        item.source_id = "msg-1".into();
+        run(vec![item], &SegmentPolicy::default()).segments
+    };
+    let plain = render(json!({"filePath": "src/lib.rs"}));
+    let ranged = render(json!({"filePath": "src/lib.rs", "offset": 101, "limit": 20}));
+    assert_eq!(plain.len(), 1);
+    assert_eq!(ranged.len(), 1);
+    assert_eq!(ranged[0].text, "read src/lib.rs (requested lines 101-120)");
+    let mut ranged_without_text = ranged[0].clone();
+    ranged_without_text.text = plain[0].text.clone();
+    assert_eq!(ranged_without_text, plain[0]);
+    assert_eq!(ranged[0].path.as_deref(), Some("src/lib.rs"));
+    assert_eq!(ranged[0].paths, vec!["src/lib.rs".to_owned()]);
+}
+
+#[test]
+fn read_ranges_leave_other_tools_failures_and_non_file_targets_unchanged() {
+    let range = |mut input: Value| {
+        input["offset"] = json!(101);
+        input["limit"] = json!(20);
+        input
+    };
+    for (name, input, expected) in [
+        (
+            "grep",
+            range(json!({"path": "dir", "pattern": "needle"})),
+            "grep dir",
+        ),
+        ("glob", range(json!({"pattern": "*.rs"})), "glob *.rs"),
+        ("list", range(json!({"path": "dir"})), "list dir"),
+        (
+            "webfetch",
+            range(json!({"url": "https://example.test"})),
+            "webfetch https://example.test",
+        ),
+        (
+            "websearch",
+            range(json!({"query": "search"})),
+            "websearch search",
+        ),
+        ("read", range(json!({"pattern": "*.rs"})), "read *.rs"),
+        ("read", range(json!({"filePath": ""})), "read "),
+        ("read", range(json!({"filePath": 7})), "read "),
+    ] {
+        assert_eq!(
+            single_segment_text(name, input.clone(), true),
+            expected,
+            "{name} {input}"
+        );
+    }
+    assert_eq!(
+        single_segment_text("read", range(json!({"filePath": "src/lib.rs"})), false),
+        "read src/lib.rs"
+    );
+}
+
 #[test]
 fn todos_render_and_unrecognized_or_empty_items_are_skipped() {
     let todo = tool_item(

@@ -339,10 +339,12 @@ fn render_tool(tool: &ToolCall, policy: &SegmentPolicy) -> Option<RenderedItem> 
         };
         (Kind::Command, text)
     } else if policy.read_tools.contains(&name) {
-        (
-            Kind::FileRef,
-            format!("{} {}", tool.name, path.as_deref().unwrap_or("")),
-        )
+        let target = format!("{} {}", tool.name, path.as_deref().unwrap_or(""));
+        let text = match requested_read_range(&name, tool) {
+            Some(range) => format!("{target} ({range})"),
+            None => target,
+        };
+        (Kind::FileRef, text)
     } else if policy.todo_tools.contains(&name) {
         let text = tool
             .input
@@ -387,6 +389,46 @@ fn render_tool(tool: &ToolCall, policy: &SegmentPolicy) -> Option<RenderedItem> 
         path,
         paths,
     })
+}
+
+fn requested_read_range(name: &str, tool: &ToolCall) -> Option<String> {
+    if name != "read" || !tool.ok || !has_read_file_target(&tool.input) {
+        return None;
+    }
+    let start = read_range_field(&tool.input, "offset")?;
+    let count = read_range_field(&tool.input, "limit")?;
+    match (start, count) {
+        (Some(start), Some(count)) => {
+            let end = start.checked_add(count.checked_sub(1)?)?;
+            Some(if start == end {
+                format!("requested line {start}")
+            } else {
+                format!("requested lines {start}-{end}")
+            })
+        }
+        (Some(start), None) => Some(format!("requested start line {start}")),
+        (None, Some(1)) => Some("requested first line".to_owned()),
+        (None, Some(count)) => Some(format!("requested first {count} lines")),
+        (None, None) => None,
+    }
+}
+
+fn has_read_file_target(input: &Value) -> bool {
+    ["filePath", "path", "file"]
+        .iter()
+        .find_map(|key| input.get(key).and_then(Value::as_str))
+        .is_some_and(|path| !path.trim().is_empty())
+}
+
+fn read_range_field(input: &Value, key: &str) -> Option<Option<u32>> {
+    match input.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(value) => value
+            .as_u64()
+            .filter(|number| *number > 0)
+            .and_then(|number| u32::try_from(number).ok())
+            .map(Some),
+    }
 }
 
 fn render_question_answers(input: &Value, output: &str) -> String {

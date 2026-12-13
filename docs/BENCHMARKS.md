@@ -449,6 +449,12 @@ These measurements describe particular sessions and small experiments, not expec
 - **Not measured here:** echo thresholds (the corpus predates the `recalled` column, so no segment is flagged) and digest selection rules (retrieval does not exercise digests); the golden suite freezes their current behaviour.
 - **Caveats:** one corpus dominated by one development project, 60 single-target questions written by one agent, one run per variant; differences of one or two questions are within noise.
 
+## Requested line ranges for file reads
+
+2026-12-13, issue #15: release `725b836de77b` versus the range suffix on fresh SQLite stores with the same private 384-dimensional model. Ingest 24 synthetic successful reads, eight disjoint ranges for each of three files. Each question names the file and requested start line, not the end line. With project scope and k=50, exact read-source hits rose from 3/24 to 24/24 at rank one and from 18/24 to 24/24 at top six. Filename-only queries returned the right path first for all three files in both builds. The 24 segment IDs and paths matched, and no tool output markers appeared in stored text.
+
+This checks disambiguation when a line number is known. It does not test questions about file contents or reproduce the 30k-segment issue corpus.
+
 ## Replaying unchanged chunks
 
 - 2026-12-13, issue #16: compare `b5e0cea18fc5` with the stored-vector reuse change on throwaway release daemons, four inference threads, identical private 384-dimensional weights. Each of three fresh databases per build received eight distinct short synthetic assistant notes, five identical replays, then a replay changing one note. The new build also included the historical task query change; this fixture contained no tasks.
