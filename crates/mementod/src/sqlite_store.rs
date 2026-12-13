@@ -396,6 +396,22 @@ pub(super) fn sql_filter(filter: &ScopeFilter) -> Result<(String, Vec<Value>)> {
             values.push(Value::Text(kind_name(kind)?));
         }
     }
+    if !filter.hidden_sessions.is_empty() {
+        let pairs = filter
+            .hidden_sessions
+            .iter()
+            .flat_map(|(harness, sessions)| {
+                sessions
+                    .iter()
+                    .map(move |session| (harness.as_str(), session.as_str()))
+            })
+            .collect::<Vec<_>>();
+        clauses.push(
+            "(segments.harness, segments.session) NOT IN (SELECT json_extract(pair.value, '$[0]'), json_extract(pair.value, '$[1]') FROM json_each(?) AS pair)"
+                .to_owned(),
+        );
+        values.push(Value::Text(serde_json::to_string(&pairs)?));
+    }
     Ok((clauses.join(" AND "), values))
 }
 
@@ -428,6 +444,10 @@ pub(super) fn matches_filter(segment: &Segment, filter: &ScopeFilter) -> bool {
             .kinds
             .as_ref()
             .is_none_or(|kinds| kinds.contains(&segment.kind))
+        && filter
+            .hidden_sessions
+            .get(segment.harness.as_str())
+            .is_none_or(|sessions| !sessions.contains(segment.session.as_str()))
 }
 
 pub(super) struct StoredSegment {

@@ -42,6 +42,13 @@ pub(crate) async fn search_hits(
             return Ok(Vec::new());
         }
     }
+    let mut hidden_sessions = BTreeMap::<String, BTreeSet<String>>::new();
+    for key in &hidden {
+        hidden_sessions
+            .entry(key.harness.clone())
+            .or_default()
+            .insert(key.session.clone());
+    }
     let filter = ScopeFilter {
         harness: None,
         project: (request.scope != Scope::Global).then_some(request.project.clone()),
@@ -49,6 +56,7 @@ pub(crate) async fn search_hits(
         sessions: None,
         lineage,
         kinds: request.kinds.clone(),
+        hidden_sessions,
     };
     let excluded_sources = request
         .exclude_sources
@@ -152,6 +160,7 @@ async fn latest_keyed_segments(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::embed::FakeEmbedder;
 
     fn segment(harness: &str, session: &str, source_id: &str, chunk_index: u32) -> Segment {
         Segment {
@@ -257,5 +266,125 @@ mod tests {
                 session: "s".into(),
             }
         );
+    }
+
+    #[tokio::test]
+    async fn hidden_sessions_are_filtered_before_project_global_and_lineage_limits() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::sqlite(
+            directory.path().join("hidden-search.db"),
+            std::sync::Arc::new(FakeEmbedder),
+        )
+        .await
+        .unwrap();
+        store.ensure_schema().await.unwrap();
+        let now = chrono::Utc::now();
+        let mut segments = Vec::new();
+        for index in 0..51 {
+            let harness = if index % 2 == 0 { "opencode" } else { "codex" };
+            let session = format!("hidden-{index}");
+            store
+                .upsert_session(memento_core::protocol::SessionRecord {
+                    harness: harness.into(),
+                    project: "p".into(),
+                    session: session.clone(),
+                    parent: None,
+                    parent_harness: None,
+                    parent_cutoff: None,
+                    retention: Default::default(),
+                    title: None,
+                    created: None,
+                    last_active_at: None,
+                    deleted_at: Some(now),
+                    deleted_reason: None,
+                    collected_at: None,
+                })
+                .await
+                .unwrap();
+            let mut candidate = segment(harness, &session, "hidden-source", 0);
+            candidate.id = uuid::Uuid::from_u128(index + 1);
+            candidate.text = "distinctive retrieval target".into();
+            segments.push(candidate);
+        }
+        let mut visible = segment("visible-harness", "hidden-0", "visible-source", 0);
+        visible.id = uuid::Uuid::from_u128(u128::MAX);
+        visible.text = "distinctive retrieval target".into();
+        let visible_id = visible.id;
+        segments.push(visible);
+
+        let retained = memento_core::lineage::SessionKey {
+            harness: "opencode".into(),
+            session: "retained-parent".into(),
+        };
+        store
+            .upsert_session(memento_core::protocol::SessionRecord {
+                harness: retained.harness.clone(),
+                project: "p".into(),
+                session: retained.session.clone(),
+                parent: None,
+                parent_harness: None,
+                parent_cutoff: None,
+                retention: Default::default(),
+                title: None,
+                created: None,
+                last_active_at: None,
+                deleted_at: Some(now),
+                deleted_reason: None,
+                collected_at: None,
+            })
+            .await
+            .unwrap();
+        let mut ancestor_segment =
+            segment(&retained.harness, &retained.session, "lineage-source", 0);
+        ancestor_segment.id = uuid::Uuid::from_u128(u128::MAX - 1);
+        ancestor_segment.text = "lineage-only retrieval marker".into();
+        let ancestor_id = ancestor_segment.id;
+        segments.push(ancestor_segment);
+        store.upsert_segments(&segments).await.unwrap();
+
+        for scope in [Scope::Project, Scope::Global] {
+            let request = SearchRequest {
+                harness: "opencode".into(),
+                project: "p".into(),
+                session: "requester".into(),
+                query: "distinctive retrieval target".into(),
+                scope,
+                k: 8,
+                kinds: None,
+                exclude_sources: Vec::new(),
+                explain: true,
+            };
+            let hits = search_hits(&store, &RerankConfig::default(), &request, None)
+                .await
+                .unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].id, visible_id);
+            assert_eq!(hits[0].explain.as_ref().unwrap().fused_score, 1.0);
+        }
+
+        let request = SearchRequest {
+            harness: "opencode".into(),
+            project: "p".into(),
+            session: "child".into(),
+            query: "lineage-only retrieval marker".into(),
+            scope: Scope::Lineage,
+            k: 8,
+            kinds: None,
+            exclude_sources: Vec::new(),
+            explain: false,
+        };
+        let hits = search_hits(
+            &store,
+            &RerankConfig::default(),
+            &request,
+            Some(vec![Ancestor {
+                key: retained,
+                cutoff: None,
+            }]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, ancestor_id);
     }
 }

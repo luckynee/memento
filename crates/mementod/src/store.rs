@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use anyhow::{Context, Result};
 use memento_core::{
@@ -19,6 +19,7 @@ pub struct ScopeFilter {
     pub sessions: Option<Vec<SessionKey>>,
     pub lineage: Option<Vec<memento_core::lineage::Ancestor>>,
     pub kinds: Option<Vec<Kind>>,
+    pub hidden_sessions: BTreeMap<String, BTreeSet<String>>,
 }
 
 pub type Store = crate::sqlite_store::SqliteStore;
