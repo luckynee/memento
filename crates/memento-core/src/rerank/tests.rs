@@ -241,9 +241,197 @@ fn only_newest_task_per_harness_and_session_keeps_ranked_position() {
         &disabled,
         6,
     );
-    assert!(unchanged.iter().any(|hit| hit.text == "old-task"));
-    assert!(unchanged.iter().any(|hit| hit.text == "new-task"));
-    assert!(unchanged.iter().any(|hit| hit.text == "other-harness-task"));
+    assert_eq!(
+        texts(&unchanged),
+        [
+            "old-task",
+            "approved implementation plan",
+            "new-task",
+            "other-task",
+            "other-harness-task"
+        ]
+    );
+}
+
+const HISTORICAL_TASK_QUERIES: [&str; 10] = [
+    "What was still pending when the importer crashed?",
+    "After the backend port, which steps were still pending on the pilot-3 todo list?",
+    "Which tasks were open before rollout?",
+    "Show the previous to-do list",
+    "What tasks remained after rollout?",
+    "What tasks did we finish yesterday?",
+    "Which tasks were pending?",
+    "What was on the to-do list before rollout?",
+    "Which tasks were on my checklist last week?",
+    "Show me the tasks from last month",
+];
+
+const COLLAPSING_TASK_QUERIES: [&str; 9] = [
+    "What is still pending after the migration?",
+    "approved implementation plan",
+    "What was the prior state of the cache?",
+    "What is the latest todo list compared to the previous one?",
+    "Which tasks were open before the current rollout?",
+    "What tasks did we finish?",
+    "What is on the to-do list?",
+    "What was on the current checklist?",
+    "Which tasks were on hold before the last deploy?",
+];
+
+fn task_snapshot_candidates() -> Vec<Candidate> {
+    let mut older = candidate("older snapshot", 0, 1.0);
+    older.segment.kind = Kind::Task;
+    let mut older_tail = older.clone();
+    older_tail.segment.text = "older snapshot tail".into();
+    older_tail.segment.chunk_index = 1;
+    older_tail.segment.id = Uuid::from_u128(1);
+    older_tail.fused_score = 0.95;
+    let mut newer = candidate("newer snapshot", 2, 0.3);
+    newer.segment.kind = Kind::Task;
+    vec![
+        older,
+        older_tail,
+        newer,
+        candidate("a", 2, 0.9),
+        candidate("b", 2, 0.8),
+        candidate("c", 2, 0.7),
+    ]
+}
+
+#[test]
+fn historical_task_queries_keep_older_snapshots_at_their_scored_position() {
+    for query in HISTORICAL_TASK_QUERIES {
+        let hits = rerank(
+            query,
+            task_snapshot_candidates(),
+            &RerankConfig::default(),
+            3,
+        );
+        assert_eq!(texts(&hits), ["older snapshot", "a", "b"], "{query}");
+        let mut reversed = task_snapshot_candidates();
+        reversed.reverse();
+        assert_eq!(
+            hits,
+            rerank(query, reversed, &RerankConfig::default(), 3),
+            "{query}"
+        );
+        let all = rerank(
+            query,
+            task_snapshot_candidates(),
+            &RerankConfig::default(),
+            10,
+        );
+        assert_eq!(
+            texts(&all),
+            ["older snapshot", "a", "b", "c", "newer snapshot"],
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn current_and_ambiguous_task_queries_still_collapse_older_snapshots() {
+    for query in COLLAPSING_TASK_QUERIES {
+        let hits = rerank(
+            query,
+            task_snapshot_candidates(),
+            &RerankConfig::default(),
+            3,
+        );
+        assert_eq!(texts(&hits), ["a", "b", "c"], "{query}");
+    }
+}
+
+#[test]
+fn disabled_collapse_in_config_or_policy_keeps_scored_order_for_any_query() {
+    let disabled = RerankConfig {
+        collapse_task_snapshots: false,
+        ..RerankConfig::default()
+    };
+    let enabled = RerankConfig::default();
+    let latest = LatestKeys::new();
+    let currents = HashMap::new();
+    for (config, policy_rerank) in [(&disabled, &enabled), (&enabled, &disabled)] {
+        let policy = MemoryPolicy {
+            rerank: policy_rerank.clone(),
+            ..MemoryPolicy::default()
+        };
+        let options = RerankOptions {
+            config,
+            policy: &policy,
+            latest: &latest,
+            currents: &currents,
+            explain: false,
+        };
+        for query in [HISTORICAL_TASK_QUERIES[0], COLLAPSING_TASK_QUERIES[0]] {
+            let hits = rerank_with(query, task_snapshot_candidates(), 3, &options);
+            assert_eq!(texts(&hits), ["older snapshot", "a", "b"], "{query}");
+        }
+    }
+}
+
+#[test]
+fn rerank_wrappers_honor_disabled_collapse_in_config() {
+    let disabled = RerankConfig {
+        collapse_task_snapshots: false,
+        ..RerankConfig::default()
+    };
+    let query = COLLAPSING_TASK_QUERIES[0];
+    let expected = ["older snapshot", "a", "b"];
+    let plain = rerank(query, task_snapshot_candidates(), &disabled, 3);
+    assert_eq!(texts(&plain), expected);
+    let keyed_run = rerank_keyed(
+        query,
+        task_snapshot_candidates(),
+        &disabled,
+        3,
+        &LatestKeys::new(),
+    );
+    assert_eq!(keyed_run, plain);
+    let with_currents = rerank_with_currents(
+        query,
+        task_snapshot_candidates(),
+        &disabled,
+        3,
+        &LatestKeys::new(),
+        &HashMap::new(),
+    );
+    assert_eq!(with_currents, plain);
+    let collapsed = rerank(
+        query,
+        task_snapshot_candidates(),
+        &RerankConfig::default(),
+        3,
+    );
+    assert_eq!(texts(&collapsed), ["a", "b", "c"]);
+}
+
+#[test]
+fn historical_task_intent_requires_task_and_past_wording_on_word_boundaries() {
+    for query in HISTORICAL_TASK_QUERIES {
+        assert!(is_historical_task_query(query), "{query}");
+    }
+    for query in [
+        "SHOW THE PREVIOUS TO-DO LIST",
+        "Earlier backlog?",
+        "which checklist items were already done",
+    ] {
+        assert!(is_historical_task_query(query), "{query}");
+    }
+    for query in COLLAPSING_TASK_QUERIES {
+        assert!(!is_historical_task_query(query), "{query}");
+    }
+    for query in [
+        "What was the task about?",
+        "Show the previoustodo list",
+        "Show the pretasks from before",
+        "The backlogged queue was open",
+        "What was done before rollout?",
+        "Show the previous to-do list now",
+        "",
+    ] {
+        assert!(!is_historical_task_query(query), "{query}");
+    }
 }
 
 #[test]

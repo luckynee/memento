@@ -201,6 +201,12 @@ These measurements describe particular sessions and small experiments, not expec
 - **Results:** rank of the assistant note that held the approved plan (2026-12-05T18:54Z), before -> after: 30 -> 17, 18 -> 9, 12 -> 9. Before, older task snapshots of the same session held ranks 1-3; after, only the newest snapshot per harness and session keeps its scored position and older ones fall below the returned top 50. Fused scores are unchanged. A task demotion factor was not needed.
 - **Not measured:** `scripts/retrieval-bench.py` could not run. Its baseline database was a symlink into a cleared `/tmp` scratchpad, and none of the tuning, held-out or heldout2 targets exist in the live store or its `.v1`/`.v2`/`.v3-incident` backups (at most 6 of 60 heldout2 targets in `.v1-backup`); the projects were re-imported with new source ids. A durable evaluation corpus is needed before the next ranking change.
 
+### Historical task queries
+
+- 2026-12-13, issue #14: compared `b5e0cea18fc5` with the conditional task grouping change and vector reuse on isolated release daemons with the same private 384-dimensional model. In three runs with two task snapshots and eight unrelated notes, the relevant older list rose from rank 10 to 1 for both an explicit previous-list request and a question about what was pending when a migration began. A present-tense pending question and an approved-plan query kept identical top-six IDs and order.
+- A separate diagnostic replayed 177 screened task segments and 30 selected distractors from a single session as distinct sources, preserving relative order with synthetic timestamps. The one explicit historical task question moved from rank 19 to 1. The three other questions targeting task records did not ask about task history: their top-six lists were unchanged, and their targets stayed at ranks 16, 20 and 21. This was a deliberately selected subset, not an overall recall estimate or a reproduction of the issue's 142-question benchmark.
+- All 406 searches on a separate 4,402-segment synthetic regression set reproduced the baseline rankings. That set contains **no task snapshots** and only checks unrelated search behavior.
+
 ## Real usage audit
 
 - **Date and environment:** 2026-11-26; OpenCode 2.4.1, real sessions, read-only audit of `opencode.db`. The models and provider versions for the individual observations were not recorded in the map.

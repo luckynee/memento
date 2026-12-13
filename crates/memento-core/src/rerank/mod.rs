@@ -14,7 +14,10 @@ pub use score::{IDENTIFIER_SEPARATORS, QUESTION_START_WORDS};
 #[cfg(test)]
 use score::{contains_identifier, is_identifier, is_question};
 
-use order::{arrange_keyed, arrange_tasks, group_of, is_superseded};
+use order::{
+    arrange_keyed, arrange_tasks, group_of, has_task_snapshots_to_collapse,
+    is_historical_task_query, is_superseded,
+};
 use score::{ScoreParts, kind_order, score_candidates};
 
 #[derive(Debug, Clone)]
@@ -112,7 +115,11 @@ pub fn rerank_with(
         duplicates_removed,
         demote_recalled,
     };
-    let arranged = if policy.rerank.collapse_task_snapshots {
+    let collapse_tasks = options.config.collapse_task_snapshots
+        && policy.rerank.collapse_task_snapshots
+        && has_task_snapshots_to_collapse(&deduplicated)
+        && !is_historical_task_query(query);
+    let arranged = if collapse_tasks {
         arrange_tasks(deduplicated)
     } else {
         deduplicated

@@ -4,6 +4,109 @@ use crate::{protocol::Kind, segment::Segment};
 
 pub type LatestKeys = std::collections::HashMap<(String, String), crate::key::KeyLatest>;
 
+const TASK_NOUNS: &[&str] = &[
+    "task",
+    "tasks",
+    "todo",
+    "todos",
+    "to-do",
+    "to-dos",
+    "backlog",
+    "backlogs",
+    "checklist",
+    "checklists",
+];
+const PENDING_STATES: &[&str] = &["pending", "outstanding", "unfinished"];
+const HISTORICAL_MARKERS: &[&str] = &[
+    "previous",
+    "previously",
+    "earlier",
+    "prior",
+    "older",
+    "former",
+    "historical",
+    "history",
+    "yesterday",
+];
+const PAST_STATE_VERBS: &[&str] = &["remained"];
+const CURRENT_MARKERS: &[&str] = &["current", "currently", "latest", "newest", "now"];
+const PAST_COPULAS: &[&str] = &["was", "were"];
+const STATE_ADVERBS: &[&str] = &["still", "already"];
+const LIST_DETERMINERS: &[&str] = &[
+    "the", "a", "an", "my", "our", "your", "their", "this", "that",
+];
+const PAST_PERIODS: &[&str] = &["week", "month", "year"];
+const PAST_STATES: &[&str] = &[
+    "pending",
+    "outstanding",
+    "unfinished",
+    "incomplete",
+    "open",
+    "remaining",
+    "left",
+    "blocked",
+    "done",
+    "finished",
+    "completed",
+];
+
+pub(super) fn has_task_snapshots_to_collapse<T>(ordered: &[(T, Segment)]) -> bool {
+    ordered
+        .iter()
+        .filter(|(_, segment)| segment.kind == Kind::Task)
+        .nth(1)
+        .is_some()
+}
+
+pub(super) fn is_historical_task_query(query: &str) -> bool {
+    let lowered = query.to_ascii_lowercase();
+    let words: Vec<&str> = lowered
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '-'))
+        .map(|word| word.trim_matches('-'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let contains_any = |list: &[&str]| words.iter().any(|word| list.contains(word));
+    if !(contains_any(TASK_NOUNS) || contains_any(PENDING_STATES)) || contains_any(CURRENT_MARKERS)
+    {
+        return false;
+    }
+    contains_any(HISTORICAL_MARKERS)
+        || contains_any(PAST_STATE_VERBS)
+        || has_past_state_phrase(&words)
+        || has_past_list_phrase(&words)
+        || has_last_period_phrase(&words)
+}
+
+fn has_past_list_phrase(words: &[&str]) -> bool {
+    words.iter().enumerate().any(|(index, word)| {
+        if !PAST_COPULAS.contains(word) || words.get(index + 1) != Some(&"on") {
+            return false;
+        }
+        let after_on = &words[index + 2..];
+        let list_noun = match after_on.first() {
+            Some(determiner) if LIST_DETERMINERS.contains(determiner) => after_on.get(1),
+            first => first,
+        };
+        list_noun.is_some_and(|noun| TASK_NOUNS.contains(noun))
+    })
+}
+
+fn has_last_period_phrase(words: &[&str]) -> bool {
+    words
+        .windows(2)
+        .any(|pair| pair[0] == "last" && PAST_PERIODS.contains(&pair[1]))
+}
+
+fn has_past_state_phrase(words: &[&str]) -> bool {
+    words.iter().enumerate().any(|(index, word)| {
+        PAST_COPULAS.contains(word)
+            && words[index + 1..]
+                .iter()
+                .find(|next| !STATE_ADVERBS.contains(*next))
+                .is_some_and(|state| PAST_STATES.contains(state))
+    })
+}
+
 pub(super) fn is_superseded(segment: &Segment, latest: &LatestKeys) -> bool {
     segment.key.as_ref().is_some_and(|key| {
         latest
