@@ -454,6 +454,34 @@
     }
 
     #[tokio::test]
+    async fn retried_repeat_stays_discarded_after_a_later_change() {
+        let original = long_note("64");
+        let changed = long_note("128");
+        let repeat = prose_segment("repeat", Kind::AssistantNote, &original, "2026-01-01T00:00:01Z");
+        let (store, counts) = ingest_in_order(&[
+            prose_segment("first", Kind::AssistantNote, &original, "2026-01-01T00:00:00Z"),
+            repeat.clone(),
+            prose_segment("changed", Kind::AssistantNote, &changed, "2026-01-01T00:00:02Z"),
+        ])
+        .await;
+        assert_eq!(counts, vec![(1, 0), (0, 1), (1, 0)]);
+        let lineage = [Ancestor {
+            key: SessionKey {
+                harness: "h".into(),
+                session: "s".into(),
+            },
+            cutoff: None,
+        }];
+        let roles = HashMap::from([("repeat".to_owned(), Role::Assistant)]);
+        let retried = store
+            .ingest_segments(std::slice::from_ref(&repeat), &roles, &lineage, 0.95, 0.8)
+            .await
+            .unwrap();
+        assert_eq!(retried, (0, 1));
+        assert_eq!(stored_sources(&store).await, ["changed", "first"]);
+    }
+
+    #[tokio::test]
     async fn ingest_keeps_todo_snapshots_with_changed_status() {
         let before = todo_snapshot("in_progress");
         let after = todo_snapshot("completed");

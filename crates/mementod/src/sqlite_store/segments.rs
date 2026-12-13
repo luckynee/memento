@@ -137,6 +137,7 @@ impl SqliteStore {
                                         && candidate.provenance.as_deref()
                                             == Some(segment.tool.as_deref().unwrap_or_default())
                                         && candidate.segment.source_id != segment.source_id
+                                        && candidate.segment.ts <= segment.ts
                                 })
                                 .collect::<Vec<_>>();
                             let mut scored = candidates
