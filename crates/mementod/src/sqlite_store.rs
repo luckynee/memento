@@ -6,6 +6,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, ensure};
 use memento_core::{
+    equivalence::shingle_jaccard,
     lineage::{Ancestor, SessionKey},
     protocol::{ContinuationRecord, Role, SessionRecord},
     segment::Segment,
@@ -17,7 +18,6 @@ use crate::{
     embed::{Embedder, LEGACY_EMBEDDING_MODEL},
     store::{
         CONTINUATION_NAMESPACE, SESSION_NAMESPACE, ScopeFilter, kind_name, prose_kind, role_name,
-        shingle_jaccard,
     },
 };
 

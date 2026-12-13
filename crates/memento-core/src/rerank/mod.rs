@@ -6,6 +6,7 @@ use crate::protocol::{HitExplanation, Kind, SearchHit};
 use crate::segment::Segment;
 mod order;
 mod score;
+mod versions;
 
 #[cfg(test)]
 use chrono::Duration;
@@ -19,6 +20,7 @@ use order::{
     is_historical_task_query, is_superseded,
 };
 use score::{ScoreParts, kind_order, score_candidates};
+use versions::{defer_restatements, order_versions_newest_first};
 
 #[derive(Debug, Clone)]
 pub struct Candidate {
@@ -115,6 +117,7 @@ pub fn rerank_with(
         duplicates_removed,
         demote_recalled,
     };
+    let deduplicated = arrange_versions(deduplicated, options.config, policy);
     let collapse_tasks = options.config.collapse_task_snapshots
         && policy.rerank.collapse_task_snapshots
         && has_task_snapshots_to_collapse(&deduplicated)
@@ -175,6 +178,26 @@ fn drop_repeated_sources(
         .collect();
     let removed = total - kept.len();
     (kept, removed)
+}
+
+fn arrange_versions(
+    ordered: Vec<(ScoreParts, Segment)>,
+    config: &RerankConfig,
+    policy: &MemoryPolicy,
+) -> Vec<(ScoreParts, Segment)> {
+    let deferred = if config.defer_restatements && policy.rerank.defer_restatements {
+        defer_restatements(ordered)
+    } else {
+        ordered
+    };
+    if !(config.order_versions_newest_first && policy.rerank.order_versions_newest_first) {
+        return deferred;
+    }
+    order_versions_newest_first(
+        deferred,
+        RerankConfig::DEFAULT_VERSION_SIMILARITY,
+        RerankConfig::VERSION_ORDER_WINDOW,
+    )
 }
 
 fn build_hit(

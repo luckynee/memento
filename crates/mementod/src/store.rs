@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use memento_core::{
@@ -40,24 +40,6 @@ pub(crate) fn role_name(role: Option<Role>) -> &'static str {
     }
 }
 
-pub(crate) fn shingle_jaccard(left: &str, right: &str) -> f32 {
-    fn shingles(text: &str) -> HashSet<Vec<String>> {
-        let words = text
-            .split(|character: char| !character.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .map(str::to_lowercase)
-            .collect::<Vec<_>>();
-        words.windows(3).map(<[String]>::to_vec).collect()
-    }
-    let left = shingles(left);
-    let right = shingles(right);
-    let union = left.union(&right).count();
-    if union == 0 {
-        return 0.0;
-    }
-    left.intersection(&right).count() as f32 / union as f32
-}
-
 pub(crate) fn kind_name(kind: &Kind) -> Result<String> {
     serde_json::to_value(kind)?
         .as_str()
@@ -70,13 +52,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn duplicate_shingles_are_normalized_and_need_three_words() {
-        assert_eq!(
-            shingle_jaccard("One, TWO three four", "one two THREE four"),
-            1.0
-        );
-        assert_eq!(shingle_jaccard("one two", "one two"), 0.0);
-        assert_eq!(shingle_jaccard("one two three", "different two three"), 0.0);
+    fn prose_kinds_exclude_file_changes() {
         assert!(prose_kind(Kind::Decision));
         assert!(!prose_kind(Kind::FileChange));
     }

@@ -1074,3 +1074,196 @@ fn explanation_is_absent_unless_requested() {
     let json = serde_json::to_value(&hits[0]).unwrap();
     assert!(json.get("explain").is_none());
 }
+
+const EXPORT_BATCH_64: &str = "The nightly export job writes compressed batches to the archive bucket with a batch size of 64";
+const EXPORT_BATCH_128: &str = "The nightly export job writes compressed batches to the archive bucket with a batch size of 128";
+
+fn timed_note(source: &str, text: &str, hours: i64, score: f32) -> Candidate {
+    let mut item = note(source, text, false, score);
+    item.segment.ts += Duration::hours(hours);
+    item
+}
+
+fn version_pair() -> (Candidate, Candidate) {
+    (
+        timed_note("older", EXPORT_BATCH_64, 0, 1.0),
+        timed_note("newer", EXPORT_BATCH_128, 1, 0.5),
+    )
+}
+
+fn without_reordering() -> RerankConfig {
+    RerankConfig {
+        defer_restatements: false,
+        order_versions_newest_first: false,
+        ..RerankConfig::default()
+    }
+}
+
+#[test]
+fn newer_version_takes_the_older_versions_position() {
+    assert!(
+        crate::equivalence::shingle_jaccard(EXPORT_BATCH_64, EXPORT_BATCH_128)
+            >= RerankConfig::DEFAULT_VERSION_SIMILARITY
+    );
+    let (older, newer) = version_pair();
+    let filler = timed_note("filler", "Logs rotate weekly on the build host", 0, 0.8);
+    let candidates = vec![older, filler, newer];
+    let scored = rerank(
+        "nightly export",
+        candidates.clone(),
+        &without_reordering(),
+        6,
+    );
+    assert_eq!(
+        texts(&scored),
+        [
+            EXPORT_BATCH_64,
+            "Logs rotate weekly on the build host",
+            EXPORT_BATCH_128
+        ]
+    );
+    let hits = rerank("nightly export", candidates, &RerankConfig::default(), 6);
+    assert_eq!(
+        texts(&hits),
+        [
+            EXPORT_BATCH_128,
+            "Logs rotate weekly on the build host",
+            EXPORT_BATCH_64
+        ]
+    );
+    assert_eq!(hits[0].score, scored[2].score);
+    assert_eq!(hits[2].score, scored[0].score);
+}
+
+#[test]
+fn ineligible_or_dissimilar_pairs_keep_scored_order() {
+    let (older, newer) = version_pair();
+    let mut decision = newer.clone();
+    decision.segment.kind = Kind::Decision;
+    let mut keyed_older = older.clone();
+    keyed_older.segment.key = Some("export.batch".into());
+    let mut recalled_newer = newer.clone();
+    recalled_newer.segment.recalled = true;
+    let mut task_older = older.clone();
+    task_older.segment.kind = Kind::Task;
+    task_older.segment.session = "s1".into();
+    let mut task_newer = newer.clone();
+    task_newer.segment.kind = Kind::Task;
+    task_newer.segment.session = "s2".into();
+    let dissimilar_older = timed_note("older", "Batch size 64 for nightly export", 0, 1.0);
+    let dissimilar_newer = timed_note("newer", "Batch size 128 for nightly export", 1, 0.5);
+    let cases = [
+        vec![older.clone(), decision],
+        vec![keyed_older, newer],
+        vec![older, recalled_newer],
+        vec![task_older, task_newer],
+        vec![dissimilar_older, dissimilar_newer],
+    ];
+    for candidates in cases {
+        let expected = rerank(
+            "nightly export",
+            candidates.clone(),
+            &without_reordering(),
+            6,
+        );
+        let hits = rerank("nightly export", candidates, &RerankConfig::default(), 6);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits, expected);
+    }
+}
+
+#[test]
+fn versions_outside_the_order_window_are_not_moved() {
+    let (older, newer) = version_pair();
+    let mut candidates = vec![older];
+    for index in 0..RerankConfig::VERSION_ORDER_WINDOW {
+        candidates.push(timed_note(
+            &format!("filler-{index}"),
+            &format!("filler {index}"),
+            0,
+            0.9 - index as f32 * 0.001,
+        ));
+    }
+    let mut newer = newer;
+    newer.fused_score = 0.1;
+    candidates.push(newer);
+    let hits = rerank("nightly export", candidates, &RerankConfig::default(), 100);
+    assert_eq!(hits.len(), RerankConfig::VERSION_ORDER_WINDOW + 2);
+    assert_eq!(hits[0].text, EXPORT_BATCH_64);
+    assert_eq!(hits.last().unwrap().text, EXPORT_BATCH_128);
+}
+
+#[test]
+fn restatements_from_other_sources_move_after_all_other_candidates() {
+    let candidates = vec![
+        timed_note("first", "Use SQLite for storage.", 0, 1.0),
+        timed_note("echo", "use sqlite   for storage", 0, 0.9),
+        timed_note("other", "Logs rotate weekly on the build host", 0, 0.5),
+        timed_note("last", "Deploys need two approvals", 0, 0.3),
+    ];
+    let hits = rerank("storage", candidates, &RerankConfig::default(), 6);
+    assert_eq!(
+        texts(&hits),
+        [
+            "Use SQLite for storage.",
+            "Logs rotate weekly on the build host",
+            "Deploys need two approvals",
+            "use sqlite   for storage",
+        ]
+    );
+}
+
+#[test]
+fn changed_values_and_other_kinds_are_not_deferred() {
+    let config = RerankConfig {
+        order_versions_newest_first: false,
+        ..RerankConfig::default()
+    };
+    let mut decision_echo = timed_note("decision", "use sqlite for storage", 0, 0.8);
+    decision_echo.segment.kind = Kind::Decision;
+    let candidates = vec![
+        timed_note("older", EXPORT_BATCH_64, 0, 1.0),
+        timed_note("newer", EXPORT_BATCH_128, 0, 0.9),
+        timed_note("first", "Use SQLite for storage.", 0, 0.85),
+        decision_echo,
+        timed_note("other", "Logs rotate weekly on the build host", 0, 0.5),
+    ];
+    let expected = rerank("storage", candidates.clone(), &without_reordering(), 6);
+    assert_eq!(rerank("storage", candidates, &config, 6), expected);
+}
+
+#[test]
+fn disabled_reordering_keeps_scored_order() {
+    let (older, newer) = version_pair();
+    let candidates = vec![
+        older,
+        timed_note("first", "Use SQLite for storage.", 0, 0.9),
+        timed_note("echo", "use sqlite for storage", 0, 0.85),
+        timed_note("other", "Logs rotate weekly on the build host", 0, 0.7),
+        newer,
+    ];
+    let disabled = rerank("storage", candidates.clone(), &without_reordering(), 6);
+    assert_eq!(
+        texts(&disabled),
+        [
+            EXPORT_BATCH_64,
+            "Use SQLite for storage.",
+            "use sqlite for storage",
+            "Logs rotate weekly on the build host",
+            EXPORT_BATCH_128,
+        ]
+    );
+    let scores = disabled.iter().map(|hit| hit.score).collect::<Vec<_>>();
+    assert!(scores.windows(2).all(|pair| pair[0] >= pair[1]));
+    let enabled = rerank("storage", candidates, &RerankConfig::default(), 6);
+    assert_eq!(
+        texts(&enabled),
+        [
+            EXPORT_BATCH_128,
+            "Use SQLite for storage.",
+            "Logs rotate weekly on the build host",
+            EXPORT_BATCH_64,
+            "use sqlite for storage",
+        ]
+    );
+}

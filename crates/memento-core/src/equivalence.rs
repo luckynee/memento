@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::protocol::Kind;
 
 pub const RESTATEMENT_FUNCTION_WORDS: &[&str] = &[
@@ -37,10 +39,39 @@ pub fn content_tokens(text: &str) -> Vec<String> {
 }
 
 pub fn is_restatement(kind: Kind, left: &str, right: &str) -> bool {
+    restatement_tokens(kind, left) == restatement_tokens(kind, right)
+}
+
+pub fn restatement_tokens(kind: Kind, text: &str) -> Vec<String> {
     match kind {
-        Kind::Decision | Kind::Constraint => surface_tokens(left) == surface_tokens(right),
-        _ => content_tokens(left) == content_tokens(right),
+        Kind::Decision | Kind::Constraint => surface_tokens(text),
+        _ => content_tokens(text),
     }
+}
+
+pub const SHINGLE_WORDS: usize = 3;
+
+pub fn shingle_words(text: &str) -> Vec<String> {
+    text.split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+pub fn shingle_jaccard(left: &str, right: &str) -> f32 {
+    let shingles = |text: &str| -> HashSet<Vec<String>> {
+        shingle_words(text)
+            .windows(SHINGLE_WORDS)
+            .map(<[String]>::to_vec)
+            .collect()
+    };
+    let left = shingles(left);
+    let right = shingles(right);
+    let union = left.union(&right).count();
+    if union == 0 {
+        return 0.0;
+    }
+    left.intersection(&right).count() as f32 / union as f32
 }
 
 fn remove_thousands_separators(text: &str) -> String {
@@ -189,6 +220,20 @@ mod tests {
         assert!(is_restatement(Kind::Task, left, right));
         assert!(!is_restatement(Kind::Decision, left, right));
         assert!(!is_restatement(Kind::Constraint, left, right));
+    }
+
+    #[test]
+    fn duplicate_shingles_are_normalized_and_need_three_words() {
+        assert_eq!(
+            shingle_jaccard("One, TWO three four", "one two THREE four"),
+            1.0
+        );
+        assert_eq!(shingle_jaccard("one two", "one two"), 0.0);
+        assert_eq!(shingle_jaccard("one two three", "different two three"), 0.0);
+        assert_eq!(
+            shingle_jaccard("alpha beta gamma delta", "alpha beta gamma epsilon"),
+            1.0 / 3.0
+        );
     }
 
     #[test]

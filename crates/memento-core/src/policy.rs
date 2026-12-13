@@ -14,6 +14,8 @@ pub struct RerankConfig {
     pub one_chunk_per_source: bool,
     pub drop_progress_narration: bool,
     pub collapse_task_snapshots: bool,
+    pub defer_restatements: bool,
+    pub order_versions_newest_first: bool,
 }
 
 pub const DIGEST_SECTION_SHARES: [usize; 7] = [27, 8, 8, 32, 7, 11, 7];
@@ -31,6 +33,8 @@ impl Default for RerankConfig {
             one_chunk_per_source: true,
             drop_progress_narration: true,
             collapse_task_snapshots: true,
+            defer_restatements: true,
+            order_versions_newest_first: true,
         }
     }
 }
@@ -43,6 +47,8 @@ impl RerankConfig {
     pub const DEFAULT_PROSE_COMMAND_FACTOR: f32 = 0.6;
     pub const DEFAULT_QUESTION_REQUEST_FACTOR: f32 = 0.6;
     pub const DEFAULT_ABSENCE_FACTOR: f32 = 0.4;
+    pub const DEFAULT_VERSION_SIMILARITY: f32 = 0.8;
+    pub const VERSION_ORDER_WINDOW: usize = 50;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -308,6 +314,10 @@ mod tests {
         assert!(policy.rerank.one_chunk_per_source);
         assert!(policy.rerank.drop_progress_narration);
         assert!(policy.rerank.collapse_task_snapshots);
+        assert!(policy.rerank.defer_restatements);
+        assert!(policy.rerank.order_versions_newest_first);
+        assert_eq!(RerankConfig::DEFAULT_VERSION_SIMILARITY, 0.8);
+        assert_eq!(RerankConfig::VERSION_ORDER_WINDOW, 50);
         assert_eq!(
             policy.echo.min_token_length,
             EchoPolicy::DEFAULT_MIN_TOKEN_LENGTH
