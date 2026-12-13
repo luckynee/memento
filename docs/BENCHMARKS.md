@@ -449,6 +449,12 @@ These measurements describe particular sessions and small experiments, not expec
 - v0.7.1: 3 searches per run, per-run median latency 458-542 ms, worst 1,429-1,756 ms, ingest 2.59-3.03 s. With two-text FIFO inference and maintenance draining ingests first (also includes the hidden-session fix; this fixture had no hidden sessions): 19-20 searches per run, medians 58-70 ms, worst 98-166 ms, ingest 3.17-3.43 s. Every search returned hits and every ingest stored 40 segments.
 - This is a closed-loop contention probe, not an idle latency or fixed-throughput comparison. The faster responses generated more competing searches. The runs do not isolate the two lock changes or establish a worst-case bound.
 
+## Dense reduction order
+
+- 2026-12-13, issue #12: standalone Rust `-O` probe on 4,402 synthetic-corpus embeddings (384 dimensions, private model). Use every 41st stored vector as a query for 100 queries, excluding the query itself. Compare scalar accumulation to eight independent accumulators with scalar norm sums, ties by segment ID.
+- The largest absolute cosine change was 0.000000834. Top-six order changed for 1/100 queries and top-50 order for 5/100. Membership did not change at either cutoff, but rank affects reciprocal rank fusion. These are document-vector probes, not question recall measurements.
+- For 50,000 separately allocated vectors replicated from the same set, median dot-product scan over seven interleaved passes was 13.2 ms scalar versus 8.2-8.5 ms with eight accumulators in two runs. This excludes retrieval, sorting and model inference. Keep scalar scoring until an end-to-end comparison establishes that the speedup is worth any ranking changes.
+
 ## Dense cache patching and scan cost
 
 - **Date and environment:** 2026-12-05; i9-13950HX; throwaway release `mementod serve` builds on scratch copies (ports 17431-17433, scratch XDG state/config, stale sweep disabled); one sequential run per build per corpus. Builds: base `b2d122e1977d`, item 1 `1b43e75acf21` (own writes patch the dense cache), item 3 `1692c6a26dbc` (cached norms, top-50 selection, binary-search FTS lookup).
