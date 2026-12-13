@@ -1,0 +1,101 @@
+name: Bug report
+description: Report an issue that should be fixed (avoid pasting giant AI generated summaries or your issue may be closed/ignored)
+title: "[BUG]: "
+labels: ["bug"]
+body:
+    - type: checkboxes
+      id: verified
+      attributes:
+          label: Bug hasn't been reported before.
+          options:
+              - label: I have searched existing issues and this bug hasn't been reported before.
+                required: true
+
+    - type: textarea
+      id: description
+      attributes:
+          label: Description
+          description: Describe the bug you encountered and what you expected instead
+          placeholder: What happened?
+      validations:
+          required: true
+
+    - type: textarea
+      id: reproduce
+      attributes:
+          label: Steps to reproduce
+          description: How can we reproduce this issue?
+          placeholder: |
+              1.
+              2.
+              3.
+      validations:
+          required: false
+
+    - type: input
+      id: memento-version
+      attributes:
+          label: memento version
+          description: Output of `memento --version`
+      validations:
+          required: true
+
+    - type: dropdown
+      id: harness
+      attributes:
+          label: Harness
+          description: Which agent harness were you using?
+          options:
+              - OpenCode
+              - Claude Code
+              - Codex
+              - agy
+              - Not harness specific
+      validations:
+          required: true
+
+    - type: input
+      id: harness-version
+      attributes:
+          label: Harness version
+          placeholder: e.g., OpenCode 2.1.0, Claude Code 3.0.4
+      validations:
+          required: false
+
+    - type: dropdown
+      id: install-mode
+      attributes:
+          label: Install mode
+          options:
+              - Native
+              - External
+              - Not sure
+      validations:
+          required: false
+
+    - type: input
+      id: os
+      attributes:
+          label: Operating System
+          description: What OS are you using?
+          placeholder: e.g., macOS 26.0.1, Ubuntu 22.04, Arch Linux
+      validations:
+          required: false
+
+    - type: textarea
+      id: doctor
+      attributes:
+          label: memento doctor output
+          description: Output of `memento doctor`. Review and remove private information before posting.
+          render: text
+      validations:
+          required: false
+
+    - type: textarea
+      id: screenshot-or-link
+      attributes:
+          label: Screenshot or logs
+          description: Attach a screenshot, recording, or relevant log excerpt
+          placeholder: Drag and drop screenshot here
+      validations:
+          required: false

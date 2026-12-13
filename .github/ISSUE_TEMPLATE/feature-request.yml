@@ -1,0 +1,40 @@
+name: Feature request
+description: Suggest an idea, feature, or enhancement
+title: "[FEATURE]: "
+labels: ["enhancement"]
+body:
+    - type: checkboxes
+      id: verified
+      attributes:
+          label: Feature hasn't been suggested before.
+          options:
+              - label: I have verified this feature I'm about to request hasn't been suggested before.
+                required: true
+
+    - type: textarea
+      id: description
+      attributes:
+          label: Describe the enhancement you want to request
+          description: What do you want to change or add? What are the benefits of implementing this? Try to be detailed so we can understand your request better.
+      validations:
+          required: true
+
+    - type: dropdown
+      id: area
+      attributes:
+          label: Area
+          description: Which part of memento does this affect?
+          multiple: true
+          options:
+              - Daemon (mementod)
+              - CLI (memento)
+              - MCP server (memento-mcp)
+              - OpenCode adapter
+              - Claude Code adapter
+              - Codex adapter
+              - agy adapter
+              - Skills
+              - Install or update
+              - Documentation
+      validations:
+          required: false
