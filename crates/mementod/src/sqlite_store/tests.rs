@@ -694,3 +694,35 @@
             }
         }
     }
+
+    #[tokio::test]
+    async fn stored_vector_lookup_searches_only_requested_ids() {
+        const LOOKUP_BATCH: usize = 64;
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let ids = (0..LOOKUP_BATCH)
+            .map(|index| Uuid::from_u128(index as u128).to_string())
+            .collect::<Vec<_>>();
+        let plan = store
+            .run(move |connection| {
+                let sql = format!(
+                    "EXPLAIN QUERY PLAN {}",
+                    segments::stored_vector_query(ids.len())
+                );
+                let mut statement = connection.prepare(&sql)?;
+                let details = statement
+                    .query_map(params_from_iter(&ids), |row| row.get::<_, String>(3))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(details)
+            })
+            .await
+            .unwrap();
+        assert!(!plan.is_empty());
+        assert!(
+            plan.iter()
+                .all(|detail| detail.contains("(id=?)") && !detail.contains("vector_model")),
+            "{plan:?}"
+        );
+    }

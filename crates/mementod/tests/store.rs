@@ -894,3 +894,340 @@ async fn schema_v3_upgrades_to_v4_with_backup_and_keeps_existing_rows() {
     assert_eq!(latest["a.b"].source_id, "new");
     store.ensure_schema().await.unwrap();
 }
+
+struct CountingEmbedder {
+    model: &'static str,
+    embedded: std::sync::Mutex<Vec<String>>,
+}
+
+impl CountingEmbedder {
+    fn new(model: &'static str) -> Arc<Self> {
+        Arc::new(Self {
+            model,
+            embedded: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    fn take_embedded(&self) -> Vec<String> {
+        std::mem::take(&mut *self.embedded.lock().unwrap())
+    }
+}
+
+#[async_trait::async_trait]
+impl mementod::embed::Embedder for CountingEmbedder {
+    fn model_id(&self) -> &str {
+        self.model
+    }
+
+    fn dimensions(&self) -> usize {
+        mementod::embed::DIMENSIONS
+    }
+
+    async fn embed_documents(&self, texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
+        self.embedded.lock().unwrap().extend(texts.iter().cloned());
+        FakeEmbedder.embed_documents(texts).await
+    }
+}
+
+fn assistant_chunk(source: &str, chunk_index: u32, text: &str) -> Segment {
+    Segment {
+        id: Uuid::new_v5(
+            &Uuid::NAMESPACE_OID,
+            format!("reuse-{source}-{chunk_index}").as_bytes(),
+        ),
+        harness: "h".into(),
+        project: "p".into(),
+        session: "s".into(),
+        kind: Kind::AssistantNote,
+        text: text.into(),
+        source_id: source.into(),
+        chunk_index,
+        ts: "2026-11-18T10:00:00Z".parse().unwrap(),
+        tool: None,
+        recalled: false,
+        key: None,
+        path: None,
+        paths: vec![],
+    }
+}
+
+fn reuse_lineage() -> Vec<memento_core::lineage::Ancestor> {
+    vec![memento_core::lineage::Ancestor {
+        key: SessionKey {
+            harness: "h".into(),
+            session: "s".into(),
+        },
+        cutoff: None,
+    }]
+}
+
+fn assistant_roles(
+    segments: &[Segment],
+) -> std::collections::HashMap<String, memento_core::protocol::Role> {
+    segments
+        .iter()
+        .map(|segment| {
+            (
+                segment.source_id.clone(),
+                memento_core::protocol::Role::Assistant,
+            )
+        })
+        .collect()
+}
+
+fn stored_vector(path: &std::path::Path, id: Uuid) -> (Vec<f32>, String) {
+    let db = rusqlite::Connection::open(path).unwrap();
+    let (bytes, model): (Vec<u8>, String) = db
+        .query_row(
+            "SELECT vector,vector_model FROM segments WHERE id=?1",
+            [id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let vector = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
+        .collect();
+    (vector, model)
+}
+
+async fn fake_vector(text: &str) -> Vec<f32> {
+    FakeEmbedder
+        .embed_documents(vec![text.to_owned()])
+        .await
+        .unwrap()
+        .pop()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn sqlite_ingest_reuses_stored_vectors_for_unchanged_chunks() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("reuse-ingest.db");
+    let embedder = CountingEmbedder::new("memento/counting-test");
+    let store = Store::sqlite(path.clone(), embedder.clone()).await.unwrap();
+    store.ensure_schema().await.unwrap();
+    let chunks = vec![
+        assistant_chunk("reply", 0, "first paragraph about alphatopic"),
+        assistant_chunk("reply", 1, "second paragraph about betatopic"),
+        assistant_chunk("reply", 2, "partial third paragraph"),
+    ];
+    let roles = assistant_roles(&chunks);
+    let lineage = reuse_lineage();
+    assert_eq!(
+        store
+            .ingest_segments(&chunks, &roles, &lineage, 0.95, 0.8)
+            .await
+            .unwrap(),
+        (3, 0)
+    );
+    assert_eq!(embedder.take_embedded().len(), 3);
+    assert_eq!(
+        store
+            .ingest_segments(&chunks, &roles, &lineage, 0.95, 0.8)
+            .await
+            .unwrap(),
+        (3, 0)
+    );
+    assert!(embedder.take_embedded().is_empty());
+    let filter = ScopeFilter::default();
+    assert_eq!(
+        store
+            .hybrid_candidates("alphatopic", &filter, 50)
+            .await
+            .unwrap()[0]
+            .0
+            .id,
+        chunks[0].id
+    );
+    assert_eq!(embedder.take_embedded(), vec!["alphatopic".to_owned()]);
+    let mut retried = chunks.clone();
+    retried[2].text = "partial third paragraph completed with gammatopic".into();
+    retried[1].recalled = true;
+    retried[0].ts = "2026-11-18T11:00:00Z".parse().unwrap();
+    assert_eq!(
+        store
+            .ingest_segments(&retried, &roles, &lineage, 0.95, 0.8)
+            .await
+            .unwrap(),
+        (3, 0)
+    );
+    assert_eq!(embedder.take_embedded(), vec![retried[2].text.clone()]);
+    let mut stored = store.scroll_segments(&filter).await.unwrap();
+    stored.sort_by_key(|segment| segment.chunk_index);
+    assert_eq!(stored, retried);
+    for segment in &retried {
+        let (vector, model) = stored_vector(&path, segment.id);
+        assert_eq!(vector, fake_vector(&segment.text).await);
+        assert_eq!(model, "memento/counting-test");
+    }
+    let hits = store
+        .hybrid_candidates("gammatopic", &filter, 50)
+        .await
+        .unwrap();
+    assert_eq!(hits[0].0.id, retried[2].id);
+    let cached = store
+        .hybrid_candidates("betatopic", &filter, 50)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|(segment, _)| segment.id == retried[1].id)
+        .unwrap();
+    assert!(cached.0.recalled);
+}
+
+#[tokio::test]
+async fn sqlite_upsert_embeds_only_changed_missing_and_invalid_vectors_in_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("reuse-upsert.db");
+    let embedder = CountingEmbedder::new("memento/counting-test");
+    let store = Store::sqlite(path.clone(), embedder.clone()).await.unwrap();
+    store.ensure_schema().await.unwrap();
+    let kept = assistant_chunk("kept", 0, "kept text stays identical");
+    let changed = assistant_chunk("changed", 0, "changed text before edit");
+    let corrupted = assistant_chunk("corrupted", 0, "corrupted vector text");
+    store
+        .upsert_segments(&[kept.clone(), changed.clone(), corrupted.clone()])
+        .await
+        .unwrap();
+    assert_eq!(embedder.take_embedded().len(), 3);
+    store
+        .upsert_segments(&[kept.clone(), changed.clone(), corrupted.clone()])
+        .await
+        .unwrap();
+    assert!(embedder.take_embedded().is_empty());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE segments SET vector=x'00010203' WHERE id=?1",
+        [corrupted.id.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    let added = assistant_chunk("added", 0, "added text never stored");
+    let edited = Segment {
+        text: "changed text after edit".into(),
+        ..changed.clone()
+    };
+    let batch = vec![
+        kept.clone(),
+        added.clone(),
+        edited.clone(),
+        corrupted.clone(),
+        kept.clone(),
+    ];
+    store.upsert_segments(&batch).await.unwrap();
+    assert_eq!(
+        embedder.take_embedded(),
+        vec![
+            added.text.clone(),
+            edited.text.clone(),
+            corrupted.text.clone()
+        ]
+    );
+    for segment in [&kept, &added, &edited, &corrupted] {
+        assert_eq!(
+            stored_vector(&path, segment.id).0,
+            fake_vector(&segment.text).await
+        );
+    }
+    assert_eq!(
+        store.count_segments(&ScopeFilter::default()).await.unwrap(),
+        4
+    );
+}
+
+#[tokio::test]
+async fn sqlite_same_id_batch_embeds_each_new_text_and_keeps_last_write() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("reuse-same-id.db");
+    let embedder = CountingEmbedder::new("memento/counting-test");
+    let store = Store::sqlite(path.clone(), embedder.clone()).await.unwrap();
+    store.ensure_schema().await.unwrap();
+    let original = assistant_chunk("reply", 0, "original stored text");
+    store
+        .upsert_segments(std::slice::from_ref(&original))
+        .await
+        .unwrap();
+    embedder.take_embedded();
+    let rewritten = Segment {
+        text: "rewritten text in the same batch".into(),
+        ..original.clone()
+    };
+    let roles = assistant_roles(std::slice::from_ref(&original));
+    store
+        .ingest_segments(
+            &[original.clone(), rewritten.clone()],
+            &roles,
+            &reuse_lineage(),
+            0.95,
+            0.8,
+        )
+        .await
+        .unwrap();
+    assert_eq!(embedder.take_embedded(), vec![rewritten.text.clone()]);
+    assert_eq!(
+        store
+            .scroll_segments(&ScopeFilter::default())
+            .await
+            .unwrap(),
+        vec![rewritten.clone()]
+    );
+    assert_eq!(
+        stored_vector(&path, rewritten.id).0,
+        fake_vector(&rewritten.text).await
+    );
+}
+
+#[tokio::test]
+async fn sqlite_model_change_reembeds_and_duplicate_retries_keep_counts() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("reuse-model.db");
+    let first_model = CountingEmbedder::new("memento/counting-test");
+    let store = Store::sqlite(path.clone(), first_model.clone())
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let original = assistant_chunk("original", 0, "identical matching text with enough words");
+    let repeated = assistant_chunk("repeated", 0, "identical matching text with enough words");
+    let batch = [original.clone(), repeated.clone()];
+    let roles = assistant_roles(&batch);
+    let lineage = reuse_lineage();
+    assert_eq!(
+        store
+            .ingest_segments(&batch, &roles, &lineage, 0.95, 0.8)
+            .await
+            .unwrap(),
+        (1, 1)
+    );
+    assert_eq!(first_model.take_embedded().len(), 2);
+    assert_eq!(
+        store
+            .ingest_segments(&batch, &roles, &lineage, 0.95, 0.8)
+            .await
+            .unwrap(),
+        (1, 1)
+    );
+    assert_eq!(first_model.take_embedded(), vec![repeated.text.clone()]);
+    drop(store);
+    let second_model = CountingEmbedder::new("memento/counting-test-v2");
+    let store = Store::sqlite(path.clone(), second_model.clone())
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    store
+        .upsert_segments(std::slice::from_ref(&original))
+        .await
+        .unwrap();
+    assert_eq!(second_model.take_embedded(), vec![original.text.clone()]);
+    assert_eq!(
+        stored_vector(&path, original.id).1,
+        "memento/counting-test-v2"
+    );
+    store
+        .upsert_segments(std::slice::from_ref(&original))
+        .await
+        .unwrap();
+    assert!(second_model.take_embedded().is_empty());
+}

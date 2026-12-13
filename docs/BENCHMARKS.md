@@ -443,6 +443,12 @@ These measurements describe particular sessions and small experiments, not expec
 - **Not measured here:** echo thresholds (the corpus predates the `recalled` column, so no segment is flagged) and digest selection rules (retrieval does not exercise digests); the golden suite freezes their current behaviour.
 - **Caveats:** one corpus dominated by one development project, 60 single-target questions written by one agent, one run per variant; differences of one or two questions are within noise.
 
+## Replaying unchanged chunks
+
+- 2026-12-13, issue #16: compare `b5e0cea18fc5` with the stored-vector reuse change on throwaway release daemons, four inference threads, identical private 384-dimensional weights. Each of three fresh databases per build received eight distinct short synthetic assistant notes, five identical replays, then a replay changing one note. The new build also included the historical task query change; this fixture contained no tasks.
+- Median round-trip time for an unchanged batch (15 requests per build) fell from 159.4 to 1.4 ms. The one-edit batch (three requests per build) fell from 171.4 to 32.5 ms. IDs, source IDs, text, vector markers and vector bytes matched across builds after initial ingest and after the edit. The unchanged replays preserved each initial fingerprint.
+- This measures a deliberately repeated batch, not the fraction of real traffic that can reuse vectors. The store tests count embedder inputs on partial retries and model changes. The lookup uses only `id IN (...)` because including `vector_model = ?` in the predicate selected the model-wide index for batches of 3, 8 and 64 IDs on a 4,402-row evaluation copy.
+
 ## Search during ingestion
 
 - 2026-12-13, issue #8: three fresh loopback daemons per build, isolated SQLite databases, four inference threads and the default startup sweep. Both builds used the same private 384-dimensional BERT weights in disposable model caches, not the stock model. After one seed and one warm search, ingest 40 distinct synthetic user messages of 600 characters in a single request. Start a project search (`k=6`) after 100 ms, then wait 100 ms after each response before the next search until ingestion completes.

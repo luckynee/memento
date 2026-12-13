@@ -1,17 +1,60 @@
 use super::*;
+use crate::embed::DIMENSIONS;
+
+const VECTOR_BLOB_BYTES: usize = DIMENSIONS * std::mem::size_of::<f32>();
 
 impl SqliteStore {
-    pub async fn upsert_segments(&self, segments: &[Segment]) -> Result<()> {
-        for batch in segments.chunks(64) {
-            let vectors = self
+    async fn batch_vectors(&self, batch: &[Segment]) -> Result<Vec<Vec<f32>>> {
+        let model_id = self.embedder.model_id().to_owned();
+        let ids = batch
+            .iter()
+            .map(|segment| segment.id.to_string())
+            .collect::<Vec<_>>();
+        let stored = self
+            .run(move |connection| stored_vectors(connection, &ids, &model_id))
+            .await
+            .context("looking up stored segment vectors")?;
+        let mut vectors = batch
+            .iter()
+            .map(|segment| {
+                stored
+                    .get(&segment.id)
+                    .filter(|(text, _)| *text == segment.text)
+                    .map(|(_, vector)| vector.clone())
+            })
+            .collect::<Vec<_>>();
+        let (missing_indices, missing_texts): (Vec<usize>, Vec<String>) = batch
+            .iter()
+            .zip(&vectors)
+            .enumerate()
+            .filter(|(_, (_, vector))| vector.is_none())
+            .map(|(index, (segment, _))| (index, segment.text.clone()))
+            .unzip();
+        if !missing_texts.is_empty() {
+            let embedded = self
                 .embedder
-                .embed_documents(batch.iter().map(|segment| segment.text.clone()).collect())
+                .embed_documents(missing_texts)
                 .await
                 .context("embedding segment batch")?;
             ensure!(
-                vectors.len() == batch.len(),
+                embedded.len() == missing_indices.len(),
                 "embedder returned incorrect vector count"
             );
+            for (index, vector) in missing_indices.into_iter().zip(embedded) {
+                if let Some(slot) = vectors.get_mut(index) {
+                    *slot = Some(vector);
+                }
+            }
+        }
+        vectors
+            .into_iter()
+            .map(|vector| vector.context("segment vector was not resolved"))
+            .collect()
+    }
+
+    pub async fn upsert_segments(&self, segments: &[Segment]) -> Result<()> {
+        for batch in segments.chunks(64) {
+            let vectors = self.batch_vectors(batch).await?;
             let batch = batch.to_vec();
             let model_id = self.embedder.model_id().to_owned();
             self.run(move |connection| {
@@ -56,15 +99,7 @@ impl SqliteStore {
         validate_filter(&filter)?;
         let mut counts = (0, 0);
         for batch in segments.chunks(64) {
-            let vectors = self
-                .embedder
-                .embed_documents(batch.iter().map(|segment| segment.text.clone()).collect())
-                .await
-                .context("embedding segment batch")?;
-            ensure!(
-                vectors.len() == batch.len(),
-                "embedder returned incorrect vector count"
-            );
+            let vectors = self.batch_vectors(batch).await?;
             let batch = batch.to_vec();
             let roles = roles.clone();
             let filter = filter.clone();
@@ -178,4 +213,63 @@ impl SqliteStore {
         }
         Ok(counts)
     }
+}
+
+pub(super) fn stored_vector_query(id_count: usize) -> String {
+    format!(
+        "SELECT id,text,vector,vector_model FROM segments WHERE id IN ({})",
+        vec!["?"; id_count].join(",")
+    )
+}
+
+fn stored_vectors(
+    connection: &Connection,
+    ids: &[String],
+    model_id: &str,
+) -> Result<HashMap<Uuid, (String, Vec<f32>)>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut statement = connection
+        .prepare(&stored_vector_query(ids.len()))
+        .context("preparing stored vector lookup")?;
+    let rows = statement.query_map(params_from_iter(ids), |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Value>(2)?,
+            row.get::<_, String>(3)?,
+        ))
+    })?;
+    let mut stored = HashMap::new();
+    for row in rows {
+        let (id, text, blob, vector_model) = row.context("reading stored vector")?;
+        if vector_model != model_id {
+            continue;
+        }
+        if let Some(vector) = decode_stored_vector(&blob) {
+            let id = Uuid::parse_str(&id).context("parsing stored segment id")?;
+            stored.insert(id, (text, vector));
+        }
+    }
+    Ok(stored)
+}
+
+fn decode_stored_vector(blob: &Value) -> Option<Vec<f32>> {
+    let Value::Blob(bytes) = blob else {
+        return None;
+    };
+    if bytes.len() != VECTOR_BLOB_BYTES {
+        return None;
+    }
+    let vector = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
+        .collect::<Vec<_>>();
+    vector
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(vector)
 }
