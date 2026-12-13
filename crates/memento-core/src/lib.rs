@@ -2,6 +2,7 @@ pub mod absence;
 pub mod chunk;
 pub mod digest;
 pub mod echo;
+pub mod equivalence;
 pub mod ids;
 pub mod key;
 pub mod lineage;

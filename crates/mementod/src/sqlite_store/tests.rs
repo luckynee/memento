@@ -297,6 +297,203 @@
         assert_eq!(segments.len(), 2);
     }
 
+    const LONG_NOTE_PREFIX: &str = "The nightly ingest job reads every exported session transcript, \
+        splits the prose into segments, embeds each segment with the frozen model, and writes \
+        the vectors into the local database before the morning digest runs for every project \
+        with a batch size of";
+
+    fn long_note(batch_size: &str) -> String {
+        format!("{LONG_NOTE_PREFIX} {batch_size} items per transaction.")
+    }
+
+    fn long_decision(text: &str) -> String {
+        format!(
+            "{text} because the storage layer must keep every changed fact, the retrieval layer \
+             ranks current facts first, and the operators reviewed the replay evidence together \
+             with the synthetic suite before approving this policy for every project."
+        )
+    }
+
+    fn todo_snapshot(write_suite_status: &str) -> String {
+        [
+            "- [completed] Audit the ingest pipeline and storage paths",
+            "- [completed] Reproduce the calibration stress results locally",
+            &format!("- [{write_suite_status}] Write the extended synthetic duplicate suite"),
+            "- [pending] Compare duplicate policies on the synthetic suite",
+            "- [pending] Implement the conservative ingest rule with tests",
+            "- [pending] Evaluate retrieval time near duplicate suppression",
+            "- [pending] Run the isolated retrieval and latency benchmarks",
+            "- [pending] Update the design map and benchmark documents",
+        ]
+        .join("\n")
+    }
+
+    fn prose_segment(source: &str, kind: Kind, text: &str, ts: &str) -> Segment {
+        Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, source.as_bytes()),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind,
+            text: text.into(),
+            source_id: source.into(),
+            chunk_index: 0,
+            ts: ts.parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        }
+    }
+
+    async fn passes_semantic_gate(left: &str, right: &str) -> bool {
+        let vectors = FakeEmbedder
+            .embed_documents(vec![left.to_owned(), right.to_owned()])
+            .await
+            .unwrap();
+        cosine(&vectors[0], &vectors[1]) >= 0.95 && shingle_jaccard(left, right) >= 0.8
+    }
+
+    async fn ingest_in_order(segments: &[Segment]) -> (SqliteStore, Vec<(usize, usize)>) {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let lineage = [Ancestor {
+            key: SessionKey {
+                harness: "h".into(),
+                session: "s".into(),
+            },
+            cutoff: None,
+        }];
+        let roles = segments
+            .iter()
+            .map(|segment| (segment.source_id.clone(), Role::Assistant))
+            .collect::<HashMap<_, _>>();
+        let mut counts = Vec::with_capacity(segments.len());
+        for segment in segments {
+            counts.push(
+                store
+                    .ingest_segments(std::slice::from_ref(segment), &roles, &lineage, 0.95, 0.8)
+                    .await
+                    .unwrap(),
+            );
+        }
+        (store, counts)
+    }
+
+    async fn stored_sources(store: &SqliteStore) -> Vec<String> {
+        let mut sources = store
+            .scroll_segments(&ScopeFilter::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|segment| segment.source_id)
+            .collect::<Vec<_>>();
+        sources.sort();
+        sources
+    }
+
+    #[tokio::test]
+    async fn ingest_keeps_near_duplicate_with_changed_number() {
+        let original = long_note("64");
+        let changed = long_note("128");
+        assert!(original.split_whitespace().count() >= 40);
+        assert!(passes_semantic_gate(&original, &changed).await);
+        let (store, counts) = ingest_in_order(&[
+            prose_segment("original", Kind::AssistantNote, &original, "2026-01-01T00:00:00Z"),
+            prose_segment("changed", Kind::AssistantNote, &changed, "2026-01-01T00:00:01Z"),
+        ])
+        .await;
+        assert_eq!(counts, vec![(1, 0), (1, 0)]);
+        assert_eq!(stored_sources(&store).await, ["changed", "original"]);
+    }
+
+    #[tokio::test]
+    async fn ingest_discards_exact_repeat_from_another_source() {
+        let note = long_note("64");
+        let (store, counts) = ingest_in_order(&[
+            prose_segment("original", Kind::AssistantNote, &note, "2026-01-01T00:00:00Z"),
+            prose_segment("repeat", Kind::AssistantNote, &note, "2026-01-01T00:00:01Z"),
+        ])
+        .await;
+        assert_eq!(counts, vec![(1, 0), (0, 1)]);
+        assert_eq!(stored_sources(&store).await, ["original"]);
+    }
+
+    #[tokio::test]
+    async fn ingest_keeps_reassertion_after_newer_change() {
+        let original = long_note("64");
+        let changed = long_note("128");
+        let (store, counts) = ingest_in_order(&[
+            prose_segment("first", Kind::AssistantNote, &original, "2026-01-01T00:00:00Z"),
+            prose_segment("changed", Kind::AssistantNote, &changed, "2026-01-01T00:00:01Z"),
+            prose_segment("reasserted", Kind::AssistantNote, &original, "2026-01-01T00:00:02Z"),
+        ])
+        .await;
+        assert_eq!(counts, vec![(1, 0), (1, 0), (1, 0)]);
+        assert_eq!(
+            stored_sources(&store).await,
+            ["changed", "first", "reasserted"]
+        );
+    }
+
+    #[tokio::test]
+    async fn ingest_discards_repeat_when_change_is_older_than_restated_original() {
+        let original = long_note("64");
+        let changed = long_note("128");
+        let (store, counts) = ingest_in_order(&[
+            prose_segment("changed", Kind::AssistantNote, &changed, "2026-01-01T00:00:00Z"),
+            prose_segment("first", Kind::AssistantNote, &original, "2026-01-01T00:00:01Z"),
+            prose_segment("repeat", Kind::AssistantNote, &original, "2026-01-01T00:00:02Z"),
+        ])
+        .await;
+        assert_eq!(counts, vec![(1, 0), (1, 0), (0, 1)]);
+        assert_eq!(stored_sources(&store).await, ["changed", "first"]);
+    }
+
+    #[tokio::test]
+    async fn ingest_keeps_todo_snapshots_with_changed_status() {
+        let before = todo_snapshot("in_progress");
+        let after = todo_snapshot("completed");
+        assert!(passes_semantic_gate(&before, &after).await);
+        let (store, counts) = ingest_in_order(&[
+            prose_segment("before", Kind::Task, &before, "2026-01-01T00:00:00Z"),
+            prose_segment("after", Kind::Task, &after, "2026-01-01T00:00:01Z"),
+        ])
+        .await;
+        assert_eq!(counts, vec![(1, 0), (1, 0)]);
+        assert_eq!(stored_sources(&store).await, ["after", "before"]);
+    }
+
+    #[tokio::test]
+    async fn ingest_discards_decision_restated_with_case_and_punctuation_only() {
+        let original = long_decision("Store conservatively and retrieve selectively");
+        let restated = original.to_uppercase().replace(',', "").replace('.', "!");
+        let (store, counts) = ingest_in_order(&[
+            prose_segment("original", Kind::Decision, &original, "2026-01-01T00:00:00Z"),
+            prose_segment("restated", Kind::Decision, &restated, "2026-01-01T00:00:01Z"),
+        ])
+        .await;
+        assert_eq!(counts, vec![(1, 0), (0, 1)]);
+        assert_eq!(stored_sources(&store).await, ["original"]);
+    }
+
+    #[tokio::test]
+    async fn ingest_keeps_decision_with_added_function_word() {
+        let original = long_decision("Store conservatively and retrieve selectively");
+        let extended = long_decision("Store conservatively and also retrieve selectively");
+        assert!(passes_semantic_gate(&original, &extended).await);
+        let (store, counts) = ingest_in_order(&[
+            prose_segment("original", Kind::Decision, &original, "2026-01-01T00:00:00Z"),
+            prose_segment("extended", Kind::Decision, &extended, "2026-01-01T00:00:01Z"),
+        ])
+        .await;
+        assert_eq!(counts, vec![(1, 0), (1, 0)]);
+        assert_eq!(stored_sources(&store).await, ["extended", "original"]);
+    }
+
     #[tokio::test]
     async fn dense_cache_mutation_patches_are_noops_without_loaded_cache() {
         let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))

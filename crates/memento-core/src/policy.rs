@@ -150,6 +150,7 @@ pub struct DigestPolicy {
 }
 
 pub const ECHO_STOPWORDS: &[&str] = crate::echo::STOPWORDS;
+pub const RESTATEMENT_FUNCTION_WORDS: &[&str] = crate::equivalence::RESTATEMENT_FUNCTION_WORDS;
 pub const NARRATION_TRIGGER_PHRASES: &[&str] = crate::narration::PROGRESS_TRIGGERS;
 pub const ABSENCE_PHRASES: &[&[&str]] = crate::absence::ABSENCE_PHRASES;
 pub const ABSENCE_ABBREVIATIONS: &[&str] = crate::absence::ABSENCE_ABBREVIATIONS;

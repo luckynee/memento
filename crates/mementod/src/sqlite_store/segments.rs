@@ -1,7 +1,9 @@
 use super::*;
 use crate::embed::DIMENSIONS;
+use memento_core::equivalence::is_restatement;
 
 const VECTOR_BLOB_BYTES: usize = DIMENSIONS * std::mem::size_of::<f32>();
+const DUPLICATE_CANDIDATE_LIMIT: usize = 3;
 
 impl SqliteStore {
     async fn batch_vectors(&self, batch: &[Segment]) -> Result<Vec<Vec<f32>>> {
@@ -146,11 +148,12 @@ impl SqliteStore {
                                     .total_cmp(left_score)
                                     .then(left.segment.id.cmp(&right.segment.id))
                             });
-                            scored.iter().take(3).any(|(score, candidate)| {
-                                *score >= cosine_threshold
-                                    && shingle_jaccard(&segment.text, &candidate.segment.text)
-                                        >= jaccard_threshold
-                            })
+                            restates_current_candidate(
+                                segment,
+                                &scored[..scored.len().min(DUPLICATE_CANDIDATE_LIMIT)],
+                                cosine_threshold,
+                                jaccard_threshold,
+                            )
                         } else {
                             false
                         };
@@ -213,6 +216,27 @@ impl SqliteStore {
         }
         Ok(counts)
     }
+}
+
+fn restates_current_candidate(
+    segment: &Segment,
+    top_candidates: &[(f32, &StoredSegment)],
+    cosine_threshold: f32,
+    jaccard_threshold: f32,
+) -> bool {
+    let restates = |candidate: &StoredSegment| {
+        is_restatement(segment.kind, &segment.text, &candidate.segment.text)
+    };
+    let Some((_, restated)) = top_candidates.iter().find(|(score, candidate)| {
+        *score >= cosine_threshold
+            && shingle_jaccard(&segment.text, &candidate.segment.text) >= jaccard_threshold
+            && restates(candidate)
+    }) else {
+        return false;
+    };
+    !top_candidates
+        .iter()
+        .any(|(_, candidate)| candidate.segment.ts > restated.segment.ts && !restates(candidate))
 }
 
 pub(super) fn stored_vector_query(id_count: usize) -> String {
