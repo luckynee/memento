@@ -1,6 +1,7 @@
 use std::{env, net::SocketAddr, path::PathBuf};
 
 use anyhow::{Context, Result};
+use memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -10,6 +11,7 @@ pub struct Config {
     pub cache_dir: Option<PathBuf>,
     pub duplicate_cosine_threshold: f32,
     pub duplicate_jaccard_threshold: f32,
+    pub possible_previous_threshold: f32,
     pub stale_secs: u64,
     pub stale_sweep_secs: u64,
     pub idle_exit_secs: u64,
@@ -37,6 +39,11 @@ impl Config {
                 .unwrap_or_else(|_| "0.8".into())
                 .parse()
                 .context("invalid MEMENTO_DUPLICATE_JACCARD_THRESHOLD")?,
+            possible_previous_threshold: possible_previous_threshold(
+                env::var("MEMENTO_POSSIBLE_PREVIOUS_THRESHOLD")
+                    .ok()
+                    .as_deref(),
+            )?,
             stale_secs: stale_seconds(
                 env::var("MEMENTO_STALE_SECS").ok().as_deref(),
                 env::var("MEMENTO_STALE_DAYS").ok().as_deref(),
@@ -55,6 +62,19 @@ impl Config {
                 .map(PathBuf::from),
         })
     }
+}
+
+fn possible_previous_threshold(value: Option<&str>) -> Result<f32> {
+    let threshold = match value {
+        Some(value) => value
+            .parse::<f32>()
+            .context("invalid MEMENTO_POSSIBLE_PREVIOUS_THRESHOLD")?,
+        None => POSSIBLE_PREVIOUS_THRESHOLD,
+    };
+    if !threshold.is_finite() || !(-1.0..=1.0).contains(&threshold) {
+        anyhow::bail!("MEMENTO_POSSIBLE_PREVIOUS_THRESHOLD must be finite and between -1 and 1");
+    }
+    Ok(threshold)
 }
 
 pub fn validate_store_selection() -> Result<()> {
@@ -124,7 +144,7 @@ fn stale_seconds(seconds: Option<&str>, days: Option<&str>) -> Result<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{stale_seconds, validate_store_value};
+    use super::{possible_previous_threshold, stale_seconds, validate_store_value};
     use std::env;
 
     #[test]
@@ -150,5 +170,19 @@ mod tests {
         assert_eq!(stale_seconds(Some("-1"), Some("2")).unwrap(), 172_800);
         assert_eq!(stale_seconds(Some("bad"), None).unwrap(), 604_800);
         assert!(stale_seconds(None, Some("bad")).is_err());
+    }
+
+    #[test]
+    fn possible_previous_threshold_defaults_and_validates_cosine_range() {
+        assert_eq!(
+            possible_previous_threshold(None).unwrap(),
+            memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD
+        );
+        assert_eq!(possible_previous_threshold(Some("-1")).unwrap(), -1.0);
+        assert_eq!(possible_previous_threshold(Some("1")).unwrap(), 1.0);
+        assert_eq!(possible_previous_threshold(Some("0.7")).unwrap(), 0.7);
+        for value in ["NaN", "inf", "-inf", "-1.01", "1.01", "invalid"] {
+            assert!(possible_previous_threshold(Some(value)).is_err());
+        }
     }
 }

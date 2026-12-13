@@ -68,6 +68,20 @@ For OpenCode, setup also accepts:
 
 `memento doctor` reports the installed per-harness settings.
 
+## Using a custom embedding model
+
+The default is Snowflake Arctic Embed S. To use compatible 384-dimensional BERT weights locally, put `config.json`, `tokenizer.json` and `model.safetensors` in one directory. Test the directory without changing stored vectors:
+
+```sh
+MEMENTO_EMBEDDING_MODEL=/absolute/path/to/model mementod warmup
+```
+
+Set the same variable in the environment that starts `mementod`, including any autostart launcher. `warmup` does not save the setting or switch a running daemon. If your model expects no query instruction, also set `MEMENTO_EMBEDDING_QUERY_PREFIX=""`. Unset preserves the Arctic query instruction. Documents are never prefixed.
+
+Restart with the new settings to start background re-embedding. Check `embedding_model` and `reembed_pending` on `/health` before comparing search quality. While migration runs, lexical search still covers all stored text but dense search uses only converted vectors. Restoring the previous model and restarting triggers conversion back. Changing only the query prefix does not require conversion.
+
+For a pre-staged model, use a versioned cache ID such as `local/example-v1`. Never replace weights under the same ID: use a new ID or the absolute directory form, which derives its identity from file contents. The directory and named-cache forms have different identities even for identical weights.
+
 ## What a digest looks like
 
 Illustrative example, not a transcript of a real session:

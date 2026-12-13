@@ -67,6 +67,7 @@ async fn start_golden_server() -> (String, tempfile::TempDir, tokio::task::JoinH
         cache_dir: None,
         duplicate_cosine_threshold: 0.95,
         duplicate_jaccard_threshold: 0.8,
+        possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
         stale_secs: 0,
         stale_sweep_secs: 3600,
         idle_exit_secs: 0,

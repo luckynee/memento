@@ -29,6 +29,7 @@ async fn route_workflow() {
         cache_dir: None,
         duplicate_cosine_threshold: 0.95,
         duplicate_jaccard_threshold: 0.8,
+        possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
         stale_secs: 7 * 86_400,
         stale_sweep_secs: 3600,
         idle_exit_secs: 0,
@@ -62,6 +63,7 @@ async fn digest_and_scroll_match_sqlite_after_reopen() {
             cache_dir: None,
             duplicate_cosine_threshold: 0.95,
             duplicate_jaccard_threshold: 0.8,
+            possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
             stale_secs: 0,
             stale_sweep_secs: 3600,
             idle_exit_secs: 0,
@@ -151,6 +153,7 @@ async fn search_excludes_all_chunks_of_current_source_and_caps_exclusions() {
             cache_dir: None,
             duplicate_cosine_threshold: 0.95,
             duplicate_jaccard_threshold: 0.8,
+            possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
             stale_secs: 0,
             stale_sweep_secs: 3600,
             idle_exit_secs: 0,
@@ -234,6 +237,7 @@ async fn sqlite_route_workflow() {
             cache_dir: None,
             duplicate_cosine_threshold: 0.95,
             duplicate_jaccard_threshold: 0.8,
+            possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
             stale_secs: 7 * 86_400,
             stale_sweep_secs: 3600,
             idle_exit_secs: 0,
@@ -270,6 +274,7 @@ async fn recalled_assistant_demotes_latest_question_in_window() {
             cache_dir: None,
             duplicate_cosine_threshold: 1.1,
             duplicate_jaccard_threshold: 1.1,
+            possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
             stale_secs: 0,
             stale_sweep_secs: 3600,
             idle_exit_secs: 0,
@@ -433,6 +438,7 @@ async fn shutdown_endpoint_requires_token_and_loopback() {
             cache_dir: None,
             duplicate_cosine_threshold: 0.95,
             duplicate_jaccard_threshold: 0.8,
+            possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
             stale_secs: 0,
             stale_sweep_secs: 3600,
             idle_exit_secs: 0,
@@ -2009,6 +2015,7 @@ fn key_test_config(address: std::net::SocketAddr) -> Config {
         cache_dir: None,
         duplicate_cosine_threshold: 0.95,
         duplicate_jaccard_threshold: 0.8,
+        possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
         stale_secs: 0,
         stale_sweep_secs: 3600,
         idle_exit_secs: 0,
@@ -2273,6 +2280,44 @@ async fn sqlite_keyed_notes_route_workflow() {
     server.abort();
 }
 
+#[tokio::test]
+async fn possible_previous_uses_custom_similarity_threshold() {
+    let store = Arc::new(
+        Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    let mut config = key_test_config("127.0.0.1:0".parse().unwrap());
+    config.possible_previous_threshold = -1.0;
+    let (address, server) = start_http_server(config, store).await;
+
+    note_in_project(
+        &address,
+        "custom-threshold",
+        "n1",
+        "2026-03-01T00:00:00Z",
+        "deploy.window",
+        "deploy window opens at nine every tuesday morning sharp",
+    )
+    .await;
+    let second = note_in_project(
+        &address,
+        "custom-threshold",
+        "n2",
+        "2026-03-01T01:00:00Z",
+        "mascot.bird",
+        "falcon feathers glitter",
+    )
+    .await;
+
+    assert_eq!(
+        second["keys"][0]["possible_previous"]["key"],
+        "deploy.window"
+    );
+    server.abort();
+}
+
 async fn note_in_project(
     address: &str,
     project: &str,
@@ -2500,6 +2545,7 @@ async fn stored_lineage_cycle_on_read_is_an_internal_error() {
             cache_dir: None,
             duplicate_cosine_threshold: 0.95,
             duplicate_jaccard_threshold: 0.8,
+            possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
             stale_secs: 7 * 86_400,
             stale_sweep_secs: 3600,
             idle_exit_secs: 0,

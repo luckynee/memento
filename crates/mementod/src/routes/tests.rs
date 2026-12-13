@@ -19,6 +19,7 @@
                 cache_dir: None,
                 duplicate_cosine_threshold: 0.95,
                 duplicate_jaccard_threshold: 0.8,
+                possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
                 stale_secs: 1,
                 stale_sweep_secs: 3600,
                 idle_exit_secs: 0,

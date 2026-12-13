@@ -20,10 +20,9 @@ memento-core = { path = "../memento-core" }
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10.9"
+tempfile = "3.27.0"
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
-
-[dev-dependencies]
-tempfile = "3.27.0"

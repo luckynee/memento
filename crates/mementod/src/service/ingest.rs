@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use memento_core::{
-    key::{POSSIBLE_PREVIOUS_THRESHOLD, cosine_similarity, latest_per_key, preview, similar_keys},
+    key::{cosine_similarity, latest_per_key, preview, similar_keys},
     protocol::{IngestRequest, IngestResponse, KeyedNote, Kind, PossiblePrevious, Role},
     segment::{Segment, base_source_id, segment_items},
 };
@@ -23,7 +23,13 @@ pub(crate) async fn ingest(
     lineage: Vec<memento_core::lineage::Ancestor>,
 ) -> Result<IngestOutcome, ServiceError> {
     let outcome = segment_items(&request, policy);
-    let keyed_notes = keyed_note_infos(store, &request, &outcome.segments).await?;
+    let keyed_notes = keyed_note_infos(
+        store,
+        &request,
+        &outcome.segments,
+        config.possible_previous_threshold,
+    )
+    .await?;
     let mut source_roles: HashMap<String, Role> = request
         .items
         .iter()
@@ -131,6 +137,7 @@ async fn keyed_note_infos(
     store: &Store,
     request: &IngestRequest,
     segments: &[Segment],
+    possible_previous_threshold: f32,
 ) -> Result<Vec<KeyedNote>, ServiceError> {
     let mut written_keys = segments
         .iter()
@@ -181,7 +188,15 @@ async fn keyed_note_infos(
             .len();
         let replaced_preview = latest_note_text(&earlier).map(|text| preview(&text, 80));
         let possible_previous = if earlier.is_empty() {
-            possible_previous_note(store, key, segments, &project_keyed, &written_sources).await?
+            possible_previous_note(
+                store,
+                key,
+                segments,
+                &project_keyed,
+                &written_sources,
+                possible_previous_threshold,
+            )
+            .await?
         } else {
             None
         };
@@ -202,6 +217,7 @@ async fn possible_previous_note(
     written: &[Segment],
     project_keyed: &[Segment],
     written_sources: &HashSet<(&str, &str, &str)>,
+    threshold: f32,
 ) -> Result<Option<PossiblePrevious>, ServiceError> {
     let Some(new_text) = written
         .iter()
@@ -246,7 +262,7 @@ async fn possible_previous_note(
     let mut best: Option<(f32, &str, &str)> = None;
     for ((candidate_key, text), vector) in candidates.iter().zip(candidate_vectors) {
         let score = cosine_similarity(new_vector, vector);
-        if score < POSSIBLE_PREVIOUS_THRESHOLD {
+        if score < threshold {
             continue;
         }
         if best.is_none_or(|(best_score, _, _)| score > best_score) {

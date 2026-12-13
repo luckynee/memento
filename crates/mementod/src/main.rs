@@ -15,7 +15,7 @@ use axum::{
 use clap::{Parser, Subcommand};
 use mementod::{
     config::{Config, cache_dir, validate_store_selection},
-    embed::CandleEmbedder,
+    embed::{CandleEmbedder, PreparedEmbeddingModel},
     routes::{AppState, RouterState, backfill_activity, router_with_state, run_stale_sweep},
     store::Store,
 };
@@ -34,9 +34,20 @@ enum Command {
 }
 
 fn main() -> Result<()> {
+    let cli = Cli::parse();
     validate_embedder_selection(std::env::var("MEMENTO_EMBEDDER"))?;
     let cache = cache_dir()?;
     unsafe { std::env::set_var("FASTEMBED_CACHE_DIR", &cache) };
+    let model_cache = std::env::var_os("HF_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or(cache);
+    let embedding_model = PreparedEmbeddingModel::from_env(&model_cache)?;
+    if let Some(staged_cache) = embedding_model.staged_cache_path() {
+        let staged_cache = staged_cache
+            .to_str()
+            .context("staged embedding cache path must be valid UTF-8")?;
+        unsafe { std::env::set_var("HF_HOME", staged_cache) };
+    }
     let threads = match std::env::var("MEMENTO_EMBED_THREADS") {
         Ok(value) => {
             let threads = value
@@ -56,7 +67,7 @@ fn main() -> Result<()> {
     }
     tokio::runtime::Runtime::new()
         .context("creating async runtime")?
-        .block_on(run())
+        .block_on(run(cli, embedding_model))
 }
 
 fn validate_embedder_selection(selection: Result<String, std::env::VarError>) -> Result<()> {
@@ -71,13 +82,12 @@ fn validate_embedder_selection(selection: Result<String, std::env::VarError>) ->
     }
 }
 
-async fn run() -> Result<()> {
+async fn run(cli: Cli, embedding_model: PreparedEmbeddingModel) -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
-    let cli = Cli::parse();
     if matches!(cli.command, Command::Serve | Command::Reembed) {
         validate_store_selection()?;
     }
@@ -88,7 +98,7 @@ async fn run() -> Result<()> {
         return Ok(());
     }
     let _lock = lock;
-    let embedder = Arc::new(CandleEmbedder::new().await?);
+    let embedder = Arc::new(CandleEmbedder::new(embedding_model).await?);
     match cli.command {
         Command::Warmup => return Ok(()),
         Command::Serve | Command::Reembed => {}
