@@ -5,9 +5,8 @@
     use chrono::Duration;
     use memento_core::protocol::Retention;
 
-    #[tokio::test]
-    async fn stale_sweep_stops_after_cancellation() {
-        let state = RouterState::new(AppState {
+    async fn test_state() -> RouterState {
+        RouterState::new(AppState {
             store: Arc::new(
                 Store::sqlite(":memory:".into(), Arc::new(crate::embed::FakeEmbedder))
                     .await
@@ -27,7 +26,38 @@
             },
             policy: Default::default(),
             rerank: Default::default(),
-        });
+        })
+    }
+
+    #[tokio::test]
+    async fn maintenance_waits_for_ingest_without_blocking_search() {
+        let state = test_state().await;
+        let active_ingest = state.ingest_read().await;
+        let mut operation_write = Box::pin(state.operation_write());
+        tokio::select! {
+            biased;
+            result = operation_write.as_mut() => panic!("maintenance unexpectedly acquired locks: {result:?}"),
+            () = std::future::ready(()) => {}
+        }
+        assert!(state.operation_lock().try_read().is_ok());
+        assert!(state.ingest_lock.try_read().is_err());
+        drop(active_ingest);
+
+        let (ingest_write, operation_write) =
+            tokio::time::timeout(std::time::Duration::from_secs(1), operation_write)
+                .await
+                .unwrap();
+        assert!(state.ingest_lock.try_read().is_err());
+        assert!(state.operation_lock().try_read().is_err());
+        drop(operation_write);
+        drop(ingest_write);
+        assert!(state.ingest_lock.try_read().is_ok());
+        assert!(state.operation_lock().try_read().is_ok());
+    }
+
+    #[tokio::test]
+    async fn stale_sweep_stops_after_cancellation() {
+        let state = test_state().await;
         let (sender, receiver) = oneshot::channel();
         let sweep = tokio::spawn(run_stale_sweep(state, receiver));
         tokio::task::yield_now().await;

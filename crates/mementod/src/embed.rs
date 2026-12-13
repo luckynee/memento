@@ -1,12 +1,12 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use candle_core::{DType, Device};
 use fastembed::BertTextEmbedding;
 
 pub const DIMENSIONS: usize = 384;
-const INFERENCE_CHUNK: usize = 8;
+const INFERENCE_CHUNK: usize = 2;
 pub const EMBEDDING_MODEL: &str = "Snowflake/snowflake-arctic-embed-s";
 pub const LEGACY_EMBEDDING_MODEL: &str = "BAAI/bge-small-en-v1.5";
 const QUERY_PREFIX: &str = "Represent this sentence for searching relevant passages: ";
@@ -26,7 +26,7 @@ pub trait Embedder: Send + Sync {
 }
 
 pub struct CandleEmbedder {
-    model: Arc<Mutex<BertTextEmbedding>>,
+    model: Arc<tokio::sync::Mutex<BertTextEmbedding>>,
 }
 
 impl CandleEmbedder {
@@ -38,7 +38,7 @@ impl CandleEmbedder {
         .await
         .context("joining Candle embedding initialization")??;
         Ok(Self {
-            model: Arc::new(Mutex::new(model)),
+            model: Arc::new(tokio::sync::Mutex::new(model)),
         })
     }
 }
@@ -56,12 +56,10 @@ impl Embedder for CandleEmbedder {
     async fn embed_documents(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
         let mut vectors = Vec::with_capacity(texts.len());
         for chunk in texts.chunks(INFERENCE_CHUNK) {
-            let model = Arc::clone(&self.model);
             let chunk = chunk.to_vec();
+            let guard = Arc::clone(&self.model).lock_owned().await;
             let embedded = tokio::task::spawn_blocking(move || {
-                model
-                    .lock()
-                    .map_err(|_| anyhow!("embedding model lock poisoned"))?
+                guard
                     .embed(&chunk)
                     .context("embedding documents with Candle")
             })

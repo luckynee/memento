@@ -47,6 +47,7 @@ pub struct RouterState {
     app: AppState,
     registry_lock: Arc<Mutex<()>>,
     operation_lock: Arc<RwLock<()>>,
+    ingest_lock: Arc<RwLock<()>>,
     session_locks: Arc<std::sync::Mutex<HashMap<SessionKey, Weak<Mutex<()>>>>>,
     shutdown: Arc<tokio::sync::Notify>,
 }
@@ -57,6 +58,7 @@ impl RouterState {
             app,
             registry_lock: Arc::new(Mutex::new(())),
             operation_lock: Arc::new(RwLock::new(())),
+            ingest_lock: Arc::new(RwLock::new(())),
             session_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
             shutdown: Arc::new(tokio::sync::Notify::new()),
         }
@@ -82,8 +84,19 @@ impl RouterState {
         &self.app
     }
 
-    pub(crate) async fn operation_write(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
-        self.operation_lock.write().await
+    pub(crate) async fn operation_write(
+        &self,
+    ) -> (
+        tokio::sync::RwLockWriteGuard<'_, ()>,
+        tokio::sync::RwLockWriteGuard<'_, ()>,
+    ) {
+        let ingest = self.ingest_lock.write().await;
+        let operation = self.operation_lock.write().await;
+        (ingest, operation)
+    }
+
+    pub(crate) async fn ingest_read(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.ingest_lock.read().await
     }
 
     pub(crate) fn operation_lock(&self) -> &RwLock<()> {

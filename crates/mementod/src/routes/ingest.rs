@@ -24,7 +24,7 @@ pub(super) async fn ingest(
     let mut payload = json_body(body)?;
     let request = &mut payload.request;
     validate_ingest_request(request)?;
-    let _operation = state.operation_lock().read().await;
+    let _ingest = state.ingest_read().await;
     let key = SessionKey {
         harness: request.harness.clone(),
         session: request.session.clone(),

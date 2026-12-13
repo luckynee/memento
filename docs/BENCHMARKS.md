@@ -443,6 +443,12 @@ These measurements describe particular sessions and small experiments, not expec
 - **Not measured here:** echo thresholds (the corpus predates the `recalled` column, so no segment is flagged) and digest selection rules (retrieval does not exercise digests); the golden suite freezes their current behaviour.
 - **Caveats:** one corpus dominated by one development project, 60 single-target questions written by one agent, one run per variant; differences of one or two questions are within noise.
 
+## Search during ingestion
+
+- 2026-12-13, issue #8: three fresh loopback daemons per build, isolated SQLite databases, four inference threads and the default startup sweep. Both builds used the same private 384-dimensional BERT weights in disposable model caches, not the stock model. After one seed and one warm search, ingest 40 distinct synthetic user messages of 600 characters in a single request. Start a project search (`k=6`) after 100 ms, then wait 100 ms after each response before the next search until ingestion completes.
+- v0.7.1: 3 searches per run, per-run median latency 458-542 ms, worst 1,429-1,756 ms, ingest 2.59-3.03 s. With two-text FIFO inference and maintenance draining ingests first (also includes the hidden-session fix; this fixture had no hidden sessions): 19-20 searches per run, medians 58-70 ms, worst 98-166 ms, ingest 3.17-3.43 s. Every search returned hits and every ingest stored 40 segments.
+- This is a closed-loop contention probe, not an idle latency or fixed-throughput comparison. The faster responses generated more competing searches. The runs do not isolate the two lock changes or establish a worst-case bound.
+
 ## Dense cache patching and scan cost
 
 - **Date and environment:** 2026-12-05; i9-13950HX; throwaway release `mementod serve` builds on scratch copies (ports 17431-17433, scratch XDG state/config, stale sweep disabled); one sequential run per build per corpus. Builds: base `b2d122e1977d`, item 1 `1b43e75acf21` (own writes patch the dense cache), item 3 `1692c6a26dbc` (cached norms, top-50 selection, binary-search FTS lookup).
