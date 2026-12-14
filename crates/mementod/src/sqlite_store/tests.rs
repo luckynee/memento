@@ -920,6 +920,224 @@
         }
     }
 
+    fn next_random(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut value = *state;
+        value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        value ^ (value >> 31)
+    }
+
+    fn random_index(state: &mut u64, bound: usize) -> usize {
+        usize::try_from(next_random(state) % bound as u64).unwrap()
+    }
+
+    fn lexical_fixture_segment(state: &mut u64, index: usize, vocabulary: &[&str]) -> Segment {
+        const PROJECT_WEIGHTS: [(&str, usize); 4] = [("big", 12), ("mid", 5), ("small", 2), ("tiny", 1)];
+        const KINDS: [Kind; 3] = [Kind::FileRef, Kind::UserRequest, Kind::Command];
+        let total_weight: usize = PROJECT_WEIGHTS.iter().map(|(_, weight)| weight).sum();
+        let mut draw = random_index(state, total_weight);
+        let project = PROJECT_WEIGHTS
+            .iter()
+            .find(|(_, weight)| {
+                let found = draw < *weight;
+                draw = draw.saturating_sub(*weight);
+                found
+            })
+            .map(|(name, _)| *name)
+            .unwrap_or("big");
+        let text = if random_index(state, 3) == 0 {
+            vocabulary[random_index(state, vocabulary.len().min(3))].to_owned()
+        } else {
+            (0..1 + random_index(state, 5))
+                .map(|_| vocabulary[random_index(state, vocabulary.len())])
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        Segment {
+            id: Uuid::from_u128(u128::from(next_random(state)) << 64 | index as u128),
+            harness: format!("h{}", random_index(state, 2)),
+            project: project.into(),
+            session: format!("s{}", random_index(state, 6)),
+            kind: KINDS[random_index(state, KINDS.len())],
+            text,
+            source_id: format!("source-{index}"),
+            chunk_index: 0,
+            ts: "2026-01-01T00:00:00Z".parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        }
+    }
+
+    fn lexical_fixture_filters() -> Vec<ScopeFilter> {
+        let hidden = |pairs: &[(&str, &str)]| {
+            let mut hidden_sessions = BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+            for (harness, session) in pairs {
+                hidden_sessions.entry((*harness).into()).or_default().insert((*session).into());
+            }
+            hidden_sessions
+        };
+        vec![
+            ScopeFilter::default(),
+            ScopeFilter { project: Some("big".into()), ..Default::default() },
+            ScopeFilter { project: Some("mid".into()), ..Default::default() },
+            ScopeFilter { project: Some("tiny".into()), ..Default::default() },
+            ScopeFilter { project: Some("absent".into()), ..Default::default() },
+            ScopeFilter {
+                project: Some("big".into()),
+                hidden_sessions: hidden(&[("h0", "s1"), ("h1", "s2"), ("h1", "s3")]),
+                ..Default::default()
+            },
+            ScopeFilter { hidden_sessions: hidden(&[("h0", "s0"), ("h0", "s4")]), ..Default::default() },
+            ScopeFilter { harness: Some("h1".into()), session: Some("s5".into()), ..Default::default() },
+            ScopeFilter {
+                sessions: Some(vec![
+                    SessionKey { harness: "h0".into(), session: "s2".into() },
+                    SessionKey { harness: "h1".into(), session: "s0".into() },
+                ]),
+                kinds: Some(vec![Kind::FileRef, Kind::Command]),
+                ..Default::default()
+            },
+        ]
+    }
+
+    #[tokio::test]
+    async fn ranked_lexical_prefix_matches_full_query_exactly() {
+        const VOCABULARY: [&str; 9] = ["alpha", "beta", "gamma", "delta", "omega", "kappa", "sigma", "theta", "zeta"];
+        let mut state = 7_u64;
+        let mut fast_paths = 0_usize;
+        let mut fallbacks = 0_usize;
+        for (corpus, size) in [40_usize, 260, 700].into_iter().enumerate() {
+            let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+                .await
+                .unwrap();
+            store.ensure_schema().await.unwrap();
+            let segments = (0..size)
+                .map(|index| lexical_fixture_segment(&mut state, corpus * 10_000 + index, &VOCABULARY))
+                .collect::<Vec<_>>();
+            store.upsert_segments(&segments).await.unwrap();
+            let deleted = segments.iter().step_by(11).map(|segment| segment.id.to_string()).collect::<Vec<_>>();
+            store
+                .run(move |connection| {
+                    for id in deleted {
+                        connection.execute("DELETE FROM segments WHERE id=?1", [id])?;
+                    }
+                    connection.invalidate_dense_cache();
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            let mut queries = vec![fts_query("alpha"), fts_query("missing"), fts_query(&VOCABULARY.join(" "))];
+            for _ in 0..25 {
+                let words = (0..1 + random_index(&mut state, 3))
+                    .map(|_| VOCABULARY[random_index(&mut state, VOCABULARY.len())])
+                    .collect::<Vec<_>>();
+                queries.push(fts_query(&words.join(" ")));
+            }
+            let outcome = store
+                .run(move |connection| {
+                    let mut fast_paths = 0_usize;
+                    let mut fallbacks = 0_usize;
+                    for filter in lexical_fixture_filters() {
+                        for query in &queries {
+                            for limit in [1_usize, 3, 10, 50] {
+                                let expected = connection.full_lexical_ids(query, &filter, limit)?;
+                                for cap in [1_usize, 2, 5, 20, 60, search::lexical_candidate_cap(limit)] {
+                                    match connection.ranked_lexical_prefix(query, &filter, limit, cap)? {
+                                        Some(actual) => {
+                                            assert_eq!(actual, expected, "{query} {filter:?} limit {limit} cap {cap}");
+                                            fast_paths += 1;
+                                        }
+                                        None => fallbacks += 1,
+                                    }
+                                }
+                            }
+                            assert_eq!(
+                                connection.query_lexical_ids(query, &filter)?,
+                                connection.full_lexical_ids(query, &filter, search::LEXICAL_LIMIT)?
+                            );
+                        }
+                    }
+                    Ok((fast_paths, fallbacks))
+                })
+                .await
+                .unwrap();
+            fast_paths += outcome.0;
+            fallbacks += outcome.1;
+        }
+        assert!(fast_paths > 1000, "{fast_paths}");
+        assert!(fallbacks > 1000, "{fallbacks}");
+    }
+
+    #[tokio::test]
+    async fn ranked_lexical_prefix_has_bm25_ties_at_candidate_boundary() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let mut state = 11_u64;
+        let segments = (0..30)
+            .map(|index| Segment {
+                text: "tied".into(),
+                project: if index % 3 == 0 { "kept".into() } else { "other".into() },
+                ..lexical_fixture_segment(&mut state, index, &["tied"])
+            })
+            .collect::<Vec<_>>();
+        store.upsert_segments(&segments).await.unwrap();
+        let mut expected = segments
+            .iter()
+            .filter(|segment| segment.project == "kept")
+            .map(|segment| segment.id)
+            .collect::<Vec<_>>();
+        expected.sort();
+        let outcome = store
+            .run(|connection| {
+                let filter = ScopeFilter { project: Some("kept".into()), ..Default::default() };
+                let query = fts_query("tied");
+                Ok((
+                    connection.full_lexical_ids(&query, &filter, 50)?,
+                    connection.ranked_lexical_prefix(&query, &filter, 5, 10)?,
+                    connection.ranked_lexical_prefix(&query, &filter, 5, 30)?,
+                    connection.ranked_lexical_prefix(&query, &filter, 50, 31)?,
+                ))
+            })
+            .await
+            .unwrap();
+        assert_eq!(outcome.0, expected);
+        assert_eq!(outcome.1, None);
+        assert_eq!(outcome.2, None);
+        assert_eq!(outcome.3, Some(expected));
+    }
+
+    #[tokio::test]
+    async fn in_scope_lexical_lookup_probes_rowids() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let plan = store
+            .run(|connection| {
+                let (condition, values) = sql_filter(&ScopeFilter { project: Some("p".into()), ..Default::default() })?;
+                let sql = format!("EXPLAIN QUERY PLAN {}", search::in_scope_lexical_query(&condition));
+                let mut statement = connection.prepare(&sql)?;
+                let mut parameters = vec![Value::Text("[1,2]".into())];
+                parameters.extend(values);
+                let details = statement
+                    .query_map(params_from_iter(parameters), |row| row.get::<_, String>(3))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(details)
+            })
+            .await
+            .unwrap();
+        assert!(
+            plan.iter().any(|detail| detail.starts_with("SEARCH segments") && detail.contains("rowid=?")),
+            "{plan:?}"
+        );
+    }
+
     #[tokio::test]
     async fn stored_vector_lookup_searches_only_requested_ids() {
         const LOOKUP_BATCH: usize = 64;

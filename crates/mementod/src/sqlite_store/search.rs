@@ -1,4 +1,20 @@
+use std::cmp::Ordering;
+
 use super::*;
+
+pub(super) const LEXICAL_LIMIT: usize = 50;
+const LEXICAL_CANDIDATE_FLOOR: usize = 200;
+const LEXICAL_CANDIDATE_MULTIPLIER: usize = 4;
+
+pub(super) fn lexical_candidate_cap(limit: usize) -> usize {
+    LEXICAL_CANDIDATE_FLOOR.max(limit.saturating_mul(LEXICAL_CANDIDATE_MULTIPLIER))
+}
+
+pub(super) fn in_scope_lexical_query(condition: &str) -> String {
+    format!(
+        "SELECT segments.rowid, segments.id FROM segments WHERE segments.rowid IN (SELECT value FROM json_each(?)) AND {condition}"
+    )
+}
 
 impl SqliteConnection {
     pub(super) fn lexical_candidates(
@@ -12,20 +28,129 @@ impl SqliteConnection {
         Ok((generation, ids))
     }
 
-    fn query_lexical_ids(&self, lexical_query: &str, filter: &ScopeFilter) -> Result<Vec<Uuid>> {
+    pub(super) fn query_lexical_ids(
+        &self,
+        lexical_query: &str,
+        filter: &ScopeFilter,
+    ) -> Result<Vec<Uuid>> {
         if lexical_query.is_empty() {
             return Ok(Vec::new());
         }
+        let candidate_cap = lexical_candidate_cap(LEXICAL_LIMIT);
+        if let Some(ids) =
+            self.ranked_lexical_prefix(lexical_query, filter, LEXICAL_LIMIT, candidate_cap)?
+        {
+            return Ok(ids);
+        }
+        self.full_lexical_ids(lexical_query, filter, LEXICAL_LIMIT)
+    }
+
+    pub(super) fn full_lexical_ids(
+        &self,
+        lexical_query: &str,
+        filter: &ScopeFilter,
+        limit: usize,
+    ) -> Result<Vec<Uuid>> {
         let (condition, mut values) = sql_filter(filter)?;
         values.insert(0, Value::Text(lexical_query.to_owned()));
         let sql = format!(
-            "SELECT segments.id FROM segments_fts CROSS JOIN segments ON segments.rowid=segments_fts.rowid WHERE segments_fts MATCH ? AND {condition} ORDER BY bm25(segments_fts), segments.id LIMIT 50"
+            "SELECT segments.id FROM segments_fts CROSS JOIN segments ON segments.rowid=segments_fts.rowid WHERE segments_fts MATCH ? AND {condition} ORDER BY bm25(segments_fts), segments.id LIMIT {limit}"
         );
         let mut statement = self.connection.prepare(&sql)?;
         statement
             .query_map(params_from_iter(values), |row| row.get::<_, String>(0))?
             .map(|id| Ok(Uuid::parse_str(&id?)?))
             .collect()
+    }
+
+    pub(super) fn ranked_lexical_prefix(
+        &self,
+        lexical_query: &str,
+        filter: &ScopeFilter,
+        limit: usize,
+        candidate_cap: usize,
+    ) -> Result<Option<Vec<Uuid>>> {
+        let Some(ranked) = self.top_fts_matches(lexical_query, candidate_cap)? else {
+            return Ok(None);
+        };
+        let truncated = ranked.len() >= candidate_cap;
+        let complete = match (truncated, ranked.last()) {
+            (true, Some(&(_, boundary))) => ranked
+                .iter()
+                .copied()
+                .filter(|(_, score)| *score < boundary)
+                .collect(),
+            _ => ranked,
+        };
+        let in_scope_ids = self.in_scope_ids(&complete, filter)?;
+        let mut ordered = complete
+            .into_iter()
+            .filter_map(|(rowid, score)| in_scope_ids.get(&rowid).map(|id| (score, id)))
+            .collect::<Vec<_>>();
+        if truncated && ordered.len() < limit {
+            return Ok(None);
+        }
+        ordered.sort_by(|(left_score, left_id), (right_score, right_id)| {
+            left_score
+                .partial_cmp(right_score)
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| left_id.cmp(right_id))
+        });
+        ordered
+            .into_iter()
+            .take(limit)
+            .map(|(_, id)| Uuid::parse_str(id).context("parsing lexical segment id"))
+            .collect::<Result<Vec<_>>>()
+            .map(Some)
+    }
+
+    fn top_fts_matches(
+        &self,
+        lexical_query: &str,
+        candidate_cap: usize,
+    ) -> Result<Option<Vec<(i64, f64)>>> {
+        let mut statement = self.connection.prepare(
+            "SELECT rowid, bm25(segments_fts) FROM segments_fts WHERE segments_fts MATCH ?1 ORDER BY bm25(segments_fts) LIMIT ?2",
+        )?;
+        let cap = i64::try_from(candidate_cap).context("lexical candidate cap overflow")?;
+        let rows = statement
+            .query_map(params![lexical_query, cap], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<f64>>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .map(|(rowid, score)| {
+                score
+                    .filter(|score| score.is_finite())
+                    .map(|score| (rowid, score))
+            })
+            .collect())
+    }
+
+    fn in_scope_ids(
+        &self,
+        candidates: &[(i64, f64)],
+        filter: &ScopeFilter,
+    ) -> Result<HashMap<i64, String>> {
+        if candidates.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let (condition, mut values) = sql_filter(filter)?;
+        let rowids = candidates
+            .iter()
+            .map(|(rowid, _)| *rowid)
+            .collect::<Vec<_>>();
+        values.insert(0, Value::Text(serde_json::to_string(&rowids)?));
+        let mut statement = self
+            .connection
+            .prepare(&in_scope_lexical_query(&condition))?;
+        statement
+            .query_map(params_from_iter(values), |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()
+            .context("reading in-scope lexical candidates")
     }
 
     pub(super) fn score_candidates(
