@@ -936,14 +936,6 @@
     },
     {
       "key": null,
-      "kind": "file_change",
-      "recalled": false,
-      "score": 0.8997,
-      "source_id": "file-edit",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -956,6 +948,14 @@
       "recalled": false,
       "score": 0.7494,
       "source_id": "assistant-long",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_change",
+      "recalled": false,
+      "score": 0.6497,
+      "source_id": "file-edit",
       "superseded": false
     },
     {
@@ -1066,14 +1066,6 @@
     },
     {
       "key": null,
-      "kind": "file_ref",
-      "recalled": false,
-      "score": 0.9496,
-      "source_id": "read-file",
-      "superseded": false
-    },
-    {
-      "key": null,
       "kind": "user_request",
       "recalled": false,
       "score": 0.7994,
@@ -1086,6 +1078,14 @@
       "recalled": false,
       "score": 0.7494,
       "source_id": "assistant-long",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_ref",
+      "recalled": false,
+      "score": 0.6996,
+      "source_id": "read-file",
       "superseded": false
     },
     {
@@ -1694,7 +1694,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.6489,
+      "score": 1.3989,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },

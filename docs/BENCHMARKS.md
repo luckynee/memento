@@ -537,3 +537,22 @@ This checks disambiguation when a line number is known. It does not test questio
 - 30,000 segments, p50 per round: unchanged 46.5-50.2 ms (p95 64.9-68.3), FTS-first 32.4-38.4 ms (p95 42.3-48.5), both 30.0-36.5 ms (p95 41.5-48.0). 5,000 segments: all three 27-32 ms. FTS-first returned identical result lists for all 203 questions at both sizes; with the dot product, 7 of 203 lists at 30k (2 in the top six) and 2 at 5k changed order, with identical top-1, top-six and MRR.
 - A read-only copy of one developer's live store (8,896 segments, 7 projects, Snowflake), 107 queries per scope from the first 12 words of user requests, project and global scope: FTS-first returned identical lists for all 1,498, the dot product changed the order of 49 (5 in the top six). Neither changed latency at that size.
 - Adopted: FTS-first. Not adopted: the dot product, which adds about 2-3 ms at 30k on top of FTS-first while reordering results and giving up exact agreement with the ingest `cosine`. The 30k store is harder than the earlier growth series (top six 142 of 203, MRR .3952) because 8,014 of its distractors come from a newer real store with higher recency; it is only comparable across builds within this run.
+
+## Identifier bonus and grouped task collapse
+
+- 2026-12-14, release builds of `a18470663b63` plus `9924ac3d0a67` and `ef5c3aac8e1a`, each variant built with different defaults, V6b, real daemons on copies, project scope, k=50, exact target sources. Sets: frozen Pilot-3 (203) at 4,402 segments and on the rebuilt growth stores (`my-embedder` `feedback/scale_store.py`, seed 0); private v3 (180 tuning / 76 held-out) on its V6b replay; a fresh private set of 48 questions written from task snapshots of a copy of one developer's live store by an agent that did not see the detection rules (30 target an older snapshot, 18 the newest). Offline, `my-embedder` `feedback/retrieval_diag.py` had attributed 11 of 13 rerank losses at 30k to the identifier bonus (repository names matched by 46-354 segments) and 12 of 15 on v3 to task collapse.
+- Top six (gained/lost against shipped):
+
+| Build | Pilot-3 4.4k / 5k / 10k / 30k | v3 tuning | v3 held-out | Fresh older / newest |
+| --- | --- | --- | --- | --- |
+| shipped (bonus 0.5, full collapse) | 179 / 178 / 161 / 142 | 149 | 66, MRR .7326 | 1 / 14 |
+| identifier cap 6 | 180 / - / - / 151 (+11/-2) | 150 (+2/-1) | 66, MRR .7278, top-1 -1 | - |
+| bonus 0.25 | 180 / - / - / 146 (+4/-0) | 151 (+2/-0) | 66, MRR .7344 | - |
+| keep 1 older snapshot | 179 | 155 (+6/-0) | 66, MRR .7293 | 14 / 15 |
+| widened detection | 179 | 156 (+7/-0) | 65 (0/-1, rank 5 to 8) | 8 / 14 |
+| **bonus 0.25 + keep 1 (adopted)** | 180 / 179 / 162 / 146 | 157 (+8/-0) | 66 (0/0), MRR .7310 | 14 / 15 |
+| adopted + widened detection | 180 / 179 / 162 / 146 | 160 (+11/-0) | 65 (0/-1) | 16 / 15 |
+
+- Adopted defaults: `exact_match_bonus` 0.25 and `task_collapse_keep_older` 1. The identifier cap and widened detection stay available and off, because each lost on the held-out split. At the adopted defaults, Pilot-3 4.4k and 5k each gained two and lost one; the fresh newest-snapshot questions gained two and lost one.
+- Unit behaviour changes: a weaker hit matching one of two identifiers on a boundary no longer outranks a stronger substring-only hit (1.075 vs 1.15); in the golden query fixture, `file-edit` and `read-file` move from rank 4 to 6 for their identifier queries. The newest task snapshot now moves up to its session's best-ranked task position, directly followed by one older snapshot.
+- Caveats: the fresh set has 6 sessions and one author; v3 held-out has 76 questions; the 30k store's distractors are newer than its targets.

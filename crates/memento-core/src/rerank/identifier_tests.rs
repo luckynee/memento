@@ -7,6 +7,8 @@ use crate::protocol::{HitExplanation, Kind};
 use crate::segment::Segment;
 
 const TOLERANCE: f32 = 0.00001;
+const FULL_BONUS: f32 = RerankConfig::DEFAULT_EXACT_MATCH_BONUS;
+const HALF_BONUS: f32 = FULL_BONUS / 2.0;
 
 fn candidate(index: u128, kind: Kind, text: &str, path: Option<&str>) -> Candidate {
     Candidate {
@@ -87,8 +89,10 @@ fn uncapped_identifiers_keep_the_proportional_bonus() {
     let query = "alpha_repo beta_fn";
     let default_hits = explanations(query, shared_and_rare_pool(), &RerankConfig::default());
     let wide_cap_hits = explanations(query, shared_and_rare_pool(), &capped(Some(3)));
-    assert!((bonus_of(&default_hits, "alpha_repo setup with beta_fn") - 0.5).abs() < TOLERANCE);
-    assert!((bonus_of(&default_hits, "alpha_repo release notes") - 0.25).abs() < TOLERANCE);
+    assert!(
+        (bonus_of(&default_hits, "alpha_repo setup with beta_fn") - FULL_BONUS).abs() < TOLERANCE
+    );
+    assert!((bonus_of(&default_hits, "alpha_repo release notes") - HALF_BONUS).abs() < TOLERANCE);
     assert!((bonus_of(&default_hits, "unrelated budget note")).abs() < TOLERANCE);
     for (text, (score, explanation)) in &default_hits {
         let (wide_score, wide_explanation) = &wide_cap_hits[text];
@@ -104,7 +108,7 @@ fn common_identifiers_are_ignored_and_rare_ones_still_count() {
         shared_and_rare_pool(),
         &capped(Some(2)),
     );
-    assert!((bonus_of(&hits, "alpha_repo setup with beta_fn") - 0.5).abs() < TOLERANCE);
+    assert!((bonus_of(&hits, "alpha_repo setup with beta_fn") - FULL_BONUS).abs() < TOLERANCE);
     assert!((bonus_of(&hits, "alpha_repo release notes")).abs() < TOLERANCE);
     assert!((bonus_of(&hits, "alpha_repo cleanup")).abs() < TOLERANCE);
 }
@@ -118,8 +122,8 @@ fn bonus_denominator_counts_only_remaining_identifiers() {
         note(4, "beta_fn only"),
     ];
     let hits = explanations("alpha_repo beta_fn gamma_fn", pool, &capped(Some(1)));
-    assert!((bonus_of(&hits, "beta_fn only") - 0.25).abs() < TOLERANCE);
-    assert!((bonus_of(&hits, "alpha_repo gamma_fn") - 0.25).abs() < TOLERANCE);
+    assert!((bonus_of(&hits, "beta_fn only") - HALF_BONUS).abs() < TOLERANCE);
+    assert!((bonus_of(&hits, "alpha_repo gamma_fn") - HALF_BONUS).abs() < TOLERANCE);
     assert!((bonus_of(&hits, "alpha_repo plain")).abs() < TOLERANCE);
 }
 
@@ -157,6 +161,6 @@ fn path_matches_count_toward_the_cap() {
     let dropped = explanations("store.rs", pool(), &capped(Some(1)));
     assert!(bonus_of(&dropped, "edited").abs() < TOLERANCE);
     let kept = explanations("store.rs", pool(), &capped(Some(2)));
-    assert!((bonus_of(&kept, "edited") - 0.5).abs() < TOLERANCE);
-    assert!((bonus_of(&kept, "renamed") - 0.5).abs() < TOLERANCE);
+    assert!((bonus_of(&kept, "edited") - FULL_BONUS).abs() < TOLERANCE);
+    assert!((bonus_of(&kept, "renamed") - FULL_BONUS).abs() < TOLERANCE);
 }

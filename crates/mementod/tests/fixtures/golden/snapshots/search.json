@@ -523,7 +523,7 @@
       "key": null,
       "kind": "file_change",
       "rank": 1,
-      "score": 1.6496,
+      "score": 1.3996,
       "source_id": "file-edit",
       "superseded": false
     },
@@ -597,7 +597,7 @@
       "key": null,
       "kind": "file_ref",
       "rank": 1,
-      "score": 1.6495,
+      "score": 1.3995,
       "source_id": "read-file",
       "superseded": false
     },
@@ -904,7 +904,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 1,
-      "score": 1.6488,
+      "score": 1.3988,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },

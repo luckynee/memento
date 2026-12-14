@@ -169,8 +169,14 @@ fn distinct_messages_keep_the_best_chunk_and_fill_k() {
     );
 }
 
-#[test]
-fn only_newest_task_per_harness_and_session_keeps_ranked_position() {
+fn full_task_collapse() -> RerankConfig {
+    RerankConfig {
+        task_collapse_keep_older: 0,
+        ..RerankConfig::default()
+    }
+}
+
+fn session_task_candidates() -> Vec<Candidate> {
     let mut old_task = candidate("old-task", 0, 1.0);
     old_task.segment.kind = Kind::Task;
     old_task.segment.ts = "2026-01-01T00:00:00Z".parse().unwrap();
@@ -184,21 +190,21 @@ fn only_newest_task_per_harness_and_session_keeps_ranked_position() {
     let mut separate_harness_task = candidate("other-harness-task", 0, 0.2);
     separate_harness_task.segment.kind = Kind::Task;
     separate_harness_task.segment.harness = "other".into();
+    vec![
+        old_task,
+        note,
+        new_task,
+        separate_session_task,
+        separate_harness_task,
+    ]
+}
 
-    let hits = rerank(
-        "approved implementation plan",
-        vec![
-            old_task.clone(),
-            note.clone(),
-            new_task.clone(),
-            separate_session_task.clone(),
-            separate_harness_task.clone(),
-        ],
-        &RerankConfig::default(),
-        6,
-    );
+#[test]
+fn only_newest_task_per_harness_and_session_keeps_ranked_position() {
+    let query = "approved implementation plan";
+    let hits = rerank(query, session_task_candidates(), &full_task_collapse(), 6);
     assert_eq!(
-        hits.iter().map(|hit| hit.text.as_str()).collect::<Vec<_>>(),
+        texts(&hits),
         [
             "approved implementation plan",
             "new-task",
@@ -207,40 +213,15 @@ fn only_newest_task_per_harness_and_session_keeps_ranked_position() {
             "old-task"
         ]
     );
-    let mut reversed = vec![
-        old_task.clone(),
-        note.clone(),
-        new_task.clone(),
-        separate_session_task.clone(),
-        separate_harness_task.clone(),
-    ];
+    let mut reversed = session_task_candidates();
     reversed.reverse();
-    assert_eq!(
-        hits,
-        rerank(
-            "approved implementation plan",
-            reversed,
-            &RerankConfig::default(),
-            6
-        )
-    );
+    assert_eq!(hits, rerank(query, reversed, &full_task_collapse(), 6));
 
     let disabled = RerankConfig {
         collapse_task_snapshots: false,
         ..RerankConfig::default()
     };
-    let unchanged = rerank(
-        "approved implementation plan",
-        vec![
-            old_task,
-            note,
-            new_task,
-            separate_session_task,
-            separate_harness_task,
-        ],
-        &disabled,
-        6,
-    );
+    let unchanged = rerank(query, session_task_candidates(), &disabled, 6);
     assert_eq!(
         texts(&unchanged),
         [
@@ -251,6 +232,30 @@ fn only_newest_task_per_harness_and_session_keeps_ranked_position() {
             "other-harness-task"
         ]
     );
+}
+
+#[test]
+fn default_collapse_groups_newest_and_one_older_task_at_the_best_ranked_task() {
+    let query = "approved implementation plan";
+    let hits = rerank(
+        query,
+        session_task_candidates(),
+        &RerankConfig::default(),
+        6,
+    );
+    assert_eq!(
+        texts(&hits),
+        [
+            "new-task",
+            "old-task",
+            "approved implementation plan",
+            "other-task",
+            "other-harness-task"
+        ]
+    );
+    let mut reversed = session_task_candidates();
+    reversed.reverse();
+    assert_eq!(hits, rerank(query, reversed, &RerankConfig::default(), 6));
 }
 
 const HISTORICAL_TASK_QUERIES: [&str; 10] = [
@@ -332,13 +337,25 @@ fn historical_task_queries_keep_older_snapshots_at_their_scored_position() {
 #[test]
 fn current_and_ambiguous_task_queries_still_collapse_older_snapshots() {
     for query in COLLAPSING_TASK_QUERIES {
+        let hits = rerank(query, task_snapshot_candidates(), &full_task_collapse(), 3);
+        assert_eq!(texts(&hits), ["a", "b", "c"], "{query}");
+    }
+}
+
+#[test]
+fn current_and_ambiguous_task_queries_put_the_newest_snapshot_first_by_default() {
+    for query in COLLAPSING_TASK_QUERIES {
         let hits = rerank(
             query,
             task_snapshot_candidates(),
             &RerankConfig::default(),
             3,
         );
-        assert_eq!(texts(&hits), ["a", "b", "c"], "{query}");
+        assert_eq!(
+            texts(&hits),
+            ["newer snapshot", "older snapshot", "a"],
+            "{query}"
+        );
     }
 }
 
@@ -403,7 +420,9 @@ fn rerank_wrappers_honor_disabled_collapse_in_config() {
         &RerankConfig::default(),
         3,
     );
-    assert_eq!(texts(&collapsed), ["a", "b", "c"]);
+    assert_eq!(texts(&collapsed), ["newer snapshot", "older snapshot", "a"]);
+    let fully_collapsed = rerank(query, task_snapshot_candidates(), &full_task_collapse(), 3);
+    assert_eq!(texts(&fully_collapsed), ["a", "b", "c"]);
 }
 
 #[test]
@@ -593,29 +612,54 @@ fn exact_identifier_beats_newer_semantic_neighbour() {
         2,
     );
     assert_eq!(hits[0].kind, Kind::Command);
-    assert!((hits[0].score - 1.575).abs() < 0.00001);
+    assert!((hits[0].score - (1.075 + RerankConfig::DEFAULT_EXACT_MATCH_BONUS)).abs() < 0.00001);
+    assert_eq!(hits[1].kind, Kind::Task);
+    assert!((hits[1].score - 1.15).abs() < 0.00001);
 }
 
-#[test]
-fn identifier_boundary_match_ranks_above_substrings() {
+const BOUNDARY_TEST_EXACT_MATCH_BONUS: f32 = 0.5;
+
+fn boundary_candidates() -> Vec<Candidate> {
     let mut false_match = candidate("false", 0, 1.0);
     false_match.segment.kind = Kind::AssistantNote;
     false_match.segment.text = "sha1_v100_legacy and my_route_handler_old".into();
     let mut true_match = candidate("true", 0, 0.8);
     true_match.segment.kind = Kind::AssistantNote;
     true_match.segment.text = "Implemented route_handler for payment ledger.".into();
-    let hits = rerank(
-        "v1 route_handler",
-        vec![false_match, true_match],
-        &RerankConfig::default(),
-        2,
-    );
+    vec![false_match, true_match]
+}
+
+#[test]
+fn identifier_boundary_match_ranks_above_substrings() {
+    let config = RerankConfig {
+        exact_match_bonus: BOUNDARY_TEST_EXACT_MATCH_BONUS,
+        ..RerankConfig::default()
+    };
+    let hits = rerank("v1 route_handler", boundary_candidates(), &config, 2);
     assert_eq!(
         hits[0].text,
         "Implemented route_handler for payment ledger."
     );
     assert!((hits[0].score - 1.2).abs() < 0.00001);
     assert!((hits[1].score - 1.15).abs() < 0.00001);
+}
+
+#[test]
+fn default_bonus_does_not_lift_a_weaker_partial_boundary_match_above_a_substring_match() {
+    let hits = rerank(
+        "v1 route_handler",
+        boundary_candidates(),
+        &RerankConfig::default(),
+        2,
+    );
+    assert_eq!(hits[0].text, "sha1_v100_legacy and my_route_handler_old");
+    assert!((hits[0].score - 1.15).abs() < 0.00001);
+    assert_eq!(
+        hits[1].text,
+        "Implemented route_handler for payment ledger."
+    );
+    let half_bonus = RerankConfig::DEFAULT_EXACT_MATCH_BONUS / 2.0;
+    assert!((hits[1].score - (0.95 + half_bonus)).abs() < 0.00001);
 }
 
 #[test]
@@ -626,7 +670,12 @@ fn partial_identifier_matches_receive_proportional_bonus() {
         &RerankConfig::default(),
         1,
     );
-    assert!((hits[0].score - 1.4).abs() < 0.00001, "{}", hits[0].score);
+    let half_bonus = RerankConfig::DEFAULT_EXACT_MATCH_BONUS / 2.0;
+    assert!(
+        (hits[0].score - (1.15 + half_bonus)).abs() < 0.00001,
+        "{}",
+        hits[0].score
+    );
 }
 
 #[test]
@@ -639,8 +688,9 @@ fn identifiers_score_proportional_case_sensitive_matches_in_text_or_path() {
     partial.segment.text = "run camelcase with item2 and mod::name".into();
     let query = r#""camelCase", (src/invoice-worker.rs) item2 mod::name"#;
     let hits = rerank(query, vec![partial, matched], &RerankConfig::default(), 2);
-    assert!((hits[0].score - 1.65).abs() < 0.00001);
-    assert!((hits[1].score - 1.525).abs() < 0.00001);
+    let full_bonus = RerankConfig::DEFAULT_EXACT_MATCH_BONUS;
+    assert!((hits[0].score - (1.15 + full_bonus)).abs() < 0.00001);
+    assert!((hits[1].score - (1.15 + 0.75 * full_bonus)).abs() < 0.00001);
     assert!(hits[0].text.contains("camelCase"));
 }
 

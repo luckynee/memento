@@ -220,7 +220,10 @@ fn hit_texts(hits: &[SearchHit]) -> Vec<&str> {
 fn widened_detection_switch_controls_collapse() {
     let query = "Which steps were there before the deploy?";
     let collapsed = rerank(query, snapshot_candidates(), &RerankConfig::default(), 3);
-    assert_eq!(hit_texts(&collapsed), ["a", "b", "c"]);
+    assert_eq!(
+        hit_texts(&collapsed),
+        ["newer snapshot", "older snapshot", "a"]
+    );
     let widened = RerankConfig {
         widen_historical_task_detection: true,
         ..RerankConfig::default()
@@ -233,7 +236,10 @@ fn widened_detection_switch_controls_collapse() {
         &widened,
         3,
     );
-    assert_eq!(hit_texts(&current), ["a", "b", "c"]);
+    assert_eq!(
+        hit_texts(&current),
+        ["newer snapshot", "older snapshot", "a"]
+    );
 }
 
 #[test]
@@ -260,8 +266,14 @@ fn grouped_collapse_switch_keeps_newest_and_one_older_snapshot_together() {
         &RerankConfig::default(),
         10,
     );
+    assert_eq!(default_hits, hits);
+    let full_collapse = RerankConfig {
+        task_collapse_keep_older: 0,
+        ..RerankConfig::default()
+    };
+    let full_collapse_hits = rerank("approved plan", snapshot_candidates(), &full_collapse, 10);
     assert_eq!(
-        hit_texts(&default_hits),
+        hit_texts(&full_collapse_hits),
         [
             "a",
             "b",

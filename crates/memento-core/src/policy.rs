@@ -40,7 +40,7 @@ impl Default for RerankConfig {
             defer_restatements: true,
             order_versions_newest_first: true,
             widen_historical_task_detection: false,
-            task_collapse_keep_older: 0,
+            task_collapse_keep_older: 1,
         }
     }
 }
@@ -49,7 +49,7 @@ impl RerankConfig {
     pub const DEFAULT_CANDIDATE_POOL_SIZE: usize = 100;
     pub const DEFAULT_HALF_LIFE_HOURS: i64 = 24;
     pub const DEFAULT_RECENCY_WEIGHT: f32 = 0.15;
-    pub const DEFAULT_EXACT_MATCH_BONUS: f32 = 0.5;
+    pub const DEFAULT_EXACT_MATCH_BONUS: f32 = 0.25;
     pub const DEFAULT_PROSE_COMMAND_FACTOR: f32 = 0.6;
     pub const DEFAULT_QUESTION_REQUEST_FACTOR: f32 = 0.6;
     pub const DEFAULT_ABSENCE_FACTOR: f32 = 0.4;
@@ -324,7 +324,7 @@ mod tests {
         assert!(policy.rerank.defer_restatements);
         assert!(policy.rerank.order_versions_newest_first);
         assert!(!policy.rerank.widen_historical_task_detection);
-        assert_eq!(policy.rerank.task_collapse_keep_older, 0);
+        assert_eq!(policy.rerank.task_collapse_keep_older, 1);
         assert_eq!(RerankConfig::DEFAULT_VERSION_SIMILARITY, 0.8);
         assert_eq!(RerankConfig::VERSION_ORDER_WINDOW, 50);
         assert_eq!(
