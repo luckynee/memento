@@ -70,7 +70,7 @@ For OpenCode, setup also accepts:
 
 ## Using a custom embedding model
 
-The default is Snowflake Arctic Embed S. To use compatible 384-dimensional BERT weights locally, put `config.json`, `tokenizer.json` and `model.safetensors` in one directory. Test the directory without changing stored vectors:
+The default is Snowflake Arctic Embed S. To use compatible BERT weights of any output dimension locally, put `config.json`, `tokenizer.json` and `model.safetensors` in one directory. Test the directory without changing stored vectors:
 
 ```sh
 MEMENTO_EMBEDDING_MODEL=/absolute/path/to/model mementod warmup
@@ -80,7 +80,18 @@ Set the same variable in the environment that starts `mementod`, including any a
 
 Restart with the new settings to start background re-embedding. Check `embedding_model` and `reembed_pending` on `/health` before comparing search quality. While migration runs, lexical search still covers all stored text but dense search uses only converted vectors. Restoring the previous model and restarting triggers conversion back. Changing only the query prefix does not require conversion.
 
-For a pre-staged model, use a versioned cache ID such as `local/example-v1`. Never replace weights under the same ID: use a new ID or the absolute directory form, which derives its identity from file contents. The directory and named-cache forms have different identities even for identical weights.
+For a pre-staged model, use a versioned cache ID such as `local/example-v1`. Never replace weights under the same ID: use a new ID or the absolute directory form, which derives its identity from file contents. The directory and named-cache forms have different identities even for identical weights. If replaced weights have another dimension, the daemon detects the mismatched vectors and re-embeds them, but a replacement with the same dimension goes unnoticed.
+
+### Calibrating thresholds for a new model
+
+Similarity thresholds were tuned for Arctic Embed S. After re-embedding finishes (`reembed_pending` is 0 on `/health`), measure them on your own memory with the same model setting the daemon uses:
+
+```sh
+MEMENTO_EMBEDDING_MODEL=/absolute/path/to/model mementod calibrate
+MEMENTO_EMBEDDING_MODEL=/absolute/path/to/model mementod calibrate --project "$(memento project-key)" --json
+```
+
+`calibrate` only reads: it does not load the model, write the database or take the daemon lock, and it can run while the daemon is running. It uses only vectors already stored for that model, so run it after conversion. It shows how often the earlier-key hint would be right or wrong at the configured threshold and suggests the lowest threshold with no wrong hint on your data, plus how similar restated duplicates are under the new model. To apply a value, set it where the daemon starts (for example `MEMENTO_POSSIBLE_PREVIOUS_THRESHOLD=0.86`, or `MEMENTO_DUPLICATE_COSINE_THRESHOLD`) and restart the daemon. With only a few keyed notes the suggestion is weak; keep the default until you have more. If the daemon is stopped, SQLite may leave empty `memento.db-wal` and `memento.db-shm` files next to the database; they are normal and harmless.
 
 ## What a digest looks like
 

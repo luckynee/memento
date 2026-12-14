@@ -47,7 +47,10 @@ impl SqliteConnection {
         let query_norm = vector_norm(vector);
         let mut dense = Vec::new();
         for candidate in candidates {
-            if matches_filter(&candidate.segment, filter) && candidate.vector_model == model_id {
+            if matches_filter(&candidate.segment, filter)
+                && candidate.vector_model == model_id
+                && candidate.vector.len() == vector.len()
+            {
                 dense.push((
                     candidate,
                     cosine_with_norms(vector, &candidate.vector, query_norm, candidate.vector_norm),
@@ -199,7 +202,7 @@ impl SqliteStore {
         );
         let vector = embedding.context("embedding query")?;
         ensure!(
-            vector.len() == 384,
+            vector.len() == self.dimensions(),
             "embedder returned incorrect vector dimensions"
         );
         let lexical = lexical?;

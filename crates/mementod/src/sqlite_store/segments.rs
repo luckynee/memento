@@ -1,19 +1,18 @@
 use super::*;
-use crate::embed::DIMENSIONS;
 use memento_core::equivalence::is_restatement;
 
-const VECTOR_BLOB_BYTES: usize = DIMENSIONS * std::mem::size_of::<f32>();
 const DUPLICATE_CANDIDATE_LIMIT: usize = 3;
 
 impl SqliteStore {
     async fn batch_vectors(&self, batch: &[Segment]) -> Result<Vec<Vec<f32>>> {
         let model_id = self.embedder.model_id().to_owned();
+        let dimensions = self.dimensions();
         let ids = batch
             .iter()
             .map(|segment| segment.id.to_string())
             .collect::<Vec<_>>();
         let stored = self
-            .run(move |connection| stored_vectors(connection, &ids, &model_id))
+            .run(move |connection| stored_vectors(connection, &ids, &model_id, dimensions))
             .await
             .context("looking up stored segment vectors")?;
         let mut vectors = batch
@@ -50,7 +49,14 @@ impl SqliteStore {
         }
         vectors
             .into_iter()
-            .map(|vector| vector.context("segment vector was not resolved"))
+            .map(|vector| {
+                let vector = vector.context("segment vector was not resolved")?;
+                ensure!(
+                    vector.len() == dimensions,
+                    "embedder returned incorrect vector dimensions"
+                );
+                Ok(vector)
+            })
             .collect()
     }
 
@@ -115,10 +121,6 @@ impl SqliteStore {
                     let mut loaded: Option<Vec<StoredSegment>> = None;
                     let mut patches = Vec::with_capacity(batch.len());
                     for (segment, vector) in batch.iter().zip(vectors) {
-                        ensure!(
-                            vector.len() == 384,
-                            "embedder returned incorrect vector dimensions"
-                        );
                         let role = roles.get(&segment.source_id).copied();
                         let duplicate = if prose_kind(segment.kind) && segment.key.is_none() {
                             if loaded.is_none() {
@@ -132,6 +134,7 @@ impl SqliteStore {
                                 .filter(|candidate| {
                                     candidate.segment.project == segment.project
                                         && candidate.vector_model == model_id
+                                        && candidate.vector.len() == vector.len()
                                         && candidate.segment.kind == segment.kind
                                         && candidate.source_role.as_deref() == Some(role_name(role))
                                         && candidate.provenance.as_deref()
@@ -273,6 +276,7 @@ fn stored_vectors(
     connection: &Connection,
     ids: &[String],
     model_id: &str,
+    dimensions: usize,
 ) -> Result<HashMap<Uuid, (String, Vec<f32>)>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
@@ -294,7 +298,7 @@ fn stored_vectors(
         if vector_model != model_id {
             continue;
         }
-        if let Some(vector) = decode_stored_vector(&blob) {
+        if let Some(vector) = decode_stored_vector(&blob, dimensions) {
             let id = Uuid::parse_str(&id).context("parsing stored segment id")?;
             stored.insert(id, (text, vector));
         }
@@ -302,11 +306,11 @@ fn stored_vectors(
     Ok(stored)
 }
 
-fn decode_stored_vector(blob: &Value) -> Option<Vec<f32>> {
+fn decode_stored_vector(blob: &Value, dimensions: usize) -> Option<Vec<f32>> {
     let Value::Blob(bytes) = blob else {
         return None;
     };
-    if bytes.len() != VECTOR_BLOB_BYTES {
+    if bytes.len() != vector_blob_bytes(dimensions) {
         return None;
     }
     let vector = bytes

@@ -14,6 +14,7 @@ use axum::{
 };
 use clap::{Parser, Subcommand};
 use mementod::{
+    calibrate::{CalibrateOptions, calibrate, render_text},
     config::{Config, cache_dir, validate_store_selection},
     embed::{CandleEmbedder, PreparedEmbeddingModel},
     routes::{AppState, RouterState, backfill_activity, router_with_state, run_stale_sweep},
@@ -31,6 +32,12 @@ enum Command {
     Serve,
     Warmup,
     Reembed,
+    Calibrate {
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -92,6 +99,9 @@ async fn run(cli: Cli, embedding_model: PreparedEmbeddingModel) -> Result<()> {
         validate_store_selection()?;
     }
     let config = Config::from_env()?;
+    if let Command::Calibrate { project, json } = &cli.command {
+        return run_calibrate(&config, embedding_model.model_id(), project.clone(), *json);
+    }
     let has_lock_path = config.lock_path.is_some();
     let lock = acquire_command_lock(&cli.command, &config)?;
     if lock.is_none() && matches!(cli.command, Command::Serve) && has_lock_path {
@@ -99,9 +109,8 @@ async fn run(cli: Cli, embedding_model: PreparedEmbeddingModel) -> Result<()> {
     }
     let _lock = lock;
     let embedder = Arc::new(CandleEmbedder::new(embedding_model).await?);
-    match cli.command {
-        Command::Warmup => return Ok(()),
-        Command::Serve | Command::Reembed => {}
+    if matches!(cli.command, Command::Warmup) {
+        return Ok(());
     }
     let store = Store::sqlite(config.sqlite_path.clone(), embedder).await?;
     store
@@ -264,6 +273,25 @@ async fn run_reembed(store: &Store) -> Result<()> {
     println!("re-embedded: {converted}");
     println!("pending: {}", store.reembed_pending().await?);
     println!("elapsed: {:.3}s", started.elapsed().as_secs_f64());
+    Ok(())
+}
+
+fn run_calibrate(config: &Config, model: &str, project: Option<String>, json: bool) -> Result<()> {
+    let options = CalibrateOptions {
+        model: model.to_owned(),
+        project,
+        possible_previous_threshold: config.possible_previous_threshold,
+        duplicate_cosine_threshold: config.duplicate_cosine_threshold,
+    };
+    let report = calibrate(&config.sqlite_path, &options)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).context("serializing calibration report")?
+        );
+    } else {
+        print!("{}", render_text(&report));
+    }
     Ok(())
 }
 

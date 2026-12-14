@@ -1,7 +1,10 @@
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
 };
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -21,10 +24,17 @@ use crate::{
     },
 };
 
+const LENGTH_CHECK_UNKNOWN: u8 = 0;
+const LENGTH_CHECK_CLEAN: u8 = 1;
+const LENGTH_CHECK_MISMATCHED: u8 = 2;
+const PENDING_BY_MODEL: &str = "vector_model != ?1";
+const PENDING_BY_MODEL_OR_LENGTH: &str = "(vector_model != ?1 OR length(vector) != ?2)";
+
 pub struct SqliteStore {
     connection: Arc<Mutex<SqliteConnection>>,
     pub(crate) embedder: Arc<dyn Embedder>,
     path: PathBuf,
+    length_check: AtomicU8,
 }
 
 pub(super) struct SqliteConnection {
@@ -127,8 +137,8 @@ impl SqliteStore {
 
     pub async fn open(path: PathBuf, embedder: Arc<dyn Embedder>) -> Result<Self> {
         ensure!(
-            embedder.dimensions() == 384,
-            "embedding dimensions must be 384"
+            embedder.dimensions() > 0,
+            "embedding dimensions must be positive"
         );
         let database_path = path.clone();
         let connection = tokio::task::spawn_blocking(move || -> Result<Connection> {
@@ -177,6 +187,7 @@ impl SqliteStore {
             })),
             embedder,
             path: database_path,
+            length_check: AtomicU8::new(LENGTH_CHECK_UNKNOWN),
         })
     }
 
@@ -212,32 +223,88 @@ impl SqliteStore {
         self.embedder.model_id()
     }
 
-    pub async fn reembed_pending(&self) -> Result<u64> {
+    pub fn dimensions(&self) -> usize {
+        self.embedder.dimensions()
+    }
+
+    fn vector_blob_bytes(&self) -> Result<i64> {
+        i64::try_from(vector_blob_bytes(self.dimensions())).context("invalid embedding dimensions")
+    }
+
+    async fn pending_values(&self) -> Result<(&'static str, Vec<Value>)> {
+        let model_id = Value::Text(self.model_id().to_owned());
+        if !self.needs_length_check().await? {
+            return Ok((PENDING_BY_MODEL, vec![model_id]));
+        }
+        let blob_bytes = Value::Integer(self.vector_blob_bytes()?);
+        Ok((PENDING_BY_MODEL_OR_LENGTH, vec![model_id, blob_bytes]))
+    }
+
+    async fn needs_length_check(&self) -> Result<bool> {
+        match self.length_check.load(Ordering::Acquire) {
+            LENGTH_CHECK_CLEAN => return Ok(false),
+            LENGTH_CHECK_MISMATCHED => return Ok(true),
+            _ => {}
+        }
         let model_id = self.model_id().to_owned();
-        self.run(move |connection| {
-            let count: i64 = connection
-                .query_row(
-                    "SELECT count(*) FROM segments WHERE vector_model != ?1",
-                    [model_id],
-                    |row| row.get(0),
-                )
-                .context("counting pending SQLite embeddings")?;
-            u64::try_from(count).context("invalid pending SQLite embedding count")
-        })
-        .await
+        let blob_bytes = self.vector_blob_bytes()?;
+        let mismatched: bool = self
+            .run(move |connection| {
+                connection
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM segments WHERE vector_model = ?1 AND length(vector) != ?2)",
+                        params![model_id, blob_bytes],
+                        |row| row.get(0),
+                    )
+                    .context("checking stored vector dimensions")
+            })
+            .await?;
+        let state = if mismatched {
+            LENGTH_CHECK_MISMATCHED
+        } else {
+            LENGTH_CHECK_CLEAN
+        };
+        self.length_check.store(state, Ordering::Release);
+        Ok(mismatched)
+    }
+
+    pub async fn reembed_pending(&self) -> Result<u64> {
+        let (condition, values) = self.pending_values().await?;
+        let checks_lengths = condition == PENDING_BY_MODEL_OR_LENGTH;
+        let count = self
+            .run(move |connection| {
+                let count: i64 = connection
+                    .query_row(
+                        &format!("SELECT count(*) FROM segments WHERE {condition}"),
+                        params_from_iter(values),
+                        |row| row.get(0),
+                    )
+                    .context("counting pending SQLite embeddings")?;
+                u64::try_from(count).context("invalid pending SQLite embedding count")
+            })
+            .await?;
+        if checks_lengths && count == 0 {
+            self.length_check
+                .store(LENGTH_CHECK_CLEAN, Ordering::Release);
+        }
+        Ok(count)
     }
 
     pub async fn reembed_batch(&self, batch_size: usize) -> Result<usize> {
         ensure!(batch_size > 0, "re-embedding batch size must be positive");
         let batch_size = i64::try_from(batch_size).context("invalid re-embedding batch size")?;
         let model_id = self.model_id().to_owned();
-        let query_model = model_id.clone();
+        let dimensions = self.dimensions();
+        let blob_bytes = self.vector_blob_bytes()?;
+        let (condition, mut values) = self.pending_values().await?;
+        values.push(Value::Integer(batch_size));
+        let limit_index = values.len();
         let rows = self.run(move |connection| {
-            let mut statement = connection.prepare(
-                "SELECT id,text FROM segments WHERE vector_model != ?1 ORDER BY ts_seconds DESC,ts_nanos DESC,id LIMIT ?2",
-            )?;
+            let mut statement = connection.prepare(&format!(
+                "SELECT id,text FROM segments WHERE {condition} ORDER BY ts_seconds DESC,ts_nanos DESC,id LIMIT ?{limit_index}",
+            ))?;
             let rows = statement
-                .query_map(params![query_model, batch_size], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+                .query_map(params_from_iter(values), |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         }).await?;
@@ -258,11 +325,11 @@ impl SqliteStore {
             let data_version: i64 = transaction.pragma_query_value(None, "data_version", |row| row.get(0))?;
             let mut changed = Vec::new();
             for ((id, text), vector) in rows.iter().zip(vectors) {
-                ensure!(vector.len() == 384, "embedder returned incorrect vector dimensions");
+                ensure!(vector.len() == dimensions, "embedder returned incorrect vector dimensions");
                 let bytes: Vec<u8> = vector.iter().flat_map(|value| value.to_le_bytes()).collect();
                 if transaction.execute(
-                    "UPDATE segments SET vector=?1,vector_model=?2 WHERE id=?3 AND text=?4 AND vector_model!=?2",
-                    params![bytes, model_id, id, text],
+                    "UPDATE segments SET vector=?1,vector_model=?2 WHERE id=?3 AND text=?4 AND (vector_model!=?2 OR length(vector)!=?5)",
+                    params![bytes, model_id, id, text, blob_bytes],
                 )? > 0 {
                     changed.push((Uuid::parse_str(id)?, vector));
                 }
@@ -450,6 +517,10 @@ pub(super) fn matches_filter(segment: &Segment, filter: &ScopeFilter) -> bool {
             .is_none_or(|sessions| !sessions.contains(segment.session.as_str()))
 }
 
+pub(crate) fn vector_blob_bytes(dimensions: usize) -> usize {
+    dimensions * std::mem::size_of::<f32>()
+}
+
 pub(super) struct StoredSegment {
     pub(super) segment: Segment,
     pub(super) vector: Vec<f32>,
@@ -466,10 +537,6 @@ pub(super) fn write_segment(
     role: Option<&str>,
     model_id: &str,
 ) -> Result<()> {
-    ensure!(
-        vector.len() == 384,
-        "embedder returned incorrect vector dimensions"
-    );
     let vector: Vec<u8> = vector
         .iter()
         .flat_map(|value| value.to_le_bytes())
@@ -545,7 +612,10 @@ pub(super) fn load_segments_where(
             recalled,
             key,
         ) = row?;
-        ensure!(vector.len() == 384 * 4, "invalid SQLite vector length");
+        ensure!(
+            vector.len().is_multiple_of(std::mem::size_of::<f32>()),
+            "invalid SQLite vector length"
+        );
         let vector = vector
             .as_chunks::<4>()
             .0

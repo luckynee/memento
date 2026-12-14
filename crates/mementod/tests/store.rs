@@ -261,7 +261,7 @@ impl mementod::embed::Embedder for BlockingEmbedder {
     }
 
     fn dimensions(&self) -> usize {
-        mementod::embed::DIMENSIONS
+        mementod::embed::DEFAULT_DIMENSIONS
     }
 
     async fn embed_documents(&self, texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
@@ -499,7 +499,7 @@ impl mementod::embed::Embedder for BatchSlowEmbedder {
     }
 
     fn dimensions(&self) -> usize {
-        mementod::embed::DIMENSIONS
+        mementod::embed::DEFAULT_DIMENSIONS
     }
 
     async fn embed_documents(&self, texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
@@ -920,7 +920,7 @@ impl mementod::embed::Embedder for CountingEmbedder {
     }
 
     fn dimensions(&self) -> usize {
-        mementod::embed::DIMENSIONS
+        mementod::embed::DEFAULT_DIMENSIONS
     }
 
     async fn embed_documents(&self, texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {

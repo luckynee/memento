@@ -12,10 +12,11 @@ use fastembed::BertTextEmbedding;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-pub const DIMENSIONS: usize = 384;
+pub const DEFAULT_DIMENSIONS: usize = 384;
 const INFERENCE_CHUNK: usize = 2;
 pub const EMBEDDING_MODEL: &str = "Snowflake/snowflake-arctic-embed-s";
 pub const LEGACY_EMBEDDING_MODEL: &str = "BAAI/bge-small-en-v1.5";
+pub const FAKE_EMBEDDING_MODEL: &str = "memento/fake-embedder-v1";
 const DEFAULT_QUERY_PREFIX: &str = "Represent this sentence for searching relevant passages: ";
 const MODEL_FILES: [&str; 3] = ["config.json", "tokenizer.json", "model.safetensors"];
 
@@ -75,6 +76,10 @@ impl PreparedEmbeddingModel {
             query_prefix,
             _local_cache: Some(local_cache),
         })
+    }
+
+    pub fn model_id(&self) -> &str {
+        &self.model_id
     }
 
     pub fn staged_cache_path(&self) -> Option<&Path> {
@@ -182,6 +187,7 @@ pub struct CandleEmbedder {
     model: Arc<tokio::sync::Mutex<BertTextEmbedding>>,
     model_id: String,
     query_prefix: String,
+    dimensions: usize,
     _local_cache: Option<TempDir>,
 }
 
@@ -194,24 +200,30 @@ impl CandleEmbedder {
         })
         .await
         .context("joining Candle embedding initialization")??;
-        let embedder = Self {
+        let mut embedder = Self {
             model: Arc::new(tokio::sync::Mutex::new(model)),
             model_id: selection.model_id,
             query_prefix: selection.query_prefix,
+            dimensions: DEFAULT_DIMENSIONS,
             _local_cache: selection._local_cache,
         };
         if embedder.model_id != EMBEDDING_MODEL {
-            let output = embedder
-                .embed_documents(vec!["memento embedding dimension check".into()])
-                .await?;
-            anyhow::ensure!(
-                output
-                    .first()
-                    .is_some_and(|vector| vector.len() == DIMENSIONS),
-                "embedding model must produce exactly {DIMENSIONS} dimensions"
-            );
+            embedder.dimensions = embedder.probe_dimensions().await?;
         }
         Ok(embedder)
+    }
+
+    async fn probe_dimensions(&self) -> Result<usize> {
+        let dimensions = self
+            .embed_documents(vec!["memento embedding dimension check".into()])
+            .await?
+            .first()
+            .map_or(0, Vec::len);
+        anyhow::ensure!(
+            dimensions > 0,
+            "embedding model must produce a non-empty vector"
+        );
+        Ok(dimensions)
     }
 }
 
@@ -222,7 +234,7 @@ impl Embedder for CandleEmbedder {
     }
 
     fn dimensions(&self) -> usize {
-        DIMENSIONS
+        self.dimensions
     }
 
     async fn embed_documents(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
@@ -256,42 +268,76 @@ pub struct FakeEmbedder;
 #[async_trait]
 impl Embedder for FakeEmbedder {
     fn model_id(&self) -> &str {
-        "memento/fake-embedder-v1"
+        FAKE_EMBEDDING_MODEL
     }
 
     fn dimensions(&self) -> usize {
-        DIMENSIONS
+        DEFAULT_DIMENSIONS
     }
 
     async fn embed_documents(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
-        Ok(texts
-            .into_iter()
-            .map(|text| {
-                let mut vector = vec![0.0; DIMENSIONS];
-                for word in text
-                    .split(|c: char| !c.is_alphanumeric())
-                    .filter(|word| !word.is_empty())
-                {
-                    let hash = word
-                        .to_lowercase()
-                        .bytes()
-                        .fold(14695981039346656037u64, |hash, byte| {
-                            (hash ^ u64::from(byte)).wrapping_mul(1099511628211)
-                        });
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        reason = "hash modulo the fixed 384 dimensions fits every supported usize"
-                    )]
-                    let bucket = (hash % DIMENSIONS as u64) as usize;
-                    vector[bucket] += 1.0;
-                }
-                if vector.iter().all(|value| *value == 0.0) {
-                    vector[0] = 1.0;
-                }
-                vector
-            })
-            .collect())
+        Ok(fake_vectors(texts, DEFAULT_DIMENSIONS))
     }
+}
+
+pub struct SizedFakeEmbedder {
+    model_id: String,
+    dimensions: usize,
+}
+
+impl SizedFakeEmbedder {
+    pub fn new(model_id: impl Into<String>, dimensions: usize) -> Self {
+        Self {
+            model_id: model_id.into(),
+            dimensions,
+        }
+    }
+}
+
+#[async_trait]
+impl Embedder for SizedFakeEmbedder {
+    fn model_id(&self) -> &str {
+        &self.model_id
+    }
+
+    fn dimensions(&self) -> usize {
+        self.dimensions
+    }
+
+    async fn embed_documents(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
+        anyhow::ensure!(self.dimensions > 0, "fake embedder needs dimensions");
+        Ok(fake_vectors(texts, self.dimensions))
+    }
+}
+
+fn fake_vectors(texts: Vec<String>, dimensions: usize) -> Vec<Vec<f32>> {
+    texts
+        .into_iter()
+        .map(|text| {
+            let mut vector = vec![0.0; dimensions];
+            for word in text
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+            {
+                let hash = word
+                    .to_lowercase()
+                    .bytes()
+                    .fold(14695981039346656037u64, |hash, byte| {
+                        (hash ^ u64::from(byte)).wrapping_mul(1099511628211)
+                    });
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "the remainder is below the usize dimension count, so it fits in usize"
+                )]
+                let bucket = (hash % dimensions as u64) as usize;
+                vector[bucket] += 1.0;
+            }
+            if vector.iter().all(|value| *value == 0.0) {
+                vector[0] = 1.0;
+            }
+            vector
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -303,7 +349,7 @@ mod tests {
     async fn fake_vectors_are_deterministic() {
         let embedder = FakeEmbedder;
         let first = embedder.embed_query("segment.rs".into()).await.unwrap();
-        assert_eq!(first.len(), DIMENSIONS);
+        assert_eq!(first.len(), DEFAULT_DIMENSIONS);
         assert_eq!(
             first,
             embedder.embed_query("segment.rs".into()).await.unwrap()
@@ -325,7 +371,7 @@ mod tests {
         let embedder = CandleEmbedder::new(selection).await.unwrap();
         assert_eq!(
             embedder.embed_query("test".into()).await.unwrap().len(),
-            DIMENSIONS
+            DEFAULT_DIMENSIONS
         );
     }
 

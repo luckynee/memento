@@ -525,3 +525,8 @@ This checks disambiguation when a line number is known. It does not test questio
 
 - 2026-12-14, issue #17: a read-only backup of one developer's live store (8,896 segments, Snowflake vectors) copied three times, each opened by a throwaway daemon on a scratch port, then one `POST /v1/maintenance/sweep`. Before (`91e2b5a38641`) with `MEMENTO_STALE_DAYS=7`: 2 sessions stale, 793 segments removed, including their 2 keyed decisions. After with `MEMENTO_STALE_DAYS=7`: the same 2 sessions, 791 segments removed, and both decisions kept and searchable. After with the new default of 30 days: no session stale, nothing removed.
 - Accuracy at larger stores is the trade-off: issue #17 reports V6b R@5 66.9 at 1k, 63.4 at 10k and 55.6 at 30k stored segments in one project. The 30-day window plus retained durable segments keeps more history at that cost. No ranking change was made here.
+
+## Threshold calibration report
+
+- 2026-12-14, issue #10: `mementod calibrate` on a copy of one developer's live store (8,896 segments, all Snowflake Arctic Embed S). Earlier-key hints: 202 keyed notes; correct previous-version similarity p5/p50/p95 .769/.879/.957 (n=47), best other-key similarity .740/.835/.897 (n=198). The configured 0.82 catches 37 of 47 previous versions and would point 128 of 198 notes at another key; the smallest grid value with no wrong hint is 0.94, which catches 6. The two distributions overlap, so no single cosine cut separates them for this model. Restatement pairs: 19, all at cosine 1.000, none below 0.95. The database file was unchanged.
+- Caveat: the report scores every version and every best other key, while ingest hints only for a new key, so wrong-hint counts are an upper bound. Defaults were not changed.
