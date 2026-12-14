@@ -26,6 +26,7 @@ pub(super) struct ScoreParts {
 
 struct QueryScale<'a> {
     identifiers: Vec<&'a str>,
+    bonus_identifiers: Vec<&'a str>,
     has_flag: bool,
     max_fused: f32,
     newest: DateTime<Utc>,
@@ -41,12 +42,19 @@ pub(super) fn score_candidates(
         .iter()
         .map(|candidate| candidate.segment.ts)
         .max()?;
+    let identifiers: Vec<&str> = query
+        .split_whitespace()
+        .map(|token| token.trim_matches(|ch: char| !ch.is_alphanumeric()))
+        .filter(|token| is_identifier(token))
+        .collect();
+    let bonus_identifiers = discriminative_identifiers(
+        &identifiers,
+        &candidates,
+        config.identifier_max_candidate_matches,
+    );
     let scale = QueryScale {
-        identifiers: query
-            .split_whitespace()
-            .map(|token| token.trim_matches(|ch: char| !ch.is_alphanumeric()))
-            .filter(|token| is_identifier(token))
-            .collect(),
+        identifiers,
+        bonus_identifiers,
         has_flag: query.split_whitespace().any(|token| {
             token
                 .strip_prefix("--")
@@ -103,7 +111,7 @@ fn score_candidate(
     let factored = normalized * question_factor * absence_factor * prose_command_factor;
     let age = scale.newest.signed_duration_since(segment.ts);
     let recency = config.recency_weight * recency_decay(age, scale.half_life_secs);
-    let identifier_bonus = identifier_bonus(segment, &scale.identifiers, config);
+    let identifier_bonus = identifier_bonus(segment, &scale.bonus_identifiers, config);
     ScoreParts {
         fused: candidate.fused_score,
         normalized,
@@ -133,16 +141,40 @@ fn recency_decay(age: chrono::TimeDelta, half_life_secs: f64) -> f32 {
     }
 }
 
+fn discriminative_identifiers<'a>(
+    identifiers: &[&'a str],
+    candidates: &[Candidate],
+    max_candidate_matches: Option<usize>,
+) -> Vec<&'a str> {
+    let Some(max_candidate_matches) = max_candidate_matches else {
+        return identifiers.to_vec();
+    };
+    identifiers
+        .iter()
+        .copied()
+        .filter(|identifier| {
+            candidates
+                .iter()
+                .filter(|candidate| segment_mentions(&candidate.segment, identifier))
+                .take(max_candidate_matches.saturating_add(1))
+                .count()
+                <= max_candidate_matches
+        })
+        .collect()
+}
+
+fn segment_mentions(segment: &Segment, identifier: &str) -> bool {
+    contains_identifier(&segment.text, identifier)
+        || segment
+            .path
+            .as_deref()
+            .is_some_and(|path| contains_identifier(path, identifier))
+}
+
 fn identifier_bonus(segment: &Segment, identifiers: &[&str], config: &RerankConfig) -> f32 {
     let matched_identifiers = identifiers
         .iter()
-        .filter(|identifier| {
-            contains_identifier(&segment.text, identifier)
-                || segment
-                    .path
-                    .as_deref()
-                    .is_some_and(|path| contains_identifier(path, identifier))
-        })
+        .filter(|identifier| segment_mentions(segment, identifier))
         .count();
     if identifiers.is_empty() {
         0.0

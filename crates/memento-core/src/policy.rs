@@ -7,6 +7,7 @@ pub struct RerankConfig {
     pub recency_weight: f32,
     pub half_life: Duration,
     pub exact_match_bonus: f32,
+    pub identifier_max_candidate_matches: Option<usize>,
     pub prose_command_factor: f32,
     pub question_request_factor: f32,
     pub absence_factor: f32,
@@ -26,6 +27,7 @@ impl Default for RerankConfig {
             recency_weight: Self::DEFAULT_RECENCY_WEIGHT,
             half_life: Duration::hours(Self::DEFAULT_HALF_LIFE_HOURS),
             exact_match_bonus: Self::DEFAULT_EXACT_MATCH_BONUS,
+            identifier_max_candidate_matches: None,
             prose_command_factor: Self::DEFAULT_PROSE_COMMAND_FACTOR,
             question_request_factor: Self::DEFAULT_QUESTION_REQUEST_FACTOR,
             absence_factor: Self::DEFAULT_ABSENCE_FACTOR,
@@ -295,6 +297,7 @@ mod tests {
             policy.rerank.exact_match_bonus,
             RerankConfig::DEFAULT_EXACT_MATCH_BONUS
         );
+        assert_eq!(policy.rerank.identifier_max_candidate_matches, None);
         assert_eq!(
             policy.rerank.prose_command_factor,
             RerankConfig::DEFAULT_PROSE_COMMAND_FACTOR

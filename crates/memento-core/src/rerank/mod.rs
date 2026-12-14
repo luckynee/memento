@@ -237,4 +237,6 @@ fn build_hit(
 }
 
 #[cfg(test)]
+mod identifier_tests;
+#[cfg(test)]
 mod tests;
