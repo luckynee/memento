@@ -7,7 +7,9 @@ use memento_core::{
 };
 
 use crate::{
-    service::{ServiceError, collectible, session_key, stale_sessions},
+    service::{
+        STALE_REASON, ServiceError, collectible, is_stale_expiry, session_key, stale_sessions,
+    },
     store::{ScopeFilter, Store},
 };
 
@@ -69,7 +71,7 @@ async fn mark_stale_sessions(
     for mut record in project_records {
         if stale.contains(&session_key(&record)) {
             record.deleted_at = Some(now);
-            record.deleted_reason = Some("stale".into());
+            record.deleted_reason = Some(STALE_REASON.into());
             store
                 .upsert_session(record)
                 .await
@@ -108,14 +110,7 @@ pub(crate) async fn collect_project(
             break;
         };
         let key = session_key(&records[index]);
-        store
-            .delete_segments(&ScopeFilter {
-                project: Some(project.to_owned()),
-                sessions: Some(vec![key.clone()]),
-                ..Default::default()
-            })
-            .await
-            .map_err(ServiceError::Store)?;
+        delete_collected_segments(store, project, &records[index]).await?;
         slots = delete_continuations_of(store, slots, &key).await?;
         records[index].collected_at = Some(now);
         store
@@ -126,6 +121,26 @@ pub(crate) async fn collect_project(
     }
     delete_expired_collected(store, project, records, now).await?;
     Ok(removed)
+}
+
+async fn delete_collected_segments(
+    store: &Store,
+    project: &str,
+    record: &memento_core::protocol::SessionRecord,
+) -> Result<(), ServiceError> {
+    let key = session_key(record);
+    let deleted = if is_stale_expiry(record) {
+        store.delete_non_durable_segments(project, &key).await
+    } else {
+        store
+            .delete_segments(&ScopeFilter {
+                project: Some(project.to_owned()),
+                sessions: Some(vec![key]),
+                ..Default::default()
+            })
+            .await
+    };
+    deleted.map(|_| ()).map_err(ServiceError::Store)
 }
 
 async fn delete_continuations_of(
@@ -155,16 +170,15 @@ async fn delete_expired_collected(
     records: Vec<memento_core::protocol::SessionRecord>,
     now: DateTime<Utc>,
 ) -> Result<(), ServiceError> {
-    let expired = records
-        .into_iter()
-        .filter(|record| {
-            record.collected_at.is_some_and(|collected| {
-                now.signed_duration_since(collected)
-                    > chrono::Duration::days(COLLECTED_RETENTION_DAYS)
-            })
-        })
-        .map(|record| session_key(&record))
-        .collect::<Vec<_>>();
+    let mut expired = Vec::new();
+    for record in records {
+        let past_retention = record.collected_at.is_some_and(|collected| {
+            now.signed_duration_since(collected) > chrono::Duration::days(COLLECTED_RETENTION_DAYS)
+        });
+        if past_retention && !holds_retained_segments(store, project, &record).await? {
+            expired.push(session_key(&record));
+        }
+    }
     if expired.is_empty() {
         return Ok(());
     }
@@ -176,6 +190,25 @@ async fn delete_expired_collected(
         })
         .await
         .map_err(ServiceError::Store)
+}
+
+async fn holds_retained_segments(
+    store: &Store,
+    project: &str,
+    record: &memento_core::protocol::SessionRecord,
+) -> Result<bool, ServiceError> {
+    if !is_stale_expiry(record) {
+        return Ok(false);
+    }
+    let retained = store
+        .count_segments(&ScopeFilter {
+            project: Some(project.to_owned()),
+            sessions: Some(vec![session_key(record)]),
+            ..Default::default()
+        })
+        .await
+        .map_err(ServiceError::Store)?;
+    Ok(retained > 0)
 }
 
 pub(crate) async fn release_session(
@@ -192,9 +225,12 @@ pub(crate) async fn release_session(
     if record.project != request.project {
         return Ok(not_released());
     }
-    if record.deleted_at.is_none() {
+    let reason = request.reason.unwrap_or_else(|| "deleted".into());
+    let overrides_stale_expiry = is_stale_expiry(&record) && reason != STALE_REASON;
+    if record.deleted_at.is_none() || overrides_stale_expiry {
         record.deleted_at = Some(Utc::now());
-        record.deleted_reason = Some(request.reason.unwrap_or_else(|| "deleted".into()));
+        record.deleted_reason = Some(reason);
+        record.collected_at = None;
         store
             .upsert_session(record)
             .await

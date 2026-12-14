@@ -208,7 +208,7 @@ memento daemon up|down|status|logs [-f]|pull|ensure
 
 ## Cleaning up memory
 
-Preview deleted-session cleanup with `memento gc --project DIR --dry-run`, then run `memento gc --project DIR`. Hooks also start gc at most daily per project; `MEMENTO_AUTO_GC=0` disables that automatic gc. The daemon separately sweeps stale sessions by default. Deleted sessions can remain available to dependent continuations until collected.
+Preview deleted-session cleanup with `memento gc --project DIR --dry-run`, then run `memento gc --project DIR`. Hooks also start gc at most daily per project; `MEMENTO_AUTO_GC=0` disables that automatic gc. The daemon separately sweeps stale sessions by default: a session idle for `MEMENTO_STALE_DAYS` (default 30, `0` disables) loses its commands, file changes, notes and requests, but keeps its decisions, constraints and keyed notes, which stay searchable until you forget or delete the session. The default store therefore keeps about 30 days of full sessions plus decisions, constraints and keyed notes indefinitely; mark a session `keep` to retain all of it. Deleted sessions can remain available to dependent continuations until collected.
 
 Explicit forgetting is destructive. Use `--dry-run` to see the segment count and affected sessions first. The CLI asks for confirmation unless `--yes` is supplied:
 

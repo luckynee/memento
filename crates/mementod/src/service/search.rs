@@ -8,7 +8,11 @@ use memento_core::{
     segment::Segment,
 };
 
-use crate::{routes::RouterState, service::ServiceError, store::ScopeFilter};
+use crate::{
+    routes::RouterState,
+    service::{ServiceError, is_stale_expiry},
+    store::ScopeFilter,
+};
 
 pub(crate) async fn search_hits(
     store: &crate::store::Store,
@@ -26,9 +30,10 @@ pub(crate) async fn search_hits(
     let hidden = records
         .iter()
         .filter(|record| {
-            record.collected_at.is_some()
-                || (matches!(request.scope, Scope::Project | Scope::Global)
-                    && record.deleted_at.is_some())
+            !is_stale_expiry(record)
+                && (record.collected_at.is_some()
+                    || (matches!(request.scope, Scope::Project | Scope::Global)
+                        && record.deleted_at.is_some()))
         })
         .map(|record| SessionKey {
             harness: record.harness.clone(),

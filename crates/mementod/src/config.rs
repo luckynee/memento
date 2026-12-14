@@ -130,14 +130,16 @@ pub fn cache_dir() -> Result<PathBuf> {
     Ok(cache.join("memento/models"))
 }
 
+const DEFAULT_STALE_DAYS: u64 = 30;
+
 fn stale_seconds(seconds: Option<&str>, days: Option<&str>) -> Result<u64> {
     if let Some(seconds) = seconds.and_then(|value| value.parse::<u64>().ok()) {
         return Ok(seconds);
     }
-    let days = days
-        .unwrap_or("7")
-        .parse::<u64>()
-        .context("invalid MEMENTO_STALE_DAYS")?;
+    let days = match days {
+        Some(days) => days.parse::<u64>().context("invalid MEMENTO_STALE_DAYS")?,
+        None => DEFAULT_STALE_DAYS,
+    };
     days.checked_mul(86_400)
         .context("MEMENTO_STALE_DAYS is too large")
 }
@@ -164,11 +166,13 @@ mod tests {
 
     #[test]
     fn stale_seconds_precedence_and_parsing() {
-        assert_eq!(stale_seconds(None, None).unwrap(), 604_800);
+        assert_eq!(stale_seconds(None, None).unwrap(), 2_592_000);
+        assert_eq!(stale_seconds(None, Some("7")).unwrap(), 604_800);
+        assert_eq!(stale_seconds(None, Some("0")).unwrap(), 0);
         assert_eq!(stale_seconds(Some("2"), Some("invalid")).unwrap(), 2);
         assert_eq!(stale_seconds(Some("0"), Some("7")).unwrap(), 0);
         assert_eq!(stale_seconds(Some("-1"), Some("2")).unwrap(), 172_800);
-        assert_eq!(stale_seconds(Some("bad"), None).unwrap(), 604_800);
+        assert_eq!(stale_seconds(Some("bad"), None).unwrap(), 2_592_000);
         assert!(stale_seconds(None, Some("bad")).is_err());
     }
 

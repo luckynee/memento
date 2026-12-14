@@ -256,6 +256,12 @@ pub(crate) fn stale_sessions(
     stale
 }
 
+pub(crate) const STALE_REASON: &str = "stale";
+
+pub(crate) fn is_stale_expiry(record: &SessionRecord) -> bool {
+    record.deleted_at.is_some() && record.deleted_reason.as_deref() == Some(STALE_REASON)
+}
+
 pub(crate) fn session_key(record: &SessionRecord) -> SessionKey {
     SessionKey {
         harness: record.harness.clone(),

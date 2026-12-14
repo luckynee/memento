@@ -520,3 +520,8 @@ This checks disambiguation when a line number is known. It does not test questio
   - Corpus growth with same-project distractors, before / after: top six 195 / 195 at 1k, 178 / 178 at 5k, 176 / 177 at 10k, 172 / 172 at 30k; MRR within .0025.
 - **Cost:** the two reranker passes add 2.5-2.8 ms for 100 candidates of about 800 characters in a release microbenchmark. Alternating search rounds gave p50 31-37 vs 39-40 ms at 5k and 58-64 ms for both at 30k, with p95 within 2 ms. Peak daemon RSS was about 267 MB for both builds.
 - **Caveats:** synthetic pairs differ in one localized span, which favors Jaccard grouping; changes larger than that are not grouped, and historical questions are not detected. Latency was measured with background load on the machine. The real replay is one developer's memory.
+
+## Stale retention
+
+- 2026-12-14, issue #17: a read-only backup of one developer's live store (8,896 segments, Snowflake vectors) copied three times, each opened by a throwaway daemon on a scratch port, then one `POST /v1/maintenance/sweep`. Before (`91e2b5a38641`) with `MEMENTO_STALE_DAYS=7`: 2 sessions stale, 793 segments removed, including their 2 keyed decisions. After with `MEMENTO_STALE_DAYS=7`: the same 2 sessions, 791 segments removed, and both decisions kept and searchable. After with the new default of 30 days: no session stale, nothing removed.
+- Accuracy at larger stores is the trade-off: issue #17 reports V6b R@5 66.9 at 1k, 63.4 at 10k and 55.6 at 30k stored segments in one project. The 30-day window plus retained durable segments keeps more history at that cost. No ranking change was made here.

@@ -217,6 +217,28 @@ impl SqliteStore {
         }
         Ok(counts)
     }
+
+    pub async fn delete_non_durable_segments(
+        &self,
+        project: &str,
+        session: &SessionKey,
+    ) -> Result<u64> {
+        let values = [
+            project.to_owned(),
+            session.harness.clone(),
+            session.session.clone(),
+            kind_name(&memento_core::protocol::Kind::Decision)?,
+            kind_name(&memento_core::protocol::Kind::Constraint)?,
+        ];
+        self.run(move |connection| {
+            connection.invalidate_dense_cache();
+            Ok(connection.execute(
+                "DELETE FROM segments WHERE project = ?1 AND harness = ?2 AND session = ?3 AND kind NOT IN (?4, ?5) AND key IS NULL",
+                params_from_iter(values),
+            )? as u64)
+        })
+        .await
+    }
 }
 
 fn restates_current_candidate(

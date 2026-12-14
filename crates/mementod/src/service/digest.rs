@@ -5,7 +5,7 @@ use memento_core::{
 
 use crate::{
     routes::RouterState,
-    service::ServiceError,
+    service::{ServiceError, is_stale_expiry},
     store::{ScopeFilter, Store},
 };
 
@@ -32,6 +32,7 @@ pub(crate) async fn render_session_digest(
                 record.harness == ancestor.key.harness
                     && record.session == ancestor.key.session
                     && record.collected_at.is_some()
+                    && !is_stale_expiry(record)
             })
         })
         .collect::<Vec<_>>();
