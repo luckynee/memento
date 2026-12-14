@@ -16,8 +16,8 @@ pub use score::{IDENTIFIER_SEPARATORS, QUESTION_START_WORDS};
 use score::{contains_identifier, is_identifier, is_question};
 
 use order::{
-    arrange_keyed, arrange_tasks, group_of, has_task_snapshots_to_collapse,
-    is_historical_task_query, is_superseded,
+    arrange_keyed, arrange_tasks_grouped, group_of, has_task_snapshots_to_collapse,
+    is_historical_task_query, is_superseded, is_widened_historical_task_query,
 };
 use score::{ScoreParts, kind_order, score_candidates};
 use versions::{defer_restatements, order_versions_newest_first};
@@ -121,9 +121,9 @@ pub fn rerank_with(
     let collapse_tasks = options.config.collapse_task_snapshots
         && policy.rerank.collapse_task_snapshots
         && has_task_snapshots_to_collapse(&deduplicated)
-        && !is_historical_task_query(query);
+        && !asks_for_earlier_tasks(query, options.config);
     let arranged = if collapse_tasks {
-        arrange_tasks(deduplicated)
+        arrange_tasks_grouped(deduplicated, options.config.task_collapse_keep_older)
     } else {
         deduplicated
     };
@@ -132,6 +132,14 @@ pub fn rerank_with(
         .take(k)
         .map(|(parts, segment)| build_hit(parts, segment, options, &trace))
         .collect()
+}
+
+fn asks_for_earlier_tasks(query: &str, config: &RerankConfig) -> bool {
+    if config.widen_historical_task_detection {
+        is_widened_historical_task_query(query)
+    } else {
+        is_historical_task_query(query)
+    }
 }
 
 fn drop_progress_narration(
@@ -238,5 +246,7 @@ fn build_hit(
 
 #[cfg(test)]
 mod identifier_tests;
+#[cfg(test)]
+mod task_tests;
 #[cfg(test)]
 mod tests;

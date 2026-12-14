@@ -17,6 +17,8 @@ pub struct RerankConfig {
     pub collapse_task_snapshots: bool,
     pub defer_restatements: bool,
     pub order_versions_newest_first: bool,
+    pub widen_historical_task_detection: bool,
+    pub task_collapse_keep_older: usize,
 }
 
 pub const DIGEST_SECTION_SHARES: [usize; 7] = [27, 8, 8, 32, 7, 11, 7];
@@ -37,6 +39,8 @@ impl Default for RerankConfig {
             collapse_task_snapshots: true,
             defer_restatements: true,
             order_versions_newest_first: true,
+            widen_historical_task_detection: false,
+            task_collapse_keep_older: 0,
         }
     }
 }
@@ -319,6 +323,8 @@ mod tests {
         assert!(policy.rerank.collapse_task_snapshots);
         assert!(policy.rerank.defer_restatements);
         assert!(policy.rerank.order_versions_newest_first);
+        assert!(!policy.rerank.widen_historical_task_detection);
+        assert_eq!(policy.rerank.task_collapse_keep_older, 0);
         assert_eq!(RerankConfig::DEFAULT_VERSION_SIMILARITY, 0.8);
         assert_eq!(RerankConfig::VERSION_ORDER_WINDOW, 50);
         assert_eq!(

@@ -49,6 +49,28 @@ const PAST_STATES: &[&str] = &[
     "finished",
     "completed",
 ];
+const PAST_AUXILIARIES: &[&str] = &["was", "were", "had"];
+const WIDENED_STATES: &[&str] = &[
+    "progress",
+    "marked",
+    "checked",
+    "unchecked",
+    "active",
+    "listed",
+    "tracked",
+];
+const LIST_NOUNS: &[&str] = &[
+    "list",
+    "lists",
+    "item",
+    "items",
+    "step",
+    "steps",
+    "checklist",
+    "checklists",
+    "subtask",
+    "subtasks",
+];
 
 pub(super) fn has_task_snapshots_to_collapse<T>(ordered: &[(T, Segment)]) -> bool {
     ordered
@@ -58,13 +80,34 @@ pub(super) fn has_task_snapshots_to_collapse<T>(ordered: &[(T, Segment)]) -> boo
         .is_some()
 }
 
-pub(super) fn is_historical_task_query(query: &str) -> bool {
-    let lowered = query.to_ascii_lowercase();
-    let words: Vec<&str> = lowered
+fn query_words(lowered: &str) -> Vec<&str> {
+    lowered
         .split(|ch: char| !(ch.is_alphanumeric() || ch == '-'))
         .map(|word| word.trim_matches('-'))
         .filter(|word| !word.is_empty())
-        .collect();
+        .collect()
+}
+
+pub(super) fn is_widened_historical_task_query(query: &str) -> bool {
+    if is_historical_task_query(query) {
+        return true;
+    }
+    let lowered = query.to_lowercase();
+    let words = query_words(&lowered);
+    let contains_any = |list: &[&str]| words.iter().any(|word| list.contains(word));
+    if contains_any(CURRENT_MARKERS) || !contains_any(PAST_AUXILIARIES) {
+        return false;
+    }
+    contains_any(PAST_STATES)
+        || contains_any(WIDENED_STATES)
+        || contains_any(LIST_NOUNS)
+        || contains_any(TASK_NOUNS)
+        || contains_any(PENDING_STATES)
+}
+
+pub(super) fn is_historical_task_query(query: &str) -> bool {
+    let lowered = query.to_ascii_lowercase();
+    let words = query_words(&lowered);
     let contains_any = |list: &[&str]| words.iter().any(|word| list.contains(word));
     if !(contains_any(TASK_NOUNS) || contains_any(PENDING_STATES)) || contains_any(CURRENT_MARKERS)
     {
@@ -232,4 +275,60 @@ pub(super) fn arrange_tasks<T: Copy>(ordered: Vec<(T, Segment)>) -> Vec<(T, Segm
     }
     arranged.extend(older_tasks);
     arranged
+}
+
+pub(super) fn arrange_tasks_grouped<T: Copy>(
+    ordered: Vec<(T, Segment)>,
+    keep_older: usize,
+) -> Vec<(T, Segment)> {
+    if keep_older == 0 {
+        return arrange_tasks(ordered);
+    }
+    let mut snapshots_by_session: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    for (index, (_, segment)) in ordered.iter().enumerate() {
+        if segment.kind == Kind::Task {
+            snapshots_by_session
+                .entry((segment.harness.clone(), segment.session.clone()))
+                .or_default()
+                .push(index);
+        }
+    }
+    let mut emitted_sessions = HashSet::new();
+    let mut arranged = Vec::with_capacity(ordered.len());
+    let mut older_tasks = Vec::new();
+    for (index, (score, segment)) in ordered.iter().enumerate() {
+        if segment.kind != Kind::Task {
+            arranged.push((*score, segment.clone()));
+            continue;
+        }
+        let key = (segment.harness.clone(), segment.session.clone());
+        if !emitted_sessions.insert(key.clone()) {
+            continue;
+        }
+        let snapshots = &snapshots_by_session[&key];
+        let newest = newest_snapshot(&ordered, index, snapshots);
+        arranged.push(ordered[newest].clone());
+        let older = snapshots.iter().filter(|snapshot| **snapshot != newest);
+        for (rank, older_index) in older.enumerate() {
+            if rank < keep_older {
+                arranged.push(ordered[*older_index].clone());
+            } else {
+                older_tasks.push(ordered[*older_index].clone());
+            }
+        }
+    }
+    arranged.extend(older_tasks);
+    arranged
+}
+
+fn newest_snapshot<T>(ordered: &[(T, Segment)], first: usize, snapshots: &[usize]) -> usize {
+    snapshots.iter().copied().fold(first, |newest, index| {
+        let candidate = &ordered[index].1;
+        let current = &ordered[newest].1;
+        if (candidate.ts, candidate.id) > (current.ts, current.id) {
+            index
+        } else {
+            newest
+        }
+    })
 }
