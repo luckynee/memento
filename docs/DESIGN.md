@@ -61,6 +61,8 @@ The defaults are frozen by `policy::tests::default_policy_fingerprint_preserves_
 
 ## Pinned stack
 
+OpenCode v2.3.2 is the originally tested baseline, not a current pin.
+
 | Item | Version | Notes |
 | --- | --- | --- |
 | `fastembed` | 7.7.1 | Snowflake/snowflake-arctic-embed-s, 384 dims, cosine; Candle CPU backend |
@@ -207,7 +209,7 @@ SQLite uses a versioned WAL database with segments, sessions and continuations t
 
 SQLite search lazily caches segment payloads and decoded vectors in memory and applies the same scope filters before exact cosine scoring. Segment writes invalidate the cache while holding the connection mutex; `PRAGMA data_version` also detects commits from other SQLite connections. The cache is rebuilt on the next search. The lexical query uses an FTS-first cross join to avoid a SQLite planner choice that repeatedly evaluates FTS per project row. It first ranks FTS rows by BM25 alone up to max(200, 4 x limit) candidates, discards the BM25 tie group at that boundary when the cap is reached, applies the scope filter to the rest by rowid, and orders survivors by BM25 then segment ID. When the cap was reached and fewer than the limit survive, it runs the full cross join instead, so both paths return the same IDs in the same order.
 
-By default, `mementod` embeds with Snowflake/snowflake-arctic-embed-s on the Candle CPU backend, prefixing queries only with `Represent this sentence for searching relevant passages: `. `MEMENTO_EMBEDDER=candle` is accepted for compatibility and any other value, including `onnx`, fails at startup. `mementod warmup` downloads the model; native setup and update refresh warm it before starting or restarting the daemon. Fastembed gives `HF_HOME` precedence, then `FASTEMBED_CACHE_DIR`, then `${XDG_CACHE_HOME:-~/.cache}/memento/models`; the image sets `FASTEMBED_CACHE_DIR=/opt/memento/models` explicitly.
+By default, `mementod` embeds with Snowflake/snowflake-arctic-embed-s on the Candle CPU backend, prefixing queries only with `Represent this sentence for searching relevant passages: `. `MEMENTO_EMBEDDER=candle` is accepted for compatibility and any other value, including `onnx`, fails at startup. `mementod warmup` downloads the model; native setup and update refresh warm it before starting or restarting the daemon. Fastembed gives `HF_HOME` precedence, then `FASTEMBED_CACHE_DIR`, then `${XDG_CACHE_HOME:-~/.cache}/memento/models`.
 
 `MEMENTO_EMBEDDING_MODEL` selects a model ID or an absolute directory of compatible BERT weights. The default model has 384 dimensions; for any other model the daemon embeds one probe text at startup and uses that vector length as the store's dimension (`Embedder::dimensions`), so models of any positive dimension work end to end. Named IDs are also the stored vector markers. `local/` IDs require a pre-populated model cache. Directory input uses a temporary cache and a content-derived marker for `config.json`, `tokenizer.json` and `model.safetensors`. `MEMENTO_EMBEDDING_QUERY_PREFIX` replaces the query instruction, including with an empty string, without changing the document vectors or their marker. See [custom models](GUIDE.md#using-a-custom-embedding-model).
 
@@ -217,7 +219,7 @@ For Candle, the daemon sets both `RAYON_NUM_THREADS` and `CANDLE_NUM_THREADS` be
 
 ### Embedding model migration
 
-Each vector is marked with its model; older unmarked vectors are treated as `BAAI/bge-small-en-v1.5`. Dense search and dense deduplication use only the current model, while lexical search covers all segments. SQLite schema v4 adds the nullable `segments.key` column and index `segments_key(project, key, ts_seconds, ts_nanos)`; a v3 database is upgraded in one transaction after writing `<db>.v3-backup` (mode 0600, `VACUUM INTO`, replacing an older backup), and a v1 or v2 database continues through v3 to v4 (its own `.v1-backup` or `.v2-backup`, no extra v3 backup). A v0.4.x binary without keys refuses a v4 database (`unsupported SQLite schema version 4`); to downgrade, stop the daemon and restore `<db>.v3-backup`, which drops data written after the upgrade. SQLite schema v3 adds `segments.recalled` (default 0). A v2 database is upgraded after writing `<db>.v2-backup` (mode 0600, `VACUUM INTO`, replacing an older backup), so v1 databases get `<db>.v1-backup` and then the v3 column; the v2-to-v3 step is a single transaction. A v0.4.0 binary refuses a v3 database (`unsupported SQLite schema version 3`); to downgrade, stop the daemon and restore `<db>.v2-backup`, which drops data written after the upgrade. SQLite upgrades a v1 database to schema v2 after writing `<db>.v1-backup` (mode 0600) with `VACUUM INTO`; every upgrade of a v1 database atomically replaces an older backup, so a rollback followed by a later upgrade keeps the newest v1 data. On serve, a background task re-embeds older vectors in batches, newest first, pauses while requests are in flight, and resumes after restart; guarded writes do not overwrite re-ingested or deleted segments. `mementod reembed` performs the conversion in the foreground and refuses to run while the daemon lock is held.
+Each vector is marked with its model; older unmarked vectors are treated as `BAAI/bge-small-en-v1.5`. Dense search and dense deduplication use only the current model, while lexical search covers all segments. SQLite schema v4 adds the nullable `segments.key` column and index `segments_key(project, key, ts_seconds, ts_nanos)`. Older schemas upgrade transactionally after writing a backup for their source version (`<db>.v3-backup`, `.v2-backup` or `.v1-backup`, mode 0600, `VACUUM INTO`, replacing an older backup). An older release refuses a newer schema (`unsupported SQLite schema version N`); to downgrade, stop the daemon and restore that backup, which drops data written after the upgrade. SQLite schema v3 adds `segments.recalled` (default 0). On serve, a background task re-embeds older vectors in batches, newest first, pauses while requests are in flight, and resumes after restart; guarded writes do not overwrite re-ingested or deleted segments. `mementod reembed` performs the conversion in the foreground and refuses to run while the daemon lock is held.
 
 Vector dimensions come from the running embedder, not a constant. Loading accepts any blob whose length is a multiple of four bytes; dense search and dense deduplication skip a vector whose length differs from the query or new segment, exactly like a vector of another model. Re-embedding normally selects rows by marker (`vector_model != current`, an index-covered count). Once per process, the first pending count or batch also checks whether any row carries the current marker with a different blob length (for example weights replaced under the same `local/` ID with another dimension); only if such rows exist do pending counts and batches also select `length(vector) != dimensions * 4`, until a count reaches zero. The guarded update applies the same condition.
 
@@ -231,7 +233,7 @@ Vector dimensions come from the running embedder, not a constant. Loading accept
 
 The report ends with `nothing was changed` and how to apply a value. Running it alongside the daemon is safe: a WAL reader sees committed data, is not blocked by an open write transaction and does not block writes (verified 2026-12-14 against a writer with uncommitted and uncheckpointed rows). If no `-wal` or `-shm` file exists, SQLite creates them for the read-only connection and leaves them in place; the database file itself is unchanged.
 
-To roll back a SQLite upgrade, stop the daemon, restore `<db>.v1-backup`, and run the previous release. The backup is a snapshot taken at upgrade time, so memories stored after the upgrade are not in it.
+To roll back a SQLite upgrade, stop the daemon, restore the backup written for your source schema version, and run the previous release. The backup is a snapshot taken at upgrade time, so memories stored after the upgrade are not in it.
 
 Lineage terms:
 
@@ -276,7 +278,7 @@ All routes under `http://127.0.0.1:7377`. Optional bearer token via `MEMENTO_TOK
 
 | Method and path | Body or query | Response |
 | --- | --- | --- |
-| `GET /health` | | `{ "ok": true, "qdrant": true, "version"?: "x.y.z", "embedding_model": "Snowflake/snowflake-arctic-embed-s", "reembed_pending": n }` |
+| `GET /health` | | `{ "ok": true, "qdrant": true, "version"?: "x.y.z", "embedding_model": "Snowflake/snowflake-arctic-embed-s" (default), "reembed_pending": n }` |
 | `POST /admin/shutdown` | loopback peer and bearer token when configured | graceful shutdown accepted |
 | `PUT /v1/sessions` | `{ harness, project, session, parent?, parent_harness?, parent_cutoff?, require_parent?, parent_if_unset?, retention?, title? }`; `parent_cutoff` is an RFC 3339 timestamp; absent fields keep stored values, except an explicit parent link without a cutoff clears it; `parent_if_unset` atomically applies parent fields only when the stored parent is absent or matches, preserving an existing cutoff when none is supplied; `created` is set once | session record |
 | `GET /v1/sessions` | `?harness?&project?&include_deleted?` | `{ sessions: [...] }` |
@@ -353,7 +355,7 @@ Location: `adapters/opencode/` (Promise plugin, `@opencode/plugin`). Verified co
 
 ## Deployment
 
-- `mementod` image: multi-stage, glibc Debian builder and runtime, Candle only (no AVX2 or libc++ requirement). The embedding model is downloaded at build time by `mementod warmup` into `/opt/memento/models` (`FASTEMBED_CACHE_DIR`), so containers start offline.
+- Legacy importer images remain available for migration from older Docker/Qdrant deployments.
 - Release build: one workspace version in the root `Cargo.toml`; pushing tag `v<version>` runs `.github/workflows/release.yml`. It builds the OpenCode bundle with Bun for embedding by `crates/memento-cli/build.rs`, four target archives containing `memento`, `memento-mcp`, and Candle-only `mementod` plus SHA-256 files, and a GitHub release with `install.sh`. CI runs Rust format, clippy and tests, adapter Bun tests and TypeScript checks, and shellcheck. The installer and updater require a published release.
 
 ## Cross-harness (v1.1)
@@ -444,7 +446,7 @@ The daemon records activity on ingest, session updates, continuation claims, sea
 
 ### MCP server
 
-`memento-mcp --harness NAME` (crate `memento-mcp`, `rmcp` 3.x) optionally serves stdio MCP tools for agy and other MCP-capable harnesses: `memory_search { query, scope?, project?, session? }`, `memory_digest { project?, harness?, session? }`, `memory_continue { from_harness, from_session, project? }` (claims nothing, returns the parent digest), and `memory_note { kind: decision|constraint|task|note, text, session?, project? }` which stores an explicit note (default session `<harness>-notes`).
+`memento-mcp --harness NAME` (crate `memento-mcp`, `rmcp` 3.x) optionally serves stdio MCP tools for agy and other MCP-capable harnesses: `memory_search { query, scope?, project?, session? }`, `memory_digest { project?, harness?, session? }`, `memory_continue { from_harness, from_session, project? }` (claims nothing, returns the parent digest), and `memory_note { kind: decision|constraint|task|note, text, key?, session?, project? }` which stores an explicit note (default session `<harness>-notes`).
 
 Each call resolves its project directory from the tool's `project` argument, then `--project` or `MEMENTO_PROJECT_DIR`, then the first usable `file://` client root when roots are advertised, then the lexicographically first workspace key in Codex request metadata, and finally the server's current directory at call time. The directory is converted to the canonical project key.
 

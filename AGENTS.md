@@ -11,7 +11,7 @@ Session-continuation memory for coding-agent harnesses (OpenCode, Claude Code, C
 ## Layout
 
 - `crates/memento-core`: wire protocol, segmentation, lineage, rerank, digest rendering (shared by everything).
-- `crates/mementod`: HTTP daemon, SQLite store, Candle embedder (fastembed Snowflake Arctic Embed S).
+- `crates/mementod`: HTTP daemon, SQLite store, Candle embedder (Snowflake Arctic Embed S, 384 dimensions by default). `MEMENTO_EMBEDDING_MODEL` selects another model, and `MEMENTO_EMBEDDING_QUERY_PREFIX` replaces its query prefix; non-default dimensions are probed.
 - `crates/memento-cli`: `memento` CLI (setup, hooks, importers, daemon management, update, doctor).
 - `crates/memento-mcp`: stdio MCP server exposing memory tools.
 - `adapters/opencode`: OpenCode V2 plugin (Bun, TypeScript).
@@ -49,7 +49,7 @@ scripts/sync-adapter-skills.sh --check
 
 ## Safety when testing
 
-- Never point tests, benchmarks, or experiments at a developer's managed daemon (`127.0.0.1:7377`, containers `memento-mementod-1` and `memento-qdrant-1`) or its data.
+- Never point tests, benchmarks, or experiments at a developer's managed daemon (`127.0.0.1:7377`) or its data, including any legacy Docker containers.
 - Digest and session-scoped reads can update session activity, so benchmark them only on copies or throwaway daemons.
 - For setup or harness tests, use scratch `XDG_CONFIG_HOME`/`XDG_STATE_HOME` and non-default ports. For private OpenCode servers, isolate `XDG_CONFIG_HOME` only so stored provider credentials still work; never read or print credentials.
 

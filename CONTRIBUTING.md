@@ -40,7 +40,7 @@ Review fixture and snapshot diffs before accepting them. Run both test commands 
 
 ## Test safely
 
-- Never point tests, benchmarks, or experiments at a developer's managed daemon (`127.0.0.1:7377`, containers `memento-mementod-1` and `memento-qdrant-1`) or its data.
+- Never point tests, benchmarks, or experiments at a developer's managed daemon (`127.0.0.1:7377`) or its data, including any legacy Docker containers.
 - Digest and session-scoped reads can update session activity. Benchmark only copies or throwaway daemons.
 - For setup or harness tests, use scratch `XDG_CONFIG_HOME` and `XDG_STATE_HOME` directories and non-default ports. For private OpenCode servers, isolate only `XDG_CONFIG_HOME` so stored provider credentials still work; never read or print credentials.
 

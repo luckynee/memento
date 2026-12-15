@@ -21,9 +21,9 @@
 Alternatively, install the packages with Rust and Cargo:
 
 ```sh
-cargo install --locked --git https://github.com/luckynee/memento --tag v0.6.0 memento-cli
-cargo install --locked --git https://github.com/luckynee/memento --tag v0.6.0 memento-mcp
-cargo install --locked --git https://github.com/luckynee/memento --tag v0.6.0 mementod
+cargo install --locked --git https://github.com/luckynee/memento --tag v0.7.1 memento-cli
+cargo install --locked --git https://github.com/luckynee/memento --tag v0.7.1 memento-mcp
+cargo install --locked --git https://github.com/luckynee/memento --tag v0.7.1 mementod
 ```
 
 A Git-based Cargo install does not build the OpenCode plugin bundle. For OpenCode, use the release installer or configure a [development checkout](../adapters/opencode/README.md).
@@ -141,9 +141,9 @@ Migration uses the published v0.5.0 daemon image's read-only importer, with the 
 
 `--yes` skips confirmation, `--keep-docker-running` leaves the old Qdrant service running, and `--force` backs up an existing native database to `memento.db.bak-<timestamp>` before replacing it. On a failed migration, the CLI attempts to restore the old stack and database. For an independently managed Qdrant instance, stop every writer and use the importer from the [v0.5.0 release](https://github.com/luckynee/memento/releases/tag/v0.5.0) before starting a current daemon against the exported database. After migration, remove any `MEMENTO_STORE=qdrant`, `MEMENTO_QDRANT_URL`, and `MEMENTO_COLLECTION_PREFIX` settings from the daemon's environment.
 
-## Upgrading to v0.4
+## Upgrading from v0.3.x to v0.4
 
-v0.4 switches the embedding model to Snowflake/snowflake-arctic-embed-s, removes Jev classification, and improves search ranking. Update as usual (v0.2 users first follow the section above):
+This section applies only when upgrading from v0.3.x to v0.4. v0.4 switches the embedding model to Snowflake/snowflake-arctic-embed-s, removes Jev classification, and improves search ranking. Update as usual (v0.2 users first follow the section above):
 
 ```sh
 memento update

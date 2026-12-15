@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/db553aa3-a786-4887-8c0c-f3c0387be2dc
 - **Switch models in OpenCode without resending the whole transcript:** replaces a cold full-history replay with a byte-stable digest and recent tail.
 - **Avoid cold-cache resumes and LLM compaction calls:** optional idle-resume compaction (after a break) and local memento compaction build digests locally at zero model tokens.
 - **Carry decisions across sessions, subagents, and agents:** keyed decisions, parent digests for subagents, and cross-session search for decisions, commands, and changed files.
-- **100% local, zero Docker:** native Rust daemon with SQLite FTS5 + Candle embeddings (~155 MB idle RSS, ~20 ms median search).
+- **Default native mode is fully local, zero Docker:** Rust daemon with SQLite FTS5 + Candle embeddings (~155 MB idle RSS, ~20 ms median search); external-daemon mode is also available.
 
 ## Measured in OpenCode
 
