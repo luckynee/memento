@@ -16,6 +16,7 @@ fn ensure_schema(connection: &mut SqliteConnection, path: &std::path::Path) -> R
     upgrade_v3(connection, path, version)?;
     upgrade_v4(connection, path, version)?;
     if version == 5 {
+        ensure_edit_indexes(connection)?;
         return Ok(());
     }
     create_schema(connection)
@@ -115,7 +116,18 @@ fn upgrade_v4(
             "ALTER TABLE segments ADD COLUMN edit_superseded INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 5;",
         )
         .context("upgrading SQLite schema to v5")?;
-    transaction.commit().context("committing SQLite v5 upgrade")
+    transaction
+        .commit()
+        .context("committing SQLite v5 upgrade")?;
+    ensure_edit_indexes(connection)
+}
+
+fn ensure_edit_indexes(connection: &Connection) -> Result<()> {
+    connection.execute_batch(
+        "CREATE INDEX IF NOT EXISTS segments_edit_path_ts ON segments(harness, session, kind, path, ts_seconds, ts_nanos);
+        CREATE INDEX IF NOT EXISTS segments_edit_turn_ts ON segments(harness, session, source_role, ts_seconds, ts_nanos);",
+    )
+    .context("creating SQLite edit lookup indexes")
 }
 
 fn write_legacy_backup(
@@ -172,6 +184,8 @@ fn create_schema(connection: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS segments_ts ON segments(ts_seconds, ts_nanos);
         CREATE INDEX IF NOT EXISTS segments_vector_model ON segments(vector_model);
         CREATE INDEX IF NOT EXISTS segments_key ON segments(project, key, ts_seconds, ts_nanos);
+        CREATE INDEX IF NOT EXISTS segments_edit_path_ts ON segments(harness, session, kind, path, ts_seconds, ts_nanos);
+        CREATE INDEX IF NOT EXISTS segments_edit_turn_ts ON segments(harness, session, source_role, ts_seconds, ts_nanos);
         CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(text, content='segments', content_rowid='rowid', tokenize='porter unicode61');
         CREATE TRIGGER IF NOT EXISTS segments_insert AFTER INSERT ON segments BEGIN
             INSERT INTO segments_fts(rowid, text) VALUES (new.rowid, new.text);

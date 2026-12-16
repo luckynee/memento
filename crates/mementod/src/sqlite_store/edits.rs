@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use memento_core::protocol::Kind;
 
@@ -7,6 +7,7 @@ use super::*;
 const OLD_TEXT_MARKER: &str = "--- old\n";
 const NEW_TEXT_MARKER: &str = "\n+++ new\n";
 const WRITE_TOOL: &str = "write";
+const MIN_REPLACED_TEXT_CHARS: usize = 8;
 
 type TurnStart = (i64, u32);
 
@@ -34,24 +35,52 @@ impl SqliteStore {
                 .transaction()
                 .context("starting SQLite edit supersession")?;
             let mut superseded_turns = BTreeSet::new();
+            let mut turn_starts = HashMap::new();
             for edit in &edits {
                 let replaced = edit.replaced_text.trim();
-                if replaced.is_empty() {
+                if replaced.chars().filter(|character| !character.is_whitespace()).count()
+                    < MIN_REPLACED_TEXT_CHARS
+                {
                     continue;
                 }
                 let edited_at = (edit.ts.timestamp(), edit.ts.timestamp_subsec_nanos());
-                let current_turn = turn_start(&transaction, &harness, &session, edited_at)?;
-                for (written_at, written) in
-                    written_texts(&transaction, &harness, &session, &file_change, &edit.path, edited_at)?
-                {
+                let current_turn = cached_turn_start(
+                    &transaction,
+                    &harness,
+                    &session,
+                    edited_at,
+                    &mut turn_starts,
+                )?;
+                let mut matching_writes = Vec::new();
+                for (written_at, written) in written_texts(
+                    &transaction,
+                    &harness,
+                    &session,
+                    &file_change,
+                    &edit.path,
+                    edited_at,
+                )? {
                     if !written.iter().any(|text| text.contains(replaced)) {
                         continue;
                     }
-                    if let Some(turn) = turn_start(&transaction, &harness, &session, written_at)?
-                        && Some(turn) != current_turn
-                    {
-                        superseded_turns.insert(turn);
+                    if let Some(turn) = cached_turn_start(
+                        &transaction,
+                        &harness,
+                        &session,
+                        written_at,
+                        &mut turn_starts,
+                    )? {
+                        matching_writes.push((written_at, turn));
                     }
+                }
+                let latest_written_turn = matching_writes
+                    .into_iter()
+                    .max_by_key(|(written_at, _)| *written_at)
+                    .map(|(_, turn)| turn);
+                if let Some(turn) = latest_written_turn
+                    && Some(turn) != current_turn
+                {
+                    superseded_turns.insert(turn);
                 }
             }
             let mut marked = 0;
@@ -88,6 +117,21 @@ impl SqliteStore {
         })
         .await
     }
+}
+
+fn cached_turn_start(
+    connection: &Connection,
+    harness: &str,
+    session: &str,
+    at: TurnStart,
+    cache: &mut HashMap<TurnStart, Option<TurnStart>>,
+) -> Result<Option<TurnStart>> {
+    if let Some(turn) = cache.get(&at) {
+        return Ok(*turn);
+    }
+    let turn = turn_start(connection, harness, session, at)?;
+    cache.insert(at, turn);
+    Ok(turn)
 }
 
 fn turn_start(
