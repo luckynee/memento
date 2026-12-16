@@ -2628,6 +2628,7 @@ async fn replies_are_embedded_with_the_latest_user_question() {
         .unwrap()
         .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap();
+    drop(statement);
     let question = "Which cache should the clinic app use for sessions?".to_owned();
     assert_eq!(
         rows,
@@ -2637,4 +2638,112 @@ async fn replies_are_embedded_with_the_latest_user_question() {
             ("reply-follow-up".to_owned(), Some(question), true),
         ]
     );
+    drop(db);
+}
+
+#[tokio::test]
+async fn a_later_edit_of_written_text_defers_the_earlier_turn() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("edits.db");
+    let store = Arc::new(
+        Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    let (address, server) = start_http_server(
+        Config {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            sqlite_path: path.clone(),
+            token: None,
+            cache_dir: None,
+            duplicate_cosine_threshold: 0.95,
+            duplicate_jaccard_threshold: 0.8,
+            possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
+            stale_secs: 0,
+            stale_sweep_secs: 3600,
+            idle_exit_secs: 0,
+            lock_path: None,
+        },
+        Arc::clone(&store),
+    )
+    .await;
+    let search_address = address.clone();
+    let ingest_address = address.clone();
+    let result = tokio::spawn(async move {
+        for body in [
+            json!({"harness":"h","project":"p","session":"s","items":[
+                {"source_id":"ask-thirty","ts":"2026-01-01T00:00:00Z","role":"user","text":"Raise the session timeout to thirty minutes."},
+                {"source_id":"edit-thirty","ts":"2026-01-01T00:00:01Z","role":"tool","tool":{"name":"edit","input":{"filePath":"config.go","oldString":"sessionTimeout = 15","newString":"sessionTimeout = 30"},"output":"","ok":true}},
+                {"source_id":"reply-thirty","ts":"2026-01-01T00:00:02Z","role":"assistant","text":"The session timeout is now thirty minutes in config.go."}
+            ]}),
+            json!({"harness":"h","project":"p","session":"s","items":[
+                {"source_id":"ask-forty-five","ts":"2026-01-01T00:10:00Z","role":"user","text":"Make the session timeout forty-five minutes instead."},
+                {"source_id":"edit-forty-five","ts":"2026-01-01T00:10:01Z","role":"tool","tool":{"name":"edit","input":{"filePath":"config.go","oldString":"sessionTimeout = 30","newString":"sessionTimeout = 45"},"output":"","ok":true}},
+                {"source_id":"reply-forty-five","ts":"2026-01-01T00:10:02Z","role":"assistant","text":"The session timeout is now forty-five minutes in config.go."}
+            ]}),
+        ] {
+            assert_eq!(
+                request(
+                    &ingest_address,
+                    "POST",
+                    "/v1/ingest",
+                    None,
+                    &body.to_string(),
+                )
+                    .await
+                    .0,
+                200
+            );
+        }
+        let search = json!({
+            "harness":"h","project":"p","session":"s",
+            "query":"session timeout minutes config.go","scope":"project","k":8
+        });
+        let (status, body) =
+            request(&search_address, "POST", "/v1/search", None, &search.to_string()).await;
+        assert_eq!(status, 200);
+        body["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| {
+                hit["ts"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<chrono::DateTime<chrono::Utc>>()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+    })
+    .await;
+    server.abort();
+    let hit_times = result.unwrap();
+    let later_turn_start: chrono::DateTime<chrono::Utc> = "2026-01-01T00:10:00Z".parse().unwrap();
+    let first_deferred = hit_times
+        .iter()
+        .position(|ts| *ts < later_turn_start)
+        .unwrap();
+    assert!(first_deferred > 0, "{hit_times:?}");
+    assert!(
+        hit_times[first_deferred..]
+            .iter()
+            .all(|ts| *ts < later_turn_start),
+        "{hit_times:?}"
+    );
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let mut statement = db
+        .prepare("SELECT source_id FROM segments WHERE edit_superseded=1 ORDER BY source_id")
+        .unwrap();
+    let superseded = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        superseded,
+        vec!["ask-thirty", "edit-thirty", "reply-thirty"]
+    );
+    drop(statement);
+    drop(db);
 }

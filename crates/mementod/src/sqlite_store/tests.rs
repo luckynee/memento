@@ -1171,3 +1171,230 @@
             "{plan:?}"
         );
     }
+
+    #[tokio::test]
+    async fn edit_supersession_needs_new_text_from_an_earlier_turn() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let segment = |source: &str, kind: Kind, path: Option<&str>, text: &str, ts: &str| Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, source.as_bytes()),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind,
+            text: text.into(),
+            source_id: source.into(),
+            chunk_index: 0,
+            ts: ts.parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: path.map(str::to_owned),
+            paths: path.map(str::to_owned).into_iter().collect(),
+        };
+        let first_ask = segment(
+            "first-ask",
+            Kind::UserRequest,
+            None,
+            "set alpha",
+            "2026-01-01T00:00:00Z",
+        );
+        let first_edit = segment(
+            "first-edit",
+            Kind::FileChange,
+            Some("a.go"),
+            "edit a.go\n--- old\nalpha = 1\n+++ new\nalpha = 2",
+            "2026-01-01T00:00:01Z",
+        );
+        let first_write = segment(
+            "first-write",
+            Kind::FileChange,
+            Some("b.go"),
+            "write b.go\npackage b\nbeta equals one",
+            "2026-01-01T00:00:02Z",
+        );
+        let second_ask = segment(
+            "second-ask",
+            Kind::UserRequest,
+            None,
+            "change it again",
+            "2026-01-01T00:10:00Z",
+        );
+        let segments = [
+            first_ask.clone(),
+            first_edit.clone(),
+            first_write.clone(),
+            second_ask.clone(),
+        ];
+        let roles = HashMap::from([
+            ("first-ask".to_owned(), Role::User),
+            ("first-edit".to_owned(), Role::Tool),
+            ("first-write".to_owned(), Role::Tool),
+            ("second-ask".to_owned(), Role::User),
+        ]);
+        store
+            .ingest_segments(
+                &segments,
+                &HashMap::new(),
+                &roles,
+                &[Ancestor {
+                    key: SessionKey {
+                        harness: "h".into(),
+                        session: "s".into(),
+                    },
+                    cutoff: None,
+                }],
+                0.95,
+                0.8,
+            )
+            .await
+            .unwrap();
+        let edit = |path: &str, replaced: &str, ts: &str| edits::FileEdit {
+            path: path.into(),
+            replaced_text: replaced.into(),
+            ts: ts.parse().unwrap(),
+        };
+        for (edits, marked) in [
+            (vec![edit("a.go", "alpha = 1", "2026-01-01T00:10:01Z")], 0),
+            (vec![edit("a.go", "alpha = 2", "2026-01-01T00:00:03Z")], 0),
+            (vec![edit("c.go", "alpha = 2", "2026-01-01T00:10:01Z")], 0),
+            (vec![edit("b.go", " beta equals one\n", "2026-01-01T00:10:01Z")], 3),
+            (vec![edit("a.go", "alpha = 2", "2026-01-01T00:10:02Z")], 0),
+        ] {
+            assert_eq!(
+                store.supersede_edited_turns("h", "s", edits).await.unwrap(),
+                marked
+            );
+        }
+        let superseded = store
+            .edit_superseded_ids(segments.iter().map(|segment| segment.id).collect())
+            .await
+            .unwrap();
+        assert_eq!(
+            superseded,
+            std::collections::HashSet::from([first_ask.id, first_edit.id, first_write.id])
+        );
+    }
+
+    #[tokio::test]
+    async fn edit_supersession_ignores_short_text_and_flags_only_latest_writer() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let segment = |source: &str, kind: Kind, path: Option<&str>, text: &str, ts: &str| Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, source.as_bytes()),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind,
+            text: text.into(),
+            source_id: source.into(),
+            chunk_index: 0,
+            ts: ts.parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: path.map(str::to_owned),
+            paths: path.map(str::to_owned).into_iter().collect(),
+        };
+        let first_request = segment(
+            "first-request",
+            Kind::UserRequest,
+            None,
+            "first request",
+            "2026-01-01T00:00:00Z",
+        );
+        let first_write = segment(
+            "first-write",
+            Kind::FileChange,
+            Some("a.go"),
+            "write a.go\npackage shared phrase repeated across versions",
+            "2026-01-01T00:00:01Z",
+        );
+        let second_request = segment(
+            "second-request",
+            Kind::UserRequest,
+            None,
+            "second request",
+            "2026-01-01T00:10:00Z",
+        );
+        let second_write = segment(
+            "second-write",
+            Kind::FileChange,
+            Some("a.go"),
+            "write a.go\npackage shared phrase repeated across versions",
+            "2026-01-01T00:10:01Z",
+        );
+        let third_request = segment(
+            "third-request",
+            Kind::UserRequest,
+            None,
+            "third request",
+            "2026-01-01T00:20:00Z",
+        );
+        let segments = [
+            first_request.clone(),
+            first_write.clone(),
+            second_request.clone(),
+            second_write.clone(),
+            third_request,
+        ];
+        let roles = HashMap::from([
+            ("first-request".to_owned(), Role::User),
+            ("first-write".to_owned(), Role::Tool),
+            ("second-request".to_owned(), Role::User),
+            ("second-write".to_owned(), Role::Tool),
+            ("third-request".to_owned(), Role::User),
+        ]);
+        store
+            .ingest_segments(
+                &segments,
+                &HashMap::new(),
+                &roles,
+                &[Ancestor {
+                    key: SessionKey {
+                        harness: "h".into(),
+                        session: "s".into(),
+                    },
+                    cutoff: None,
+                }],
+                0.95,
+                0.8,
+            )
+            .await
+            .unwrap();
+        let edit = |replaced_text: &str| edits::FileEdit {
+            path: "a.go".into(),
+            replaced_text: replaced_text.into(),
+            ts: "2026-01-01T00:20:01Z".parse().unwrap(),
+        };
+        assert_eq!(
+            store
+                .supersede_edited_turns("h", "s", vec![edit("package")])
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            store
+                .supersede_edited_turns(
+                    "h",
+                    "s",
+                    vec![edit("package shared phrase repeated across versions")],
+                )
+                .await
+                .unwrap(),
+            2
+        );
+        let superseded = store
+            .edit_superseded_ids(segments.iter().map(|segment| segment.id).collect())
+            .await
+            .unwrap();
+        assert_eq!(
+            superseded,
+            std::collections::HashSet::from([second_request.id, second_write.id])
+        );
+    }

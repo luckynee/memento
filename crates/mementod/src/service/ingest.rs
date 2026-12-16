@@ -8,6 +8,7 @@ use memento_core::{
 
 use crate::{
     service::{ServiceError, recalled_question_ids},
+    sqlite_store::edits::FileEdit,
     store::{ScopeFilter, Store},
 };
 
@@ -56,6 +57,14 @@ pub(crate) async fn ingest(
         .await
         .map_err(ServiceError::Store)?;
     delete_stale_ingest_chunks(store, &request, &outcome.segments).await?;
+    store
+        .supersede_edited_turns(
+            &request.harness,
+            &request.session,
+            file_edits(&request, policy),
+        )
+        .await
+        .map_err(ServiceError::Store)?;
     mark_recalled_question(store, &request).await?;
     Ok(IngestOutcome {
         response: IngestResponse {
@@ -65,6 +74,33 @@ pub(crate) async fn ingest(
             keys: keyed_notes,
         },
     })
+}
+
+const EDIT_PATH_KEYS: [&str; 3] = ["filePath", "path", "file"];
+
+fn file_edits(
+    request: &IngestRequest,
+    policy: &memento_core::segment::SegmentPolicy,
+) -> Vec<FileEdit> {
+    request
+        .items
+        .iter()
+        .filter_map(|item| {
+            let tool = item.tool.as_ref().filter(|tool| tool.ok)?;
+            if !policy.edit_tools.contains(&tool.name.to_lowercase()) {
+                return None;
+            }
+            let path = EDIT_PATH_KEYS
+                .iter()
+                .find_map(|key| tool.input.get(key).and_then(serde_json::Value::as_str))?;
+            let replaced_text = tool.input.get("oldString")?.as_str()?;
+            Some(FileEdit {
+                path: path.to_owned(),
+                replaced_text: replaced_text.to_owned(),
+                ts: item.ts,
+            })
+        })
+        .collect()
 }
 
 const REPLY_QUESTION_CHARS: usize = 300;

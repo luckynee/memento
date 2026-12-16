@@ -10,14 +10,16 @@ impl SqliteStore {
 
 fn ensure_schema(connection: &mut SqliteConnection, path: &std::path::Path) -> Result<()> {
     let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    ensure!(version <= 5, "unsupported SQLite schema version {version}");
+    ensure!(version <= 6, "unsupported SQLite schema version {version}");
+    if version == 6 {
+        ensure_edit_indexes(connection)?;
+        return Ok(());
+    }
     upgrade_v1(connection, path, version)?;
     upgrade_v2(connection, path, version)?;
     upgrade_v3(connection, path, version)?;
     upgrade_v4(connection, path, version)?;
-    if version == 5 {
-        return Ok(());
-    }
+    upgrade_v5(connection, path, version)?;
     create_schema(connection)
 }
 
@@ -118,6 +120,39 @@ fn upgrade_v4(
     transaction.commit().context("committing SQLite v5 upgrade")
 }
 
+fn upgrade_v5(
+    connection: &mut SqliteConnection,
+    path: &std::path::Path,
+    version: u32,
+) -> Result<()> {
+    if !(1..=5).contains(&version) {
+        return Ok(());
+    }
+    if version == 5 && path != std::path::Path::new(":memory:") {
+        write_backup(connection, path, ".v5-backup")?;
+    }
+    let transaction = connection
+        .transaction()
+        .context("starting SQLite v6 upgrade")?;
+    transaction
+        .execute_batch(
+            "ALTER TABLE segments ADD COLUMN edit_superseded INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 6;",
+        )
+        .context("upgrading SQLite schema to v6")?;
+    transaction
+        .commit()
+        .context("committing SQLite v6 upgrade")?;
+    ensure_edit_indexes(connection)
+}
+
+fn ensure_edit_indexes(connection: &Connection) -> Result<()> {
+    connection.execute_batch(
+        "CREATE INDEX IF NOT EXISTS segments_edit_path_ts ON segments(harness, session, kind, path, ts_seconds, ts_nanos);
+        CREATE INDEX IF NOT EXISTS segments_edit_turn_ts ON segments(harness, session, source_role, ts_seconds, ts_nanos);",
+    )
+    .context("creating SQLite edit lookup indexes")
+}
+
 fn write_legacy_backup(
     connection: &Connection,
     path: &std::path::Path,
@@ -163,7 +198,7 @@ fn create_schema(connection: &Connection) -> Result<()> {
             ts TEXT NOT NULL, ts_seconds INTEGER NOT NULL, ts_nanos INTEGER NOT NULL,
             tool TEXT, path TEXT, paths TEXT NOT NULL, source_role TEXT, provenance TEXT, vector BLOB NOT NULL,
             vector_model TEXT NOT NULL, recalled INTEGER NOT NULL DEFAULT 0, key TEXT,
-            embed_context TEXT, plain_vector BLOB
+            embed_context TEXT, plain_vector BLOB, edit_superseded INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS segments_project ON segments(project);
         CREATE INDEX IF NOT EXISTS segments_session ON segments(harness, session);
@@ -172,6 +207,8 @@ fn create_schema(connection: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS segments_ts ON segments(ts_seconds, ts_nanos);
         CREATE INDEX IF NOT EXISTS segments_vector_model ON segments(vector_model);
         CREATE INDEX IF NOT EXISTS segments_key ON segments(project, key, ts_seconds, ts_nanos);
+        CREATE INDEX IF NOT EXISTS segments_edit_path_ts ON segments(harness, session, kind, path, ts_seconds, ts_nanos);
+        CREATE INDEX IF NOT EXISTS segments_edit_turn_ts ON segments(harness, session, source_role, ts_seconds, ts_nanos);
         CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(text, content='segments', content_rowid='rowid', tokenize='porter unicode61');
         CREATE TRIGGER IF NOT EXISTS segments_insert AFTER INSERT ON segments BEGIN
             INSERT INTO segments_fts(rowid, text) VALUES (new.rowid, new.text);
@@ -188,7 +225,7 @@ fn create_schema(connection: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS sessions_key ON sessions(harness, session);
         CREATE TABLE IF NOT EXISTS continuations (id TEXT PRIMARY KEY, project TEXT NOT NULL, payload TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS continuations_project ON continuations(project);
-        PRAGMA user_version = 5;
+        PRAGMA user_version = 6;
         COMMIT;",
     )
     .context("creating SQLite schema")

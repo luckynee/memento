@@ -34,6 +34,7 @@ async fn sqlite_storage_round_trip() {
     let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
         .await
         .unwrap();
+    store.ensure_schema().await.unwrap();
     run_test(&store).await.unwrap();
     drop(store);
     let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
@@ -127,7 +128,6 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
         .upsert_segments(std::slice::from_ref(&segment))
         .await
         .unwrap();
-    drop(store);
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "DROP INDEX segments_key;
@@ -135,6 +135,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
          ALTER TABLE segments DROP COLUMN vector_model;
          ALTER TABLE segments DROP COLUMN recalled;
          ALTER TABLE segments DROP COLUMN key;
+         ALTER TABLE segments DROP COLUMN edit_superseded;
          ALTER TABLE segments DROP COLUMN embed_context;
          ALTER TABLE segments DROP COLUMN plain_vector;
          PRAGMA user_version=1;",
@@ -217,6 +218,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
          ALTER TABLE segments DROP COLUMN vector_model;
          ALTER TABLE segments DROP COLUMN recalled;
          ALTER TABLE segments DROP COLUMN key;
+         ALTER TABLE segments DROP COLUMN edit_superseded;
          ALTER TABLE segments DROP COLUMN embed_context;
          ALTER TABLE segments DROP COLUMN plain_vector;
          PRAGMA user_version=1;",
@@ -241,7 +243,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     let version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     let model: String = db
         .query_row("SELECT vector_model FROM segments", [], |row| row.get(0))
         .unwrap();
@@ -660,12 +662,12 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
         .upsert_segments(&[flagged.clone(), plain.clone()])
         .await
         .unwrap();
-    drop(store);
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "DROP INDEX segments_key;
          ALTER TABLE segments DROP COLUMN recalled;
          ALTER TABLE segments DROP COLUMN key;
+         ALTER TABLE segments DROP COLUMN edit_superseded;
          ALTER TABLE segments DROP COLUMN embed_context;
          ALTER TABLE segments DROP COLUMN plain_vector;
          PRAGMA user_version=2;",
@@ -690,7 +692,7 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        5
+        6
     );
     assert_eq!(
         db.query_row("SELECT sum(recalled) FROM segments", [], |row| row
@@ -860,6 +862,7 @@ async fn schema_v3_upgrades_to_v4_with_backup_and_keeps_existing_rows() {
     db.execute_batch(
         "DROP INDEX segments_key;
          ALTER TABLE segments DROP COLUMN key;
+         ALTER TABLE segments DROP COLUMN edit_superseded;
          ALTER TABLE segments DROP COLUMN embed_context;
          ALTER TABLE segments DROP COLUMN plain_vector;
          PRAGMA user_version=3;",
@@ -900,7 +903,7 @@ async fn schema_v3_upgrades_to_v4_with_backup_and_keeps_existing_rows() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        5
+        6
     );
     assert_eq!(
         db.query_row(
@@ -1471,7 +1474,97 @@ async fn sqlite_latest_user_question_ignores_later_turns_and_other_sessions() {
 }
 
 #[tokio::test]
-async fn schema_v4_upgrades_to_v5_with_backup_and_keeps_existing_rows() {
+async fn schema_v5_upgrades_to_v6_with_backup_and_keeps_reply_vectors() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("memento.db");
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let segment = assistant_chunk("kept", 0, "kept reply vector survives edit upgrade");
+    store
+        .upsert_segments(std::slice::from_ref(&segment))
+        .await
+        .unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let plain_vector = fake_vector(&segment.text)
+        .await
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>();
+    db.execute(
+        "UPDATE segments SET embed_context='Which reply?', plain_vector=?1 WHERE id=?2",
+        rusqlite::params![plain_vector, segment.id.to_string()],
+    )
+    .unwrap();
+    db.execute_batch("ALTER TABLE segments DROP COLUMN edit_superseded;")
+        .unwrap();
+    db.pragma_update(None, "user_version", 5).unwrap();
+    drop(db);
+    drop(store);
+    let migration_store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    migration_store.ensure_schema().await.unwrap();
+    drop(migration_store);
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".v5-backup");
+    let backup_db = rusqlite::Connection::open(std::path::PathBuf::from(backup)).unwrap();
+    assert_eq!(
+        backup_db
+            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        5
+    );
+    drop(backup_db);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        6
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT edit_superseded,embed_context,plain_vector IS NOT NULL FROM segments WHERE id=?1",
+            [segment.id.to_string()],
+            |row| Ok((
+                row.get::<_, bool>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, bool>(2)?
+            ))
+        )
+        .unwrap(),
+        (false, Some("Which reply?".to_owned()), true)
+    );
+    let indexes: Vec<String> = db
+        .prepare("SELECT name FROM sqlite_master WHERE type='index' ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(indexes.iter().any(|name| name == "segments_edit_path_ts"));
+    assert!(indexes.iter().any(|name| name == "segments_edit_turn_ts"));
+}
+
+#[tokio::test]
+async fn schema_v4_upgrade_keeps_both_backups() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("memento.db");
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let version = rusqlite::Connection::open(&path)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+        .unwrap();
+    assert_eq!(version, 6);
+    drop(store);
+}
+
+#[tokio::test]
+async fn schema_v4_upgrades_to_v6_with_backup_and_keeps_existing_rows() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("memento.db");
     let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
@@ -1486,12 +1579,18 @@ async fn schema_v4_upgrades_to_v5_with_backup_and_keeps_existing_rows() {
     drop(store);
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "ALTER TABLE segments DROP COLUMN embed_context;
+        "ALTER TABLE segments DROP COLUMN edit_superseded;
+         ALTER TABLE segments DROP COLUMN embed_context;
          ALTER TABLE segments DROP COLUMN plain_vector;
          PRAGMA user_version=4;",
     )
     .unwrap();
     drop(db);
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    drop(store);
     let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
         .await
         .unwrap();
@@ -1510,7 +1609,15 @@ async fn schema_v4_upgrades_to_v5_with_backup_and_keeps_existing_rows() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        5
+        6
+    );
+    assert_eq!(
+        db.query_row("SELECT text,edit_superseded FROM segments", [], |row| Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, bool>(1)?
+        )))
+        .unwrap(),
+        ("kept text survives the upgrade".to_owned(), false)
     );
     assert_eq!(stored_question(&path, segment.id), (None, None));
     assert_eq!(
