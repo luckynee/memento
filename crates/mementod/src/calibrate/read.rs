@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::pairs::{CalibrationSegment, ParentLinks};
 use crate::{sqlite_store::vector_blob_bytes, store::prose_kind};
 
-const SUPPORTED_SCHEMA_VERSION: u32 = 4;
+const SUPPORTED_SCHEMA_VERSION: u32 = 5;
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const FLOAT_BYTES: usize = std::mem::size_of::<f32>();
 

@@ -43,9 +43,11 @@ pub(crate) async fn ingest(
             source_roles.insert(segment.source_id.clone(), role);
         }
     }
+    let questions = reply_questions(store, &request, &outcome.segments).await?;
     let (segments, duplicates) = store
         .ingest_segments(
             &outcome.segments,
+            &questions,
             &source_roles,
             &lineage,
             config.duplicate_cosine_threshold,
@@ -63,6 +65,54 @@ pub(crate) async fn ingest(
             keys: keyed_notes,
         },
     })
+}
+
+const REPLY_QUESTION_CHARS: usize = 300;
+
+async fn reply_questions(
+    store: &Store,
+    request: &IngestRequest,
+    segments: &[Segment],
+) -> Result<HashMap<uuid::Uuid, String>, ServiceError> {
+    let first_reply = request
+        .items
+        .iter()
+        .take_while(|item| !asks_question(item))
+        .find(|item| item.role != Role::User);
+    let mut question = match first_reply {
+        Some(reply) => store
+            .latest_user_question(&request.harness, &request.session, reply.ts)
+            .await
+            .map_err(ServiceError::Store)?
+            .map(|text| truncate_question(&text)),
+        None => None,
+    };
+    let mut questions_by_source = HashMap::new();
+    for item in &request.items {
+        if asks_question(item) {
+            question = Some(truncate_question(&item.text));
+        } else if item.role != Role::User
+            && let Some(question) = &question
+        {
+            questions_by_source.insert(item.source_id.as_str(), question.clone());
+        }
+    }
+    Ok(segments
+        .iter()
+        .filter_map(|segment| {
+            questions_by_source
+                .get(base_source_id(&segment.source_id))
+                .map(|question| (segment.id, question.clone()))
+        })
+        .collect())
+}
+
+fn asks_question(item: &memento_core::protocol::IngestItem) -> bool {
+    item.role == Role::User && !item.injected && !item.text.trim().is_empty()
+}
+
+fn truncate_question(text: &str) -> String {
+    text.chars().take(REPLY_QUESTION_CHARS).collect()
 }
 
 pub(crate) async fn ingest_with_state(
