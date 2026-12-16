@@ -10,11 +10,12 @@ impl SqliteStore {
 
 fn ensure_schema(connection: &mut SqliteConnection, path: &std::path::Path) -> Result<()> {
     let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    ensure!(version <= 4, "unsupported SQLite schema version {version}");
+    ensure!(version <= 5, "unsupported SQLite schema version {version}");
     upgrade_v1(connection, path, version)?;
     upgrade_v2(connection, path, version)?;
     upgrade_v3(connection, path, version)?;
-    if version == 4 {
+    upgrade_v4(connection, path, version)?;
+    if version == 5 {
         return Ok(());
     }
     create_schema(connection)
@@ -95,6 +96,28 @@ fn upgrade_v3(
     transaction.commit().context("committing SQLite v4 upgrade")
 }
 
+fn upgrade_v4(
+    connection: &mut SqliteConnection,
+    path: &std::path::Path,
+    version: u32,
+) -> Result<()> {
+    if !(1..=4).contains(&version) {
+        return Ok(());
+    }
+    if version == 4 && path != std::path::Path::new(":memory:") {
+        write_backup(connection, path, ".v4-backup")?;
+    }
+    let transaction = connection
+        .transaction()
+        .context("starting SQLite v5 upgrade")?;
+    transaction
+        .execute_batch(
+            "ALTER TABLE segments ADD COLUMN edit_superseded INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 5;",
+        )
+        .context("upgrading SQLite schema to v5")?;
+    transaction.commit().context("committing SQLite v5 upgrade")
+}
+
 fn write_legacy_backup(
     connection: &Connection,
     path: &std::path::Path,
@@ -139,7 +162,8 @@ fn create_schema(connection: &Connection) -> Result<()> {
             kind TEXT NOT NULL, text TEXT NOT NULL, source_id TEXT NOT NULL, chunk_index INTEGER NOT NULL,
             ts TEXT NOT NULL, ts_seconds INTEGER NOT NULL, ts_nanos INTEGER NOT NULL,
             tool TEXT, path TEXT, paths TEXT NOT NULL, source_role TEXT, provenance TEXT, vector BLOB NOT NULL,
-            vector_model TEXT NOT NULL, recalled INTEGER NOT NULL DEFAULT 0, key TEXT
+            vector_model TEXT NOT NULL, recalled INTEGER NOT NULL DEFAULT 0, key TEXT,
+            edit_superseded INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS segments_project ON segments(project);
         CREATE INDEX IF NOT EXISTS segments_session ON segments(harness, session);
@@ -164,7 +188,7 @@ fn create_schema(connection: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS sessions_key ON sessions(harness, session);
         CREATE TABLE IF NOT EXISTS continuations (id TEXT PRIMARY KEY, project TEXT NOT NULL, payload TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS continuations_project ON continuations(project);
-        PRAGMA user_version = 4;
+        PRAGMA user_version = 5;
         COMMIT;",
     )
     .context("creating SQLite schema")

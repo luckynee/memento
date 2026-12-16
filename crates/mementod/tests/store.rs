@@ -135,6 +135,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
          ALTER TABLE segments DROP COLUMN vector_model;
          ALTER TABLE segments DROP COLUMN recalled;
          ALTER TABLE segments DROP COLUMN key;
+         ALTER TABLE segments DROP COLUMN edit_superseded;
          PRAGMA user_version=1;",
     )
     .unwrap();
@@ -215,6 +216,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
          ALTER TABLE segments DROP COLUMN vector_model;
          ALTER TABLE segments DROP COLUMN recalled;
          ALTER TABLE segments DROP COLUMN key;
+         ALTER TABLE segments DROP COLUMN edit_superseded;
          PRAGMA user_version=1;",
     )
     .unwrap();
@@ -237,7 +239,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     let version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     let model: String = db
         .query_row("SELECT vector_model FROM segments", [], |row| row.get(0))
         .unwrap();
@@ -634,6 +636,7 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
         "DROP INDEX segments_key;
          ALTER TABLE segments DROP COLUMN recalled;
          ALTER TABLE segments DROP COLUMN key;
+         ALTER TABLE segments DROP COLUMN edit_superseded;
          PRAGMA user_version=2;",
     )
     .unwrap();
@@ -656,7 +659,7 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        4
+        5
     );
     assert_eq!(
         db.query_row("SELECT sum(recalled) FROM segments", [], |row| row
@@ -826,6 +829,7 @@ async fn schema_v3_upgrades_to_v4_with_backup_and_keeps_existing_rows() {
     db.execute_batch(
         "DROP INDEX segments_key;
          ALTER TABLE segments DROP COLUMN key;
+         ALTER TABLE segments DROP COLUMN edit_superseded;
          PRAGMA user_version=3;",
     )
     .unwrap();
@@ -864,7 +868,7 @@ async fn schema_v3_upgrades_to_v4_with_backup_and_keeps_existing_rows() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        4
+        5
     );
     assert_eq!(
         db.query_row(
@@ -1230,4 +1234,54 @@ async fn sqlite_model_change_reembeds_and_duplicate_retries_keep_counts() {
         .await
         .unwrap();
     assert!(second_model.take_embedded().is_empty());
+}
+
+#[tokio::test]
+async fn schema_v4_upgrades_to_v5_with_backup_and_keeps_existing_rows() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("memento.db");
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    store
+        .upsert_segments(&[keyed_segment("p", "kept", None, 1, 11, Kind::Decision)])
+        .await
+        .unwrap();
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "ALTER TABLE segments DROP COLUMN edit_superseded;
+         PRAGMA user_version=4;",
+    )
+    .unwrap();
+    drop(db);
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".v4-backup");
+    let backup_db = rusqlite::Connection::open(std::path::PathBuf::from(backup)).unwrap();
+    assert_eq!(
+        backup_db
+            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        4
+    );
+    drop(backup_db);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        5
+    );
+    assert_eq!(
+        db.query_row("SELECT text,edit_superseded FROM segments", [], |row| Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, bool>(1)?
+        )))
+        .unwrap(),
+        ("text of kept".to_owned(), false)
+    );
 }

@@ -87,7 +87,7 @@ pub(crate) async fn search_hits(
         .iter()
         .map(|(key, segment)| (key.clone(), KeyLatest::from_segment(segment)))
         .collect::<LatestKeys>();
-    Ok(rerank_with(
+    let hits = rerank_with(
         &request.query,
         candidates,
         request.k,
@@ -98,7 +98,25 @@ pub(crate) async fn search_hits(
             currents: &keyed,
             explain: request.explain,
         },
-    ))
+    );
+    defer_edit_superseded(store, hits).await
+}
+
+async fn defer_edit_superseded(
+    store: &crate::store::Store,
+    hits: Vec<SearchHit>,
+) -> Result<Vec<SearchHit>, ServiceError> {
+    let superseded = store
+        .edit_superseded_ids(hits.iter().map(|hit| hit.id).collect())
+        .await
+        .map_err(ServiceError::Store)?;
+    if superseded.is_empty() {
+        return Ok(hits);
+    }
+    let (deferred, kept): (Vec<_>, Vec<_>) = hits
+        .into_iter()
+        .partition(|hit| superseded.contains(&hit.id));
+    Ok(kept.into_iter().chain(deferred).collect())
 }
 
 pub(crate) async fn search_with_state(

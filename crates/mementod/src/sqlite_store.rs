@@ -357,6 +357,7 @@ impl SqliteStore {
     }
 }
 
+pub(crate) mod edits;
 pub(crate) mod schema;
 pub(crate) mod search;
 pub(crate) mod segments;
