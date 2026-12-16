@@ -227,7 +227,7 @@
             cutoff: None,
         }];
         store
-            .ingest_segments(&[first], &HashMap::new(), &lineage, 0.95, 0.8)
+            .ingest_segments(&[first], &HashMap::new(), &HashMap::new(), &lineage, 0.95, 0.8)
             .await
             .unwrap();
         assert_cached_norms_are_consistent(&store).await;
@@ -277,6 +277,7 @@
         let (stored, duplicates) = store
             .ingest_segments(
                 &[later, first, duplicate.clone()],
+                &HashMap::new(),
                 &roles,
                 &[Ancestor {
                     key: SessionKey {
@@ -375,7 +376,7 @@
         for segment in segments {
             counts.push(
                 store
-                    .ingest_segments(std::slice::from_ref(segment), &roles, &lineage, 0.95, 0.8)
+                    .ingest_segments(std::slice::from_ref(segment), &HashMap::new(), &roles, &lineage, 0.95, 0.8)
                     .await
                     .unwrap(),
             );
@@ -474,7 +475,7 @@
         }];
         let roles = HashMap::from([("repeat".to_owned(), Role::Assistant)]);
         let retried = store
-            .ingest_segments(std::slice::from_ref(&repeat), &roles, &lineage, 0.95, 0.8)
+            .ingest_segments(std::slice::from_ref(&repeat), &HashMap::new(), &roles, &lineage, 0.95, 0.8)
             .await
             .unwrap();
         assert_eq!(retried, (0, 1));
@@ -574,7 +575,7 @@
         store
             .ingest_segments(
                 std::slice::from_ref(&segment),
-                &HashMap::new(),
+                &HashMap::new(), &HashMap::new(),
                 &[Ancestor {
                     key: SessionKey {
                         harness: "h".into(),
@@ -645,6 +646,7 @@
                     connection,
                     &inserted,
                     &vector,
+                    None,
                     None,
                     FakeEmbedder.model_id(),
                 )?;
@@ -1235,6 +1237,7 @@
         store
             .ingest_segments(
                 &segments,
+                &HashMap::new(),
                 &roles,
                 &[Ancestor {
                     key: SessionKey {

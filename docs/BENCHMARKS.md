@@ -557,12 +557,29 @@ This checks disambiguation when a line number is known. It does not test questio
 - Unit behaviour changes: a weaker hit matching one of two identifiers on a boundary no longer outranks a stronger substring-only hit (1.075 vs 1.15); in the golden query fixture, `file-edit` and `read-file` move from rank 4 to 6 for their identifier queries. The newest task snapshot now moves up to its session's best-ranked task position, directly followed by one older snapshot.
 - Caveats: the fresh set has 6 sessions and one author; v3 held-out has 76 questions; the 30k store's distractors are newer than its targets.
 
+## Replies embedded with their question
+
+- **Date and environment:** 2026-12-16; throwaway release `mementod` builds on scratch data directories and non-default ports; embedder `local/pilot123-v6b` (luckynee/my-embedder v6b, CLS pooling, staged Candle cache).
+- **Corpus:** one synthetic OpenCode session for a made-up point-of-sale project, replayed message by message through the OpenCode adapter's ingest client at three sizes (974, about 4,600 and about 24,800 stored segments). It contains 12 facts that change during the session. Generated data; kept outside the repository with the scripts.
+- **Questions:** 52 answerable questions, each asked once in a user's words and once as an agent query (104), scored as found in the top 8 and ranked first; "old value first" counts the changed facts whose old value ranked above the new one. A further 494 rewrites per size test styles (keyword, paraphrase, vague, typo and others).
+- **Change:** assistant and tool segments embedded as `User asked: <question>\n<text>`, with plain-text vectors kept for the restatement filter. Measured with an experimental build that held the same embedding text in memory; a build of this change replayed at 974 segments gave identical all-question scores and style scores within one question (paraphrase 38/52 against 39/52).
+- **Results (found in 8 / ranked first, all 104 questions; old value first):**
+
+| Segments | Before | With question |
+|---|---|---|
+| 974 | 97.1 / 61.5; 5/12 | 100.0 / 61.5; 7/12 |
+| ~4,600 | 95.2 / 59.6; 5/12 | 99.0 / 59.6; 7/12 |
+| ~24,800 | 94.2 / 60.6; 5/12 | 97.1 / 57.7; 7/12 |
+
+- **Styles at ~24,800 (found in 8 / ranked first):** vague 71/23 to 73/27, paraphrase 65/31 to 65/35, keyword-no-answer 76/43 to 80/35, keyword 98/86 to 98/81, typo 88/54 to 86/52.
+- **Caveats:** one synthetic session, one embedder, 12 changed facts. More replies now reach the top 8, but the old value of a changed fact ranks first more often (7/12), and ranked-first drops at the largest size; the edit-chain ordering offsets this (with both, ~24,800: 97.1 / 63.5, old value first 2/12). Segments stored before schema v5 keep plain vectors until re-ingested.
+
 ## Edit-chain ordering
 
 - **Date and environment:** 2026-12-16; throwaway release `mementod` builds on scratch data directories and non-default ports; embedder `local/pilot123-v6b` (luckynee/my-embedder v6b, CLS pooling, staged Candle cache).
 - **Corpus:** one synthetic OpenCode session for a made-up point-of-sale project, replayed message by message through the OpenCode adapter's ingest client at three sizes (974, about 4,600 and about 24,800 stored segments). It contains 12 facts that change during the session. Generated data; kept outside the repository with the scripts.
 - **Questions:** 52 answerable questions, each asked once in a user's words and once as an agent query (104), scored as found in the top 8 and ranked first; "old value first" counts the changed facts whose old value ranked above the new one. A further 494 rewrites per size test styles (keyword, paraphrase, vague, typo and others).
-- **Change:** turns whose written text a later edit replaced move after the other hits within the top 8. Measured by applying the rule to recorded results at every size; a build of this change replayed at 974 segments reproduced those numbers exactly, including every style score.
+- **Change:** turns whose written text a later edit replaced move after the other hits within the top 8. Measured by applying the rule to recorded results at every size; a build of this change replayed at 974 segments reproduced those numbers exactly, including every style score. These runs did not embed replies with their question; with both changes at ~24,800 segments: 97.1 / 63.5, old value first 2/12.
 - **Results (found in 8 / ranked first, all 104 questions; old value first):**
 
 | Segments | Before | With edit-chain ordering |
