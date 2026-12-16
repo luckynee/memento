@@ -113,6 +113,7 @@ async fn store_with_other_dimension_ingests_searches_and_reembeds_older_rows() {
                 "2026-12-01T12:00:00Z",
             )],
             &HashMap::new(),
+            &HashMap::new(),
             &lineage,
             0.95,
             0.8,

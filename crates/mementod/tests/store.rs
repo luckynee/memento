@@ -135,6 +135,8 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
          ALTER TABLE segments DROP COLUMN vector_model;
          ALTER TABLE segments DROP COLUMN recalled;
          ALTER TABLE segments DROP COLUMN key;
+         ALTER TABLE segments DROP COLUMN embed_context;
+         ALTER TABLE segments DROP COLUMN plain_vector;
          PRAGMA user_version=1;",
     )
     .unwrap();
@@ -215,6 +217,8 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
          ALTER TABLE segments DROP COLUMN vector_model;
          ALTER TABLE segments DROP COLUMN recalled;
          ALTER TABLE segments DROP COLUMN key;
+         ALTER TABLE segments DROP COLUMN embed_context;
+         ALTER TABLE segments DROP COLUMN plain_vector;
          PRAGMA user_version=1;",
     )
     .unwrap();
@@ -237,7 +241,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     let version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     let model: String = db
         .query_row("SELECT vector_model FROM segments", [], |row| row.get(0))
         .unwrap();
@@ -375,7 +379,14 @@ async fn sqlite_dedup_only_uses_current_model() {
     .collect();
     assert_eq!(
         store
-            .ingest_segments(&[first], &roles, &lineage, 0.95, 0.8)
+            .ingest_segments(
+                &[first],
+                &std::collections::HashMap::new(),
+                &roles,
+                &lineage,
+                0.95,
+                0.8
+            )
             .await
             .unwrap(),
         (1, 0)
@@ -385,14 +396,28 @@ async fn sqlite_dedup_only_uses_current_model() {
         .unwrap();
     assert_eq!(
         store
-            .ingest_segments(&[second], &roles, &lineage, 0.95, 0.8)
+            .ingest_segments(
+                &[second],
+                &std::collections::HashMap::new(),
+                &roles,
+                &lineage,
+                0.95,
+                0.8
+            )
             .await
             .unwrap(),
         (1, 0)
     );
     assert_eq!(
         store
-            .ingest_segments(&[third], &roles, &lineage, 0.95, 0.8)
+            .ingest_segments(
+                &[third],
+                &std::collections::HashMap::new(),
+                &roles,
+                &lineage,
+                0.95,
+                0.8
+            )
             .await
             .unwrap(),
         (0, 1)
@@ -557,7 +582,14 @@ async fn sqlite_search_completes_while_a_large_ingest_is_embedding() {
         let store = Arc::clone(&store);
         tokio::spawn(async move {
             store
-                .ingest_segments(&segments, &roles, &lineage, 0.95, 0.9)
+                .ingest_segments(
+                    &segments,
+                    &std::collections::HashMap::new(),
+                    &roles,
+                    &lineage,
+                    0.95,
+                    0.9,
+                )
                 .await
                 .unwrap()
         })
@@ -634,6 +666,8 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
         "DROP INDEX segments_key;
          ALTER TABLE segments DROP COLUMN recalled;
          ALTER TABLE segments DROP COLUMN key;
+         ALTER TABLE segments DROP COLUMN embed_context;
+         ALTER TABLE segments DROP COLUMN plain_vector;
          PRAGMA user_version=2;",
     )
     .unwrap();
@@ -656,7 +690,7 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        4
+        5
     );
     assert_eq!(
         db.query_row("SELECT sum(recalled) FROM segments", [], |row| row
@@ -826,6 +860,8 @@ async fn schema_v3_upgrades_to_v4_with_backup_and_keeps_existing_rows() {
     db.execute_batch(
         "DROP INDEX segments_key;
          ALTER TABLE segments DROP COLUMN key;
+         ALTER TABLE segments DROP COLUMN embed_context;
+         ALTER TABLE segments DROP COLUMN plain_vector;
          PRAGMA user_version=3;",
     )
     .unwrap();
@@ -864,7 +900,7 @@ async fn schema_v3_upgrades_to_v4_with_backup_and_keeps_existing_rows() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        4
+        5
     );
     assert_eq!(
         db.query_row(
@@ -1018,7 +1054,14 @@ async fn sqlite_ingest_reuses_stored_vectors_for_unchanged_chunks() {
     let lineage = reuse_lineage();
     assert_eq!(
         store
-            .ingest_segments(&chunks, &roles, &lineage, 0.95, 0.8)
+            .ingest_segments(
+                &chunks,
+                &std::collections::HashMap::new(),
+                &roles,
+                &lineage,
+                0.95,
+                0.8
+            )
             .await
             .unwrap(),
         (3, 0)
@@ -1026,7 +1069,14 @@ async fn sqlite_ingest_reuses_stored_vectors_for_unchanged_chunks() {
     assert_eq!(embedder.take_embedded().len(), 3);
     assert_eq!(
         store
-            .ingest_segments(&chunks, &roles, &lineage, 0.95, 0.8)
+            .ingest_segments(
+                &chunks,
+                &std::collections::HashMap::new(),
+                &roles,
+                &lineage,
+                0.95,
+                0.8
+            )
             .await
             .unwrap(),
         (3, 0)
@@ -1049,7 +1099,14 @@ async fn sqlite_ingest_reuses_stored_vectors_for_unchanged_chunks() {
     retried[0].ts = "2026-11-18T11:00:00Z".parse().unwrap();
     assert_eq!(
         store
-            .ingest_segments(&retried, &roles, &lineage, 0.95, 0.8)
+            .ingest_segments(
+                &retried,
+                &std::collections::HashMap::new(),
+                &roles,
+                &lineage,
+                0.95,
+                0.8
+            )
             .await
             .unwrap(),
         (3, 0)
@@ -1159,6 +1216,7 @@ async fn sqlite_same_id_batch_embeds_each_new_text_and_keeps_last_write() {
     store
         .ingest_segments(
             &[original.clone(), rewritten.clone()],
+            &std::collections::HashMap::new(),
             &roles,
             &reuse_lineage(),
             0.95,
@@ -1196,7 +1254,14 @@ async fn sqlite_model_change_reembeds_and_duplicate_retries_keep_counts() {
     let lineage = reuse_lineage();
     assert_eq!(
         store
-            .ingest_segments(&batch, &roles, &lineage, 0.95, 0.8)
+            .ingest_segments(
+                &batch,
+                &std::collections::HashMap::new(),
+                &roles,
+                &lineage,
+                0.95,
+                0.8
+            )
             .await
             .unwrap(),
         (1, 1)
@@ -1204,7 +1269,14 @@ async fn sqlite_model_change_reembeds_and_duplicate_retries_keep_counts() {
     assert_eq!(first_model.take_embedded().len(), 2);
     assert_eq!(
         store
-            .ingest_segments(&batch, &roles, &lineage, 0.95, 0.8)
+            .ingest_segments(
+                &batch,
+                &std::collections::HashMap::new(),
+                &roles,
+                &lineage,
+                0.95,
+                0.8
+            )
             .await
             .unwrap(),
         (1, 1)
@@ -1230,4 +1302,208 @@ async fn sqlite_model_change_reembeds_and_duplicate_retries_keep_counts() {
         .await
         .unwrap();
     assert!(second_model.take_embedded().is_empty());
+}
+
+fn stored_question(path: &std::path::Path, id: Uuid) -> (Option<String>, Option<Vec<f32>>) {
+    let db = rusqlite::Connection::open(path).unwrap();
+    let (question, bytes): (Option<String>, Option<Vec<u8>>) = db
+        .query_row(
+            "SELECT embed_context,plain_vector FROM segments WHERE id=?1",
+            [id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let plain_vector = bytes.map(|bytes| {
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|chunk| f32::from_le_bytes(*chunk))
+            .collect()
+    });
+    (question, plain_vector)
+}
+
+#[tokio::test]
+async fn sqlite_replies_embed_their_question_and_dedupe_on_plain_text() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("reply-question.db");
+    let first_model = CountingEmbedder::new("memento/counting-test");
+    let store = Store::sqlite(path.clone(), first_model.clone())
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let original = assistant_chunk("original", 0, "identical matching text with enough words");
+    let repeated = assistant_chunk("repeated", 0, "identical matching text with enough words");
+    let questions = std::collections::HashMap::from([
+        (original.id, "Which cache do we use?".to_owned()),
+        (repeated.id, "What did we pick for caching?".to_owned()),
+    ]);
+    let original_search_text = format!("User asked: Which cache do we use?\n{}", original.text);
+    let repeated_search_text = format!(
+        "User asked: What did we pick for caching?\n{}",
+        repeated.text
+    );
+    let batch = [original.clone(), repeated.clone()];
+    let roles = assistant_roles(&batch);
+    let lineage = reuse_lineage();
+    for expected_embeds in [
+        vec![
+            original_search_text.clone(),
+            original.text.clone(),
+            repeated_search_text.clone(),
+            repeated.text.clone(),
+        ],
+        vec![repeated_search_text, repeated.text.clone()],
+    ] {
+        assert_eq!(
+            store
+                .ingest_segments(&batch, &questions, &roles, &lineage, 0.95, 0.8)
+                .await
+                .unwrap(),
+            (1, 1)
+        );
+        assert_eq!(first_model.take_embedded(), expected_embeds);
+    }
+    assert_eq!(
+        stored_vector(&path, original.id).0,
+        fake_vector(&original_search_text).await
+    );
+    assert_eq!(
+        stored_question(&path, original.id),
+        (
+            Some("Which cache do we use?".to_owned()),
+            Some(fake_vector(&original.text).await)
+        )
+    );
+    drop(store);
+    let second_model = CountingEmbedder::new("memento/counting-test-v2");
+    let store = Store::sqlite(path.clone(), second_model.clone())
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    assert_eq!(store.reembed_batch(64).await.unwrap(), 1);
+    assert_eq!(
+        second_model.take_embedded(),
+        vec![original_search_text.clone(), original.text.clone()]
+    );
+    assert_eq!(
+        stored_vector(&path, original.id),
+        (
+            fake_vector(&original_search_text).await,
+            "memento/counting-test-v2".to_owned()
+        )
+    );
+    assert_eq!(
+        stored_question(&path, original.id).1,
+        Some(fake_vector(&original.text).await)
+    );
+}
+
+#[tokio::test]
+async fn sqlite_latest_user_question_ignores_later_turns_and_other_sessions() {
+    let store = Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let user_turn = |source: &str, session: &str, text: &str, ts: &str| Segment {
+        kind: Kind::UserRequest,
+        session: session.into(),
+        ts: ts.parse().unwrap(),
+        ..assistant_chunk(source, 0, text)
+    };
+    let segments = [
+        user_turn("first", "s", "first question", "2026-11-18T10:00:00Z"),
+        user_turn("second", "s", "second question", "2026-11-18T10:05:00Z"),
+        user_turn(
+            "other",
+            "other",
+            "other session question",
+            "2026-11-18T10:03:00Z",
+        ),
+        user_turn("later", "s", "later question", "2026-11-18T10:10:00Z"),
+    ];
+    let roles = segments
+        .iter()
+        .map(|segment| {
+            (
+                segment.source_id.clone(),
+                memento_core::protocol::Role::User,
+            )
+        })
+        .collect();
+    store
+        .ingest_segments(
+            &segments,
+            &std::collections::HashMap::new(),
+            &roles,
+            &reuse_lineage(),
+            0.95,
+            0.8,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .latest_user_question("h", "s", "2026-11-18T10:06:00Z".parse().unwrap())
+            .await
+            .unwrap(),
+        Some("second question".to_owned())
+    );
+    assert_eq!(
+        store
+            .latest_user_question("h", "s", "2026-11-18T09:00:00Z".parse().unwrap())
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn schema_v4_upgrades_to_v5_with_backup_and_keeps_existing_rows() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("memento.db");
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let segment = assistant_chunk("kept", 0, "kept text survives the upgrade");
+    store
+        .upsert_segments(std::slice::from_ref(&segment))
+        .await
+        .unwrap();
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "ALTER TABLE segments DROP COLUMN embed_context;
+         ALTER TABLE segments DROP COLUMN plain_vector;
+         PRAGMA user_version=4;",
+    )
+    .unwrap();
+    drop(db);
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".v4-backup");
+    let backup_db = rusqlite::Connection::open(std::path::PathBuf::from(backup)).unwrap();
+    assert_eq!(
+        backup_db
+            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        4
+    );
+    drop(backup_db);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        5
+    );
+    assert_eq!(stored_question(&path, segment.id), (None, None));
+    assert_eq!(
+        stored_vector(&path, segment.id).0,
+        fake_vector(&segment.text).await
+    );
 }
