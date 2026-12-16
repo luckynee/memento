@@ -319,7 +319,7 @@ impl SqliteStore {
         self.run(move |connection| {
             connection
                 .query_row(
-                    "SELECT text FROM segments WHERE harness=?1 AND session=?2 AND source_role='user' AND (ts_seconds<?3 OR (ts_seconds=?3 AND ts_nanos<=?4)) ORDER BY ts_seconds DESC,ts_nanos DESC,chunk_index LIMIT 1",
+                    "SELECT text FROM segments WHERE harness=?1 AND session=?2 AND source_role='user' AND kind='user_request' AND (ts_seconds<?3 OR (ts_seconds=?3 AND ts_nanos<=?4)) ORDER BY ts_seconds DESC,ts_nanos DESC,source_id ASC,chunk_index ASC LIMIT 1",
                     params![values.0, values.1, before.timestamp(), before.timestamp_subsec_nanos()],
                     |row| row.get(0),
                 )

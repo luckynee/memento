@@ -1414,6 +1414,17 @@ async fn sqlite_latest_user_question_ignores_later_turns_and_other_sessions() {
     };
     let segments = [
         user_turn("first", "s", "first question", "2026-11-18T10:00:00Z"),
+        Segment {
+            kind: Kind::Decision,
+            source_id: "second#decision-0".into(),
+            text: "decision release.name: v2".into(),
+            ..user_turn(
+                "second#decision-0",
+                "s",
+                "decision release.name: v2",
+                "2026-11-18T10:05:00Z",
+            )
+        },
         user_turn("second", "s", "second question", "2026-11-18T10:05:00Z"),
         user_turn(
             "other",
