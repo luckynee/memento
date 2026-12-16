@@ -2594,7 +2594,7 @@ async fn replies_are_embedded_with_the_latest_user_question() {
     let result = tokio::spawn(async move {
         for body in [
             json!({"harness":"h","project":"p","session":"s","items":[
-                {"source_id":"ask-cache","ts":"2026-01-01T00:00:00Z","role":"user","text":"Which cache should the clinic app use for sessions?"},
+                {"source_id":"ask-cache","ts":"2026-01-01T00:00:00Z","role":"user","text":"<system-reminder>Large harness scaffolding that should not be embedded before the request.</system-reminder> Which cache should the clinic app use for sessions?"},
                 {"source_id":"reply-cache","ts":"2026-01-01T00:00:01Z","role":"assistant","text":"We will keep sessions in Redis with a thirty minute expiry window."}
             ]}),
             json!({"harness":"h","project":"p","session":"s","items":[

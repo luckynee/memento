@@ -43,7 +43,7 @@ pub(crate) async fn ingest(
             source_roles.insert(segment.source_id.clone(), role);
         }
     }
-    let questions = reply_questions(store, &request, &outcome.segments).await?;
+    let questions = reply_questions(store, policy, &request, &outcome.segments).await?;
     let (segments, duplicates) = store
         .ingest_segments(
             &outcome.segments,
@@ -71,13 +71,21 @@ const REPLY_QUESTION_CHARS: usize = 300;
 
 async fn reply_questions(
     store: &Store,
+    policy: &memento_core::segment::SegmentPolicy,
     request: &IngestRequest,
     segments: &[Segment],
 ) -> Result<HashMap<uuid::Uuid, String>, ServiceError> {
+    let asked_questions: Vec<Option<String>> = request
+        .items
+        .iter()
+        .map(|item| asked_question(item, policy))
+        .collect();
     let first_reply = request
         .items
         .iter()
-        .take_while(|item| !asks_question(item))
+        .zip(&asked_questions)
+        .take_while(|(_, asked)| asked.is_none())
+        .map(|(item, _)| item)
         .find(|item| item.role != Role::User);
     let mut question = match first_reply {
         Some(reply) => store
@@ -88,9 +96,9 @@ async fn reply_questions(
         None => None,
     };
     let mut questions_by_source = HashMap::new();
-    for item in &request.items {
-        if asks_question(item) {
-            question = Some(truncate_question(&item.text));
+    for (item, asked) in request.items.iter().zip(&asked_questions) {
+        if let Some(asked) = asked {
+            question = Some(asked.clone());
         } else if item.role != Role::User
             && let Some(question) = &question
         {
@@ -107,8 +115,15 @@ async fn reply_questions(
         .collect())
 }
 
-fn asks_question(item: &memento_core::protocol::IngestItem) -> bool {
-    item.role == Role::User && !item.injected && !item.text.trim().is_empty()
+fn asked_question(
+    item: &memento_core::protocol::IngestItem,
+    policy: &memento_core::segment::SegmentPolicy,
+) -> Option<String> {
+    if item.role != Role::User || item.injected {
+        return None;
+    }
+    let sanitized_text = memento_core::segment::strip_scaffolding(&item.text, policy);
+    (!sanitized_text.trim().is_empty()).then(|| truncate_question(&sanitized_text))
 }
 
 fn truncate_question(text: &str) -> String {
