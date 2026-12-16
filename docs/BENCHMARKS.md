@@ -556,3 +556,20 @@ This checks disambiguation when a line number is known. It does not test questio
 - Adopted defaults: `exact_match_bonus` 0.25 and `task_collapse_keep_older` 1. The identifier cap and widened detection stay available and off, because each lost on the held-out split. At the adopted defaults, Pilot-3 4.4k and 5k each gained two and lost one; the fresh newest-snapshot questions gained two and lost one.
 - Unit behaviour changes: a weaker hit matching one of two identifiers on a boundary no longer outranks a stronger substring-only hit (1.075 vs 1.15); in the golden query fixture, `file-edit` and `read-file` move from rank 4 to 6 for their identifier queries. The newest task snapshot now moves up to its session's best-ranked task position, directly followed by one older snapshot.
 - Caveats: the fresh set has 6 sessions and one author; v3 held-out has 76 questions; the 30k store's distractors are newer than its targets.
+
+## Edit-chain ordering
+
+- **Date and environment:** 2026-12-16; throwaway release `mementod` builds on scratch data directories and non-default ports; embedder `local/pilot123-v6b` (luckynee/my-embedder v6b, CLS pooling, staged Candle cache).
+- **Corpus:** one synthetic OpenCode session for a made-up point-of-sale project, replayed message by message through the OpenCode adapter's ingest client at three sizes (974, about 4,600 and about 24,800 stored segments). It contains 12 facts that change during the session. Generated data; kept outside the repository with the scripts.
+- **Questions:** 52 answerable questions, each asked once in a user's words and once as an agent query (104), scored as found in the top 8 and ranked first; "old value first" counts the changed facts whose old value ranked above the new one. A further 494 rewrites per size test styles (keyword, paraphrase, vague, typo and others).
+- **Change:** turns whose written text a later edit replaced move after the other hits within the top 8. Measured by applying the rule to recorded results at every size; a build of this change replayed at 974 segments reproduced those numbers exactly, including every style score.
+- **Results (found in 8 / ranked first, all 104 questions; old value first):**
+
+| Segments | Before | With edit-chain ordering |
+|---|---|---|
+| 974 | 97.1 / 61.5; 5/12 | 97.1 / 63.5; 1/12 |
+| ~4,600 | 95.2 / 59.6; 5/12 | 95.2 / 61.5; 1/12 |
+| ~24,800 | 94.2 / 60.6; 5/12 | 94.2 / 63.5; 1/12 |
+
+- **Styles at ~24,800 (ranked first):** typo 54 to 60, keyword 86 to 85; found in 8 unchanged for every style.
+- **Caveats:** one synthetic session, one embedder, 12 changed facts, all edited with exact `oldString` matches. Changes made by shell commands, patches or edits to truncated text are not detected. The remaining case is a fact changed without editing the text an earlier turn wrote.
