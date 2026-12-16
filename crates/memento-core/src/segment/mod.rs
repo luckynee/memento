@@ -15,7 +15,7 @@ mod tool_render;
 pub use decision_lines::DECISION_SOURCE_MARKER;
 pub use policy::SegmentPolicy;
 pub use scaffold::strip_default_scaffolding;
-pub(crate) use scaffold::strip_scaffolding;
+pub use scaffold::strip_scaffolding;
 pub(crate) use tool_render::command_exit_header;
 use tool_render::{RenderedItem, render_item};
 #[cfg(test)]

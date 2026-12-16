@@ -301,37 +301,65 @@ impl SqliteStore {
         let limit_index = values.len();
         let rows = self.run(move |connection| {
             let mut statement = connection.prepare(&format!(
-                "SELECT id,text FROM segments WHERE {condition} ORDER BY ts_seconds DESC,ts_nanos DESC,id LIMIT ?{limit_index}",
+                "SELECT id,text,embed_context FROM segments WHERE {condition} ORDER BY ts_seconds DESC,ts_nanos DESC,id LIMIT ?{limit_index}",
             ))?;
             let rows = statement
-                .query_map(params_from_iter(values), |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+                .query_map(params_from_iter(values), |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         }).await?;
         if rows.is_empty() {
             return Ok(0);
         }
-        let vectors = self
+        let plain_rows = rows
+            .iter()
+            .filter(|(_, _, question)| question.is_some())
+            .count();
+        let texts = rows
+            .iter()
+            .map(|(_, text, question)| match question {
+                Some(question) => question_embedding_text(question, text),
+                None => text.clone(),
+            })
+            .chain(
+                rows.iter()
+                    .filter(|(_, _, question)| question.is_some())
+                    .map(|(_, text, _)| text.clone()),
+            )
+            .collect::<Vec<_>>();
+        let mut vectors = self
             .embedder
-            .embed_documents(rows.iter().map(|(_, text)| text.clone()).collect())
+            .embed_documents(texts)
             .await
             .context("embedding pending SQLite segments")?;
         ensure!(
-            vectors.len() == rows.len(),
+            vectors.len() == rows.len() + plain_rows,
             "embedder returned incorrect vector count"
         );
+        let mut plain_vectors = vectors.split_off(rows.len()).into_iter();
+        let rows = rows
+            .into_iter()
+            .zip(vectors)
+            .map(|((id, text, question), vector)| {
+                let plain_vector = question.is_some().then(|| plain_vectors.next()).flatten();
+                (id, text, question, vector, plain_vector)
+            })
+            .collect::<Vec<_>>();
         self.run(move |connection| {
             let transaction = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let data_version: i64 = transaction.pragma_query_value(None, "data_version", |row| row.get(0))?;
             let mut changed = Vec::new();
-            for ((id, text), vector) in rows.iter().zip(vectors) {
+            for (id, text, question, vector, plain_vector) in rows {
                 ensure!(vector.len() == dimensions, "embedder returned incorrect vector dimensions");
-                let bytes: Vec<u8> = vector.iter().flat_map(|value| value.to_le_bytes()).collect();
+                ensure!(
+                    plain_vector.as_ref().is_none_or(|plain| plain.len() == dimensions),
+                    "embedder returned incorrect vector dimensions"
+                );
                 if transaction.execute(
-                    "UPDATE segments SET vector=?1,vector_model=?2 WHERE id=?3 AND text=?4 AND (vector_model!=?2 OR length(vector)!=?5)",
-                    params![bytes, model_id, id, text, blob_bytes],
+                    "UPDATE segments SET vector=?1,vector_model=?2,plain_vector=?6 WHERE id=?3 AND text=?4 AND embed_context IS ?7 AND (vector_model!=?2 OR length(vector)!=?5)",
+                    params![vector_bytes(&vector), model_id, id, text, blob_bytes, plain_vector.as_deref().map(vector_bytes), question],
                 )? > 0 {
-                    changed.push((Uuid::parse_str(id)?, vector));
+                    changed.push((Uuid::parse_str(&id)?, vector));
                 }
             }
             transaction.commit().context("committing SQLite re-embedding")?;
@@ -531,24 +559,41 @@ pub(super) struct StoredSegment {
     pub(super) vector_model: String,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct QuestionEmbedding<'a> {
+    pub(super) question: &'a str,
+    pub(super) plain_vector: &'a [f32],
+}
+
+pub(super) fn question_embedding_text(question: &str, text: &str) -> String {
+    format!("User asked: {question}\n{text}")
+}
+
+pub(super) fn vector_bytes(vector: &[f32]) -> Vec<u8> {
+    vector
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect()
+}
+
 pub(super) fn write_segment(
     connection: &Connection,
     segment: &Segment,
     vector: &[f32],
+    question: Option<QuestionEmbedding<'_>>,
     role: Option<&str>,
     model_id: &str,
 ) -> Result<()> {
-    let vector: Vec<u8> = vector
-        .iter()
-        .flat_map(|value| value.to_le_bytes())
-        .collect();
+    let vector = vector_bytes(vector);
+    let embed_context = question.map(|question| question.question);
+    let plain_vector = question.map(|question| vector_bytes(question.plain_vector));
     let paths = serde_json::to_string(&segment.paths)?;
     let provenance = role.map(|_| segment.tool.as_deref().unwrap_or_default());
     connection.execute(
-        "INSERT INTO segments(id,harness,project,session,kind,text,source_id,chunk_index,ts,ts_seconds,ts_nanos,tool,path,paths,source_role,provenance,vector,vector_model,recalled,key)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)
-        ON CONFLICT(id) DO UPDATE SET harness=excluded.harness,project=excluded.project,session=excluded.session,kind=excluded.kind,text=excluded.text,source_id=excluded.source_id,chunk_index=excluded.chunk_index,ts=excluded.ts,ts_seconds=excluded.ts_seconds,ts_nanos=excluded.ts_nanos,tool=excluded.tool,path=excluded.path,paths=excluded.paths,source_role=excluded.source_role,provenance=excluded.provenance,vector=excluded.vector,vector_model=excluded.vector_model,recalled=MAX(segments.recalled,excluded.recalled),key=excluded.key",
-        params![segment.id.to_string(), segment.harness, segment.project, segment.session, kind_name(&segment.kind)?, segment.text, segment.source_id, segment.chunk_index, segment.ts.to_rfc3339(), segment.ts.timestamp(), segment.ts.timestamp_subsec_nanos(), segment.tool, segment.path, paths, role, provenance, vector, model_id, segment.recalled, segment.key],
+        "INSERT INTO segments(id,harness,project,session,kind,text,source_id,chunk_index,ts,ts_seconds,ts_nanos,tool,path,paths,source_role,provenance,vector,vector_model,recalled,key,embed_context,plain_vector)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)
+        ON CONFLICT(id) DO UPDATE SET harness=excluded.harness,project=excluded.project,session=excluded.session,kind=excluded.kind,text=excluded.text,source_id=excluded.source_id,chunk_index=excluded.chunk_index,ts=excluded.ts,ts_seconds=excluded.ts_seconds,ts_nanos=excluded.ts_nanos,tool=excluded.tool,path=excluded.path,paths=excluded.paths,source_role=excluded.source_role,provenance=excluded.provenance,vector=excluded.vector,vector_model=excluded.vector_model,recalled=MAX(segments.recalled,excluded.recalled),key=excluded.key,embed_context=excluded.embed_context,plain_vector=excluded.plain_vector",
+        params![segment.id.to_string(), segment.harness, segment.project, segment.session, kind_name(&segment.kind)?, segment.text, segment.source_id, segment.chunk_index, segment.ts.to_rfc3339(), segment.ts.timestamp(), segment.ts.timestamp_subsec_nanos(), segment.tool, segment.path, paths, role, provenance, vector, model_id, segment.recalled, segment.key, embed_context, plain_vector],
     ).context("upserting SQLite segment")?;
     Ok(())
 }

@@ -41,7 +41,7 @@ fn scaffold_tag(text: &str, start: usize) -> Option<ScaffoldTag<'_>> {
     None
 }
 
-pub(crate) fn strip_scaffolding(text: &str, policy: &SegmentPolicy) -> String {
+pub fn strip_scaffolding(text: &str, policy: &SegmentPolicy) -> String {
     let mut output = String::new();
     let mut position = 0;
     let mut tags = Vec::new();

@@ -2561,9 +2561,9 @@ async fn stored_lineage_cycle_on_read_is_an_internal_error() {
 }
 
 #[tokio::test]
-async fn a_later_edit_of_written_text_defers_the_earlier_turn() {
+async fn replies_are_embedded_with_the_latest_user_question() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("edits.db");
+    let path = directory.path().join("questions.db");
     let sqlite = Arc::new(
         Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
             .await
@@ -2594,6 +2594,85 @@ async fn a_later_edit_of_written_text_defers_the_earlier_turn() {
     let result = tokio::spawn(async move {
         for body in [
             json!({"harness":"h","project":"p","session":"s","items":[
+                {"source_id":"ask-cache","ts":"2026-01-01T00:00:00Z","role":"user","text":"<system-reminder>Large harness scaffolding that should not be embedded before the request.</system-reminder> Which cache should the clinic app use for sessions?"},
+                {"source_id":"reply-cache","ts":"2026-01-01T00:00:01Z","role":"assistant","text":"We will keep sessions in Redis with a thirty minute expiry window."}
+            ]}),
+            json!({"harness":"h","project":"p","session":"s","items":[
+                {"source_id":"injected","ts":"2026-01-01T00:00:02Z","role":"user","injected":true,"text":"Memory notes injected by the adapter for this turn."},
+                {"source_id":"reply-follow-up","ts":"2026-01-01T00:00:03Z","role":"assistant","text":"The Redis connection pool now allows sixteen clients per worker."}
+            ]}),
+        ] {
+            assert_eq!(
+                request(&address, "POST", "/v1/ingest", None, &body.to_string())
+                    .await
+                    .0,
+                200
+            );
+        }
+    })
+    .await;
+    server.abort();
+    result.unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let mut statement = db
+        .prepare("SELECT source_id,embed_context,plain_vector IS NOT NULL FROM segments ORDER BY source_id")
+        .unwrap();
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    drop(statement);
+    let question = "Which cache should the clinic app use for sessions?".to_owned();
+    assert_eq!(
+        rows,
+        vec![
+            ("ask-cache".to_owned(), None, false),
+            ("reply-cache".to_owned(), Some(question.clone()), true),
+            ("reply-follow-up".to_owned(), Some(question), true),
+        ]
+    );
+    drop(db);
+}
+
+#[tokio::test]
+async fn a_later_edit_of_written_text_defers_the_earlier_turn() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("edits.db");
+    let store = Arc::new(
+        Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    let (address, server) = start_http_server(
+        Config {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            sqlite_path: path.clone(),
+            token: None,
+            cache_dir: None,
+            duplicate_cosine_threshold: 0.95,
+            duplicate_jaccard_threshold: 0.8,
+            possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
+            stale_secs: 0,
+            stale_sweep_secs: 3600,
+            idle_exit_secs: 0,
+            lock_path: None,
+        },
+        Arc::clone(&store),
+    )
+    .await;
+    let search_address = address.clone();
+    let ingest_address = address.clone();
+    let result = tokio::spawn(async move {
+        for body in [
+            json!({"harness":"h","project":"p","session":"s","items":[
                 {"source_id":"ask-thirty","ts":"2026-01-01T00:00:00Z","role":"user","text":"Raise the session timeout to thirty minutes."},
                 {"source_id":"edit-thirty","ts":"2026-01-01T00:00:01Z","role":"tool","tool":{"name":"edit","input":{"filePath":"config.go","oldString":"sessionTimeout = 15","newString":"sessionTimeout = 30"},"output":"","ok":true}},
                 {"source_id":"reply-thirty","ts":"2026-01-01T00:00:02Z","role":"assistant","text":"The session timeout is now thirty minutes in config.go."}
@@ -2605,7 +2684,13 @@ async fn a_later_edit_of_written_text_defers_the_earlier_turn() {
             ]}),
         ] {
             assert_eq!(
-                request(&address, "POST", "/v1/ingest", None, &body.to_string())
+                request(
+                    &ingest_address,
+                    "POST",
+                    "/v1/ingest",
+                    None,
+                    &body.to_string(),
+                )
                     .await
                     .0,
                 200
@@ -2616,7 +2701,7 @@ async fn a_later_edit_of_written_text_defers_the_earlier_turn() {
             "query":"session timeout minutes config.go","scope":"project","k":8
         });
         let (status, body) =
-            request(&address, "POST", "/v1/search", None, &search.to_string()).await;
+            request(&search_address, "POST", "/v1/search", None, &search.to_string()).await;
         assert_eq!(status, 200);
         body["hits"]
             .as_array()
@@ -2659,4 +2744,6 @@ async fn a_later_edit_of_written_text_defers_the_earlier_turn() {
         superseded,
         vec!["ask-thirty", "edit-thirty", "reply-thirty"]
     );
+    drop(statement);
+    drop(db);
 }
