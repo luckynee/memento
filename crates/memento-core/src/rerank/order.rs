@@ -193,11 +193,13 @@ pub(super) fn arrange_keyed<T: Copy>(
             }
         }
     }
+    let promoted = promoted_copy_slots(&ordered, latest, currents);
     let mut placed: HashSet<(String, String)> = HashSet::new();
     let mut arranged = Vec::with_capacity(ordered.len());
     let mut tail = Vec::new();
     for (index, (score, segment)) in ordered.iter().enumerate() {
-        let Some(group) = group_of(segment, latest) else {
+        let Some(group) = group_of(segment, latest).or_else(|| promoted.get(&index).cloned())
+        else {
             arranged.push((*score, segment.clone()));
             continue;
         };
@@ -232,12 +234,83 @@ pub(super) fn arrange_keyed<T: Copy>(
                 arranged.push((*superseded_score, superseded.clone()));
             }
         }
+        if segment.key.is_none() {
+            arranged.push((*score, segment.clone()));
+        }
         if is_superseded(segment, latest) && newest_superseded != Some(index) {
             tail.push((*score, segment.clone()));
         }
     }
     arranged.extend(tail);
     arranged
+}
+
+fn promoted_copy_slots(
+    ordered: &[(impl Copy, Segment)],
+    latest: &LatestKeys,
+    currents: &HashMap<(String, String), Segment>,
+) -> HashMap<usize, (String, String)> {
+    let mut promotions = HashMap::new();
+    for (copy_index, (_, copy)) in ordered.iter().enumerate() {
+        if copy.key.is_some()
+            || !matches!(
+                copy.kind,
+                Kind::UserRequest | Kind::AssistantNote | Kind::Decision | Kind::Constraint
+            )
+            || copy.tool.is_some()
+            || copy.recalled
+            || copy.text.split_whitespace().nth(2).is_none()
+        {
+            continue;
+        }
+        let text = copy.text.trim();
+        let mut matched_group = None;
+        let mut ambiguous = false;
+        for (_, candidate) in ordered {
+            if candidate.key.is_none()
+                || candidate.tool.is_some()
+                || candidate.recalled
+                || candidate.project != copy.project
+                || candidate.harness != copy.harness
+                || candidate.session != copy.session
+                || candidate.text.trim() != text
+                || copy.ts > candidate.ts
+                || !is_superseded(candidate, latest)
+            {
+                continue;
+            }
+            let Some(group) = group_of(candidate, latest) else {
+                continue;
+            };
+            let Some(current) = latest.get(&group) else {
+                continue;
+            };
+            if candidate.ts >= current.ts
+                || matched_group.as_ref().is_some_and(|found| found != &group)
+            {
+                ambiguous = true;
+                break;
+            }
+            matched_group = Some(group);
+        }
+        if ambiguous {
+            continue;
+        }
+        if let Some(group) = matched_group {
+            let has_current_copy = ordered.iter().any(|(_, candidate)| {
+                candidate.key.is_some()
+                    && candidate.project == copy.project
+                    && !is_superseded(candidate, latest)
+                    && candidate.text.trim() == text
+            }) || currents
+                .values()
+                .any(|current| current.project == copy.project && current.text.trim() == text);
+            if !has_current_copy {
+                promotions.insert(copy_index, group);
+            }
+        }
+    }
+    promotions
 }
 
 pub(super) fn arrange_tasks<T: Copy>(ordered: Vec<(T, Segment)>) -> Vec<(T, Segment)> {
@@ -331,4 +404,167 @@ fn newest_snapshot<T>(ordered: &[(T, Segment)], first: usize, snapshots: &[usize
             newest
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{DateTime, Duration, Utc};
+    use uuid::Uuid;
+
+    fn segment(id: u128, key: Option<&str>, text: &str, kind: Kind, hours: i64) -> Segment {
+        Segment {
+            id: Uuid::from_u128(id),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind,
+            text: text.into(),
+            source_id: id.to_string(),
+            chunk_index: 0,
+            ts: "2026-01-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap() + Duration::hours(hours),
+            tool: None,
+            recalled: false,
+            key: key.map(str::to_owned),
+            path: None,
+            paths: Vec::new(),
+        }
+    }
+
+    fn fixture() -> (Segment, Segment, Segment, LatestKeys) {
+        let old = segment(
+            1,
+            Some("decision"),
+            "Use the stable blue release",
+            Kind::Decision,
+            1,
+        );
+        let current = segment(
+            2,
+            Some("decision"),
+            "Use the stable green release",
+            Kind::Decision,
+            3,
+        );
+        let copy = segment(
+            3,
+            None,
+            "  Use the stable blue release  ",
+            Kind::UserRequest,
+            0,
+        );
+        let mut latest = LatestKeys::new();
+        latest.insert(
+            ("p".into(), "decision".into()),
+            crate::key::KeyLatest::from_segment(&current),
+        );
+        (old, current, copy, latest)
+    }
+
+    #[test]
+    fn matching_copy_promotes_current_and_newest_version_but_keeps_copy() {
+        let (old, current, copy, latest) = fixture();
+        let ordered = vec![(9, copy.clone()), (1, old.clone()), (0, current.clone())];
+        let arranged = arrange_keyed(ordered, &latest, &HashMap::new());
+        assert_eq!(
+            arranged
+                .iter()
+                .map(|(_, segment)| segment.id)
+                .collect::<Vec<_>>(),
+            [current.id, old.id, copy.id]
+        );
+        assert_eq!(arranged[0].0, 0);
+        assert_eq!(arranged[1].0, 1);
+    }
+
+    #[test]
+    fn promotion_works_with_current_outside_candidate_pool_and_first_hit() {
+        let (old, current, copy, latest) = fixture();
+        let arranged = arrange_keyed(
+            vec![(9, copy.clone()), (1, old.clone())],
+            &latest,
+            &HashMap::from([(("p".into(), "decision".into()), current.clone())]),
+        );
+        assert_eq!(arranged[0].1.key.as_deref(), Some("decision"));
+        assert_eq!(arranged[0].1.ts, current.ts);
+        assert_eq!(arranged[0].0, 9);
+        assert_eq!(arranged[1].1.id, old.id);
+        assert_eq!(arranged[2].1.id, copy.id);
+    }
+
+    #[test]
+    fn promotion_rejects_ambiguous_keys_and_later_raw_reassertions() {
+        let (old, current, copy, latest) = fixture();
+        let other_key = segment(4, Some("other"), old.text.as_str(), Kind::Decision, 1);
+        let mut ambiguous_latest = latest.clone();
+        ambiguous_latest.insert(
+            ("p".into(), "other".into()),
+            crate::key::KeyLatest::from_segment(&segment(
+                5,
+                Some("other"),
+                "another current note here",
+                Kind::Decision,
+                4,
+            )),
+        );
+        let ambiguous = arrange_keyed(
+            vec![
+                (9, copy.clone()),
+                (1, old.clone()),
+                (2, other_key),
+                (0, current.clone()),
+            ],
+            &ambiguous_latest,
+            &HashMap::new(),
+        );
+        assert_eq!(ambiguous[0].1.id, copy.id);
+
+        let later_copy = segment(
+            6,
+            None,
+            "Use the stable blue release",
+            Kind::AssistantNote,
+            2,
+        );
+        let protected = arrange_keyed(
+            vec![(9, later_copy.clone()), (1, old.clone())],
+            &latest,
+            &HashMap::from([(("p".into(), "decision".into()), current.clone())]),
+        );
+        assert_eq!(protected[0].1.id, later_copy.id);
+        assert_eq!(protected[1].1.id, current.id);
+        assert_eq!(protected[2].1.id, old.id);
+    }
+
+    #[test]
+    fn promotion_rejects_matching_current_copy_and_tool_or_recalled_candidates() {
+        let (old, current, copy, latest) = fixture();
+        let mut matching_current =
+            segment(7, Some("decision"), copy.text.trim(), Kind::Decision, 3);
+        matching_current.source_id = current.source_id.clone();
+        let current_copy = arrange_keyed(
+            vec![(9, copy.clone()), (1, old.clone()), (0, matching_current)],
+            &latest,
+            &HashMap::new(),
+        );
+        assert_eq!(current_copy[0].1.id, copy.id);
+
+        let mut tool_copy = copy.clone();
+        tool_copy.tool = Some("shell".into());
+        let no_tool_promotion = arrange_keyed(
+            vec![(9, tool_copy.clone()), (1, old.clone())],
+            &latest,
+            &HashMap::from([(("p".into(), "decision".into()), current.clone())]),
+        );
+        assert_eq!(no_tool_promotion[0].1.id, tool_copy.id);
+
+        let mut recalled_old = old;
+        recalled_old.recalled = true;
+        let no_recalled_match = arrange_keyed(
+            vec![(9, copy.clone()), (1, recalled_old)],
+            &latest,
+            &HashMap::from([(("p".into(), "decision".into()), current)]),
+        );
+        assert_eq!(no_recalled_match[0].1.id, copy.id);
+    }
 }
