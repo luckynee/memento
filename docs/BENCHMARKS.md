@@ -587,6 +587,55 @@ I checked the same substitution on the fictional clinic facts in `luckynee/my-em
 
 This is a small, paired diagnostic with 88 segments and multiple questions per fact, not an independent estimate at large store sizes. The clinic requests often contain useful words missing from their replies. These results do not support removing reply context across the board; a comparison on a mixed held-out corpus is still needed.
 
+### Paired reply context and version ordering
+
+For [#22](https://github.com/luckynee/memento/issues/22) and [#25](https://github.com/luckynee/memento/issues/25), the question is whether changing the reply vector helps both kinds of answers: those that stand alone and those whose subject appears only in the preceding prompt. The second question is whether prioritizing the latest value makes earlier values or related facts harder to find.
+
+The comparison uses two separate fictional projects, museum ticketing for development and ocean sensors for a held-out check. Each has 16 changed facts and 16 related but unchanged controls. Each changed fact has two current questions (direct and vague) and one historical question. Only the exact answer source counts. A miss in the top eight is not a win over the other version just because that version is also absent.
+
+The six arms cross three vector choices (shipped question context, plain reply, or plain only for replies of at least 60 characters) with two labeling choices (no keys or a correct shared key on each old/new pair). The key comparison assumes perfect labels. It tests the ordering of known versions, not the ability to infer which chat messages supersede each other.
+
+Decision rule set before scoring: compare each vector alternative with the contextual baseline under the same labeling. To merit a default change, require at least two more current questions answered first or in eight in each project with both V6b and Arctic, with no net loss on either metric for current, historical or control questions or for context-dependent current questions. Check keyed ordering separately for current wins, historical costs and displaced controls. These are small paired diagnostics, not independent trials or estimates of accuracy in a large store.
+
+**Setup, 2026-12-17.** Release `mementod` from `8cc00ed987fe`, CPU, default query prefix, absolute model directories for V6b (`local/e36e0bc53b8a…`) and Snowflake Arctic Embed S (`local/6fa5d288eec9…`). See [reproduction steps](../CONTRIBUTING.md#reply-and-changed-fact-benchmark). Each project has 96 segments in a fresh session: original pairs, revised pairs three days later, controls a day after that. Each arm starts from a separate copy of the same ingest. Vector substitution changes only dense search; keys change only version handling. No additional note texts or keywords are inserted. Repeating development on each model reproduced every top-eight source ID in order.
+
+Counts per project: current = first / in eight across 32 direct and vague questions; history = first / in two / in eight across 16 historical questions. Each of the 16 controls ranked first in every arm.
+
+| Model | Vectors | Keys | Dev current | Dev history | Holdout current | Holdout history |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| V6b | Context | No | 17 / 31 | 5 / 10 / 15 | 12 / 30 | 3 / 6 / 16 |
+| V6b | Plain | No | 9 / 24 | 4 / 7 / 9 | 10 / 15 | 1 / 2 / 8 |
+| V6b | Selective | No | 18 / 31 | 5 / 9 / 15 | 13 / 30 | 3 / 5 / 16 |
+| V6b | Context | Yes | 31 / 32 | 0 / 16 / 16 | 27 / 30 | 0 / 16 / 16 |
+| V6b | Plain | Yes | 13 / 24 | 0 / 7 / 12 | 13 / 15 | 0 / 3 / 8 |
+| V6b | Selective | Yes | 29 / 32 | 0 / 15 / 16 | 25 / 30 | 0 / 12 / 16 |
+| Arctic | Context | No | 14 / 31 | 5 / 8 / 15 | 11 / 27 | 2 / 4 / 15 |
+| Arctic | Plain | No | 7 / 27 | 3 / 5 / 10 | 6 / 20 | 0 / 3 / 8 |
+| Arctic | Selective | No | 11 / 31 | 5 / 8 / 16 | 9 / 27 | 2 / 5 / 15 |
+| Arctic | Context | Yes | 28 / 32 | 0 / 16 / 16 | 27 / 30 | 0 / 13 / 16 |
+| Arctic | Plain | Yes | 12 / 27 | 0 / 7 / 12 | 13 / 20 | 0 / 4 / 8 |
+| Arctic | Selective | Yes | 24 / 32 | 0 / 14 / 16 | 25 / 29 | 0 / 11 / 16 |
+
+**#22: neither alternative cleared the bar.** With V6b and no keys on holdout, plain vectors improved first-place results on self-contained answers from 7 to 10 of 16, but dropped context-dependent answers found in eight from 15 to 0 of 16. The apparent reduction in old values outranking new ones (18 to 4 of 32) hid an increase in questions retrieving neither version (1 to 17). The length rule gained one first-place current hit with V6b but lost two with Arctic and no keys. Keep context by default. This does not establish the best policy for tools, long transcripts or prompts with unrelated material.
+
+**#25: stable keys helped current answers, not historical top-1.** With context and perfect keys, both models put the current answer first on 16/16 direct and 11/16 vague holdout questions. Both still missed two vague targets in eight. The old value never preceded the current one on current questions, but the historical target never ranked first either. It remained in eight on every historical question. This arm has only two versions per fact and no competing raw copy of the answer. The next check isolates that limitation.
+
+#### When both chat and keyed notes are present
+
+Separate diagnostic on `8cc00ed987fe` with V6b and default query prefix. Take the 48 changed non-task `test` cases in `luckynee/my-embedder` `feedback/dedup_cases.json` at `d0baefc92b26`. In one new project/session per arm, ingest all originals as user messages starting at 06:00 UTC on December 1, 2026, one per minute, then all candidates three days later. In the note arms, immediately follow each message one second later with an assistant decision keyed `fact.<case id>`, either verbatim or with `Decision: ` prepended. Use `opencode` harness, project and session `raw`, source `<id>-original` or `<id>-candidate`, suffix `-note` for notes. Run each case's current and historical questions through project search at k=8. Here either the correct user source or its matching note counts, unlike the single-source reply comparison.
+
+| Method | Current first / in 8 | Old value above current on current questions | Historical first / in 2 / in 8 |
+| --- | ---: | ---: | ---: |
+| Raw chat only | 44 / 48 | 3 | 3 / 48 / 48 |
+| Raw plus verbatim keyed notes | 47 / 48 | 0 | 0 / 26 / 48 |
+| Raw plus prefixed keyed notes | 45 / 48 | 2 | 2 / 36 / 48 |
+
+The historical answer remained accessible in eight but almost never came first. With verbatim notes it moved to third on 22 questions. The current-first contract (`historical_query_puts_current_first_then_old`) orders a keyed group, not the entire result list. Even a prefix breaks exact-copy matching, although it also changes lexical and dense scores. These pairs mostly differ in one localized span, not in their overall wording. This is a sensitivity check on a previously used set, not evidence that similarity alone can safely infer supersession.
+
+As a diagnostic, removing unkeyed hits from each returned eight when a keyed hit in the same session had identical trimmed text moved all 22 third-place historical answers to second. But in a separate three-message check (`dashboard.port` 5173, then 4410, then the user repeated the original 5173 instruction a day later without a key), it removed the user's latest instruction.
+
+A safer simulation **deferred rather than deleted** raw copies. Within the returned eight, stably move an unkeyed hit to the end only if its trimmed text matches exactly one distinct key among same-harness, same-session notes at or after the hit's timestamp. The same 22 historical answers moved from third to second, all current ranks were unchanged, and the later reassertion kept its position. Neither simulation helped the prefixed arm. This is a candidate for further testing, not a production filter: the sets have only two keyed versions per fact, and the simulation does not measure candidate selection or the effect of applying the rule before truncation.
+
 ### Warm duplicate checks on repeated flushes
 
 2026-12-17, [issue #26](https://github.com/luckynee/memento/issues/26). Compared the pre-change release binary with a local release build using the shared dense cache and top-three selection. Each run started a fresh isolated daemon on its own copy of the 88-segment clinic database above, with the same V6b weights. To stress duplicate checking, the fixture added 10,000 copies of the first reply with distinct segment and source IDs, retaining the original vectors and metadata. The client resubmitted the final user/reply pair with unchanged IDs 22 times, discarded two warmups and timed each remaining `/v1/ingest` round trip. Both builds returned two stored segments and no duplicates on the final flush.
