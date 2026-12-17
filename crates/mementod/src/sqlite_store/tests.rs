@@ -127,6 +127,7 @@
                     assert_eq!(cached.source_role, loaded.source_role);
                     assert_eq!(cached.provenance, loaded.provenance);
                     assert_eq!(cached.vector_model, loaded.vector_model);
+                    assert_eq!(cached.plain_vector, loaded.plain_vector);
                 }
                 Ok(())
             })
@@ -296,6 +297,115 @@
         let segments = store.scroll_segments(&ScopeFilter::default()).await.unwrap();
         assert!(!segments.iter().any(|segment| segment.id == duplicate.id));
         assert_eq!(segments.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn ingest_reuses_warm_cache_and_refreshes_after_external_writer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ingest-cache-reuse.db");
+        let store = SqliteStore::open(path.clone(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let original = prose_segment(
+            "cache-original",
+            Kind::AssistantNote,
+            "The nightly ingest stores the current project decision for later retrieval.",
+            "2026-01-01T00:00:00Z",
+        );
+        let repeated = prose_segment(
+            "cache-repeated",
+            Kind::AssistantNote,
+            &original.text,
+            "2026-01-02T00:00:00Z",
+        );
+        let roles = HashMap::from([
+            (original.source_id.clone(), Role::Assistant),
+            (repeated.source_id.clone(), Role::Assistant),
+        ]);
+        let questions = HashMap::from([
+            (original.id, "What is the ingest decision?".to_owned()),
+            (repeated.id, "What is the ingest decision?".to_owned()),
+        ]);
+        let lineage = [Ancestor {
+            key: SessionKey {
+                harness: "h".into(),
+                session: "s".into(),
+            },
+            cutoff: None,
+        }];
+        assert_eq!(
+            store
+                .ingest_segments(
+                    std::slice::from_ref(&original),
+                    &questions,
+                    &roles,
+                    &lineage,
+                    0.95,
+                    0.8,
+                )
+                .await
+                .unwrap(),
+            (1, 0)
+        );
+        assert_dense_cache_matches_reload(&store).await;
+        assert_eq!(
+            store
+                .ingest_segments(
+                    std::slice::from_ref(&repeated),
+                    &questions,
+                    &roles,
+                    &lineage,
+                    0.95,
+                    0.8,
+                )
+                .await
+                .unwrap(),
+            (0, 1)
+        );
+        assert_dense_cache_matches_reload(&store).await;
+        store
+            .run(|connection| {
+                connection.execute(
+                    "UPDATE segments SET vector_model='legacy', plain_vector=zeroblob(length(plain_vector)) WHERE embed_context IS NOT NULL",
+                    [],
+                )?;
+                connection.invalidate_dense_cache();
+                connection.ensure_dense_cache()
+            })
+            .await
+            .unwrap();
+        assert_eq!(store.reembed_batch(1).await.unwrap(), 1);
+        assert_dense_cache_matches_reload(&store).await;
+        Connection::open(&path)
+            .unwrap()
+            .execute(
+                "UPDATE segments SET source_role='user' WHERE id=?1",
+                [original.id.to_string()],
+            )
+            .unwrap();
+        let external_repeat = prose_segment(
+            "cache-external-repeat",
+            Kind::AssistantNote,
+            &original.text,
+            "2026-01-03T00:00:00Z",
+        );
+        let external_roles = HashMap::from([(external_repeat.source_id.clone(), Role::Assistant)]);
+        assert_eq!(
+            store
+                .ingest_segments(
+                    std::slice::from_ref(&external_repeat),
+                    &questions,
+                    &external_roles,
+                    &lineage,
+                    0.95,
+                    0.8,
+                )
+                .await
+                .unwrap(),
+            (1, 0)
+        );
+        assert_dense_cache_matches_reload(&store).await;
     }
 
     const LONG_NOTE_PREFIX: &str = "The nightly ingest job reads every exported session transcript, \
@@ -560,6 +670,7 @@
                     source_role: None,
                     provenance: None,
                     vector_model: FakeEmbedder.model_id().to_owned(),
+                    plain_vector: None,
                 });
                 assert_eq!(connection.cache_generation, generation + 2);
                 connection.remove_dense_cache(segment.id);
@@ -657,6 +768,7 @@
                     source_role: None,
                     provenance: None,
                     vector_model: FakeEmbedder.model_id().to_owned(),
+                    plain_vector: None,
                 });
                 Ok(())
             })

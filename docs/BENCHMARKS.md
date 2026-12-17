@@ -587,6 +587,12 @@ I checked the same substitution on the fictional clinic facts in `luckynee/my-em
 
 This is a small, paired diagnostic with 88 segments and multiple questions per fact, not an independent estimate at large store sizes. The clinic requests often contain useful words missing from their replies. These results do not support removing reply context across the board; a comparison on a mixed held-out corpus is still needed.
 
+### Warm duplicate checks on repeated flushes
+
+2026-12-17, [issue #26](https://github.com/luckynee/memento/issues/26). Compared the pre-change release binary with a local release build using the shared dense cache and top-three selection. Each run started a fresh isolated daemon on its own copy of the 88-segment clinic database above, with the same V6b weights. To stress duplicate checking, the fixture added 10,000 copies of the first reply with distinct segment and source IDs, retaining the original vectors and metadata. The client resubmitted the final user/reply pair with unchanged IDs 22 times, discarded two warmups and timed each remaining `/v1/ingest` round trip. Both builds returned two stored segments and no duplicates on the final flush.
+
+Three alternating before/after pairs gave median flush times of **68.4 / 23.7 ms**, **68.1 / 22.3 ms** and **64.3 / 23.0 ms**. This measures warm vector reuse on an artificial, tie-heavy store, with other work running on the host. It does not measure cold cache loading, throughput with new embeddings, or a full-session replay. The cache avoids repeated SQLite decoding and a full sort, but still scans the cache and computes cosine for eligible candidates. It retains an extra plain vector for contextual prose.
+
 ## Edit-chain ordering
 
 - **Date and environment:** 2026-12-16; throwaway release `mementod` builds on scratch data directories and non-default ports; embedder `local/pilot123-v6b` (luckynee/my-embedder v6b, CLS pooling, staged Candle cache).

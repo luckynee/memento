@@ -117,14 +117,27 @@ impl SqliteConnection {
     }
 
     pub(super) fn ensure_dense_cache(&mut self) -> Result<()> {
-        let version = self
-            .connection
+        Self::refresh_dense_cache(
+            &mut self.dense_cache,
+            &mut self.data_version,
+            &mut self.cache_generation,
+            &self.connection,
+        )
+    }
+
+    fn refresh_dense_cache(
+        dense_cache: &mut Option<Vec<StoredSegment>>,
+        data_version: &mut i64,
+        cache_generation: &mut u64,
+        connection: &Connection,
+    ) -> Result<()> {
+        let version = connection
             .pragma_query_value(None, "data_version", |row| row.get(0))
             .context("checking SQLite data version")?;
-        if self.dense_cache.is_none() || self.data_version != version {
-            self.dense_cache = Some(load_segments(&self.connection, &ScopeFilter::default())?);
-            self.data_version = version;
-            self.cache_generation = self.cache_generation.wrapping_add(1);
+        if dense_cache.is_none() || *data_version != version {
+            *dense_cache = Some(load_segments(connection, &ScopeFilter::default())?);
+            *data_version = version;
+            *cache_generation = cache_generation.wrapping_add(1);
         }
         Ok(())
     }
@@ -304,10 +317,17 @@ impl SqliteStore {
                 "SELECT id,text,embed_context FROM segments WHERE {condition} ORDER BY ts_seconds DESC,ts_nanos DESC,id LIMIT ?{limit_index}",
             ))?;
             let rows = statement
-                .query_map(params_from_iter(values), |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?)))?
+                .query_map(params_from_iter(values), |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
-        }).await?;
+        })
+        .await?;
         if rows.is_empty() {
             return Ok(0);
         }
@@ -359,7 +379,7 @@ impl SqliteStore {
                     "UPDATE segments SET vector=?1,vector_model=?2,plain_vector=?6 WHERE id=?3 AND text=?4 AND embed_context IS ?7 AND (vector_model!=?2 OR length(vector)!=?5)",
                     params![vector_bytes(&vector), model_id, id, text, blob_bytes, plain_vector.as_deref().map(vector_bytes), question],
                 )? > 0 {
-                    changed.push((Uuid::parse_str(&id)?, vector));
+                    changed.push((Uuid::parse_str(&id)?, vector, plain_vector));
                 }
             }
             transaction.commit().context("committing SQLite re-embedding")?;
@@ -367,13 +387,16 @@ impl SqliteStore {
                 connection.invalidate_dense_cache();
             } else if let Some(cache) = connection.dense_cache.as_mut() {
                 connection.cache_generation = connection.cache_generation.wrapping_add(1);
-                for (id, vector) in &changed {
+                for (id, vector, plain_vector) in &changed {
                     if let Ok(index) =
                         cache.binary_search_by_key(id, |entry| entry.segment.id)
                     {
                         cache[index].vector.clone_from(vector);
                         cache[index].vector_norm = vector_norm(vector);
                         cache[index].vector_model.clone_from(&model_id);
+                        if prose_kind(cache[index].segment.kind) {
+                            cache[index].plain_vector.clone_from(plain_vector);
+                        }
                     } else {
                         connection.invalidate_dense_cache();
                         break;
@@ -557,6 +580,7 @@ pub(super) struct StoredSegment {
     pub(super) source_role: Option<String>,
     pub(super) provenance: Option<String>,
     pub(super) vector_model: String,
+    pub(super) plain_vector: Option<Vec<f32>>,
 }
 
 #[derive(Clone, Copy)]
@@ -612,7 +636,7 @@ pub(super) fn load_segments_where(
     values: Vec<Value>,
 ) -> Result<Vec<StoredSegment>> {
     let sql = format!(
-        "SELECT id,harness,project,session,kind,text,source_id,chunk_index,ts,tool,path,paths,source_role,provenance,vector,vector_model,recalled,key FROM segments WHERE {condition} ORDER BY id"
+        "SELECT id,harness,project,session,kind,text,source_id,chunk_index,ts,tool,path,paths,source_role,provenance,vector,vector_model,recalled,key,plain_vector FROM segments WHERE {condition} ORDER BY id"
     );
     let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map(params_from_iter(values), |row| {
@@ -635,6 +659,7 @@ pub(super) fn load_segments_where(
             row.get::<_, String>(15)?,
             row.get::<_, bool>(16)?,
             row.get::<_, Option<String>>(17)?,
+            row.get::<_, Option<Vec<u8>>>(18)?,
         ))
     })?;
     rows.map(|row| {
@@ -657,6 +682,7 @@ pub(super) fn load_segments_where(
             vector_model,
             recalled,
             key,
+            plain_vector,
         ) = row?;
         ensure!(
             vector.len().is_multiple_of(std::mem::size_of::<f32>()),
@@ -669,13 +695,34 @@ pub(super) fn load_segments_where(
             .map(|chunk| f32::from_le_bytes(*chunk))
             .collect::<Vec<_>>();
         let vector_norm = vector_norm(&vector);
+        let kind = serde_json::from_value(serde_json::Value::String(kind))?;
+        let plain_vector = if prose_kind(kind) {
+            plain_vector
+                .map(|bytes| {
+                    ensure!(
+                        bytes.len().is_multiple_of(std::mem::size_of::<f32>()),
+                        "invalid SQLite plain vector length"
+                    );
+                    Ok::<_, anyhow::Error>(
+                        bytes
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|chunk| f32::from_le_bytes(*chunk))
+                            .collect(),
+                    )
+                })
+                .transpose()?
+        } else {
+            None
+        };
         Ok(StoredSegment {
             segment: Segment {
                 id: Uuid::parse_str(&id)?,
                 harness,
                 project,
                 session,
-                kind: serde_json::from_value(serde_json::Value::String(kind))?,
+                kind,
                 text,
                 source_id,
                 chunk_index,
@@ -691,6 +738,7 @@ pub(super) fn load_segments_where(
             source_role,
             provenance,
             vector_model,
+            plain_vector,
         })
     })
     .collect()

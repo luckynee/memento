@@ -3,6 +3,16 @@ use memento_core::equivalence::is_restatement;
 
 const DUPLICATE_CANDIDATE_LIMIT: usize = 3;
 
+fn compare_duplicate_candidates(
+    left: &(f32, &StoredSegment),
+    right: &(f32, &StoredSegment),
+) -> std::cmp::Ordering {
+    right
+        .0
+        .total_cmp(&left.0)
+        .then(left.1.segment.id.cmp(&right.1.segment.id))
+}
+
 struct SegmentVectors {
     vector: Vec<f32>,
     plain_vector: Option<Vec<f32>>,
@@ -124,6 +134,7 @@ impl SqliteStore {
                         source_role: None,
                         provenance: None,
                         vector_model: model_id.clone(),
+                        plain_vector: None,
                     });
                 }
                 transaction
@@ -170,13 +181,25 @@ impl SqliteStore {
             let model_id = self.embedder.model_id().to_owned();
             let result = self
                 .run(move |connection| {
+                    let needs_candidates = batch
+                        .iter()
+                        .any(|segment| prose_kind(segment.kind) && segment.key.is_none());
                     let transaction = connection
-                        .transaction()
+                        .connection
+                        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                         .context("starting SQLite ingest batch")?;
+                    if needs_candidates {
+                        SqliteConnection::refresh_dense_cache(
+                            &mut connection.dense_cache,
+                            &mut connection.data_version,
+                            &mut connection.cache_generation,
+                            &transaction,
+                        )?;
+                    }
                     let mut counts = (0, 0);
-                    let mut loaded: Option<Vec<StoredSegment>> = None;
-                    let mut plain_candidates = HashMap::new();
-                    let mut patches = Vec::with_capacity(batch.len());
+                    let mut overlays = HashMap::<Uuid, usize>::new();
+                    let mut patches =
+                        Vec::<(Uuid, Option<StoredSegment>)>::with_capacity(batch.len());
                     for (
                         segment,
                         SegmentVectors {
@@ -187,45 +210,51 @@ impl SqliteStore {
                     {
                         let role = roles.get(&segment.source_id).copied();
                         let duplicate = if prose_kind(segment.kind) && segment.key.is_none() {
-                            if loaded.is_none() {
-                                loaded = Some(load_segments(&transaction, &filter)?);
-                                plain_candidates = load_plain_vectors(&transaction, &filter)?;
-                            }
-                            let Some(candidates) = loaded.as_ref() else {
-                                return Err(anyhow!("segments were not loaded"));
+                            let eligible = |candidate: &&StoredSegment| {
+                                matches_filter(&candidate.segment, &filter)
+                                    && candidate.segment.project == segment.project
+                                    && candidate.vector_model == model_id
+                                    && candidate.vector.len() == vector.len()
+                                    && candidate.segment.kind == segment.kind
+                                    && candidate.source_role.as_deref() == Some(role_name(role))
+                                    && candidate.provenance.as_deref()
+                                        == Some(segment.tool.as_deref().unwrap_or_default())
+                                    && candidate.segment.source_id != segment.source_id
+                                    && candidate.segment.ts <= segment.ts
                             };
-                            let candidates = candidates
+                            let candidates = connection
+                                .dense_cache
+                                .as_deref()
+                                .unwrap_or_default()
                                 .iter()
-                                .filter(|candidate| {
-                                    candidate.segment.project == segment.project
-                                        && candidate.vector_model == model_id
-                                        && candidate.vector.len() == vector.len()
-                                        && candidate.segment.kind == segment.kind
-                                        && candidate.source_role.as_deref() == Some(role_name(role))
-                                        && candidate.provenance.as_deref()
-                                            == Some(segment.tool.as_deref().unwrap_or_default())
-                                        && candidate.segment.source_id != segment.source_id
-                                        && candidate.segment.ts <= segment.ts
-                                })
-                                .collect::<Vec<_>>();
+                                .filter(|candidate| !overlays.contains_key(&candidate.segment.id))
+                                .chain(
+                                    overlays
+                                        .values()
+                                        .filter_map(|index| patches[*index].1.as_ref()),
+                                )
+                                .filter(eligible);
                             let own_vector = plain_vector.as_ref().unwrap_or(&vector);
                             let mut scored = candidates
-                                .iter()
                                 .map(|candidate| {
-                                    let candidate_vector = plain_candidates
-                                        .get(&candidate.segment.id)
+                                    let candidate_vector = candidate
+                                        .plain_vector
+                                        .as_ref()
                                         .unwrap_or(&candidate.vector);
-                                    (cosine(own_vector, candidate_vector), *candidate)
+                                    (cosine(own_vector, candidate_vector), candidate)
                                 })
                                 .collect::<Vec<_>>();
-                            scored.sort_by(|(left_score, left), (right_score, right)| {
-                                right_score
-                                    .total_cmp(left_score)
-                                    .then(left.segment.id.cmp(&right.segment.id))
-                            });
+                            if scored.len() > DUPLICATE_CANDIDATE_LIMIT {
+                                scored.select_nth_unstable_by(
+                                    DUPLICATE_CANDIDATE_LIMIT - 1,
+                                    compare_duplicate_candidates,
+                                );
+                                scored.truncate(DUPLICATE_CANDIDATE_LIMIT);
+                            }
+                            scored.sort_by(compare_duplicate_candidates);
                             restates_current_candidate(
                                 segment,
-                                &scored[..scored.len().min(DUPLICATE_CANDIDATE_LIMIT)],
+                                &scored,
                                 cosine_threshold,
                                 jaccard_threshold,
                             )
@@ -237,10 +266,8 @@ impl SqliteStore {
                                 "DELETE FROM segments WHERE id = ?1",
                                 [segment.id.to_string()],
                             )?;
-                            if let Some(candidates) = loaded.as_mut() {
-                                candidates.retain(|candidate| candidate.segment.id != segment.id);
-                            }
-                            plain_candidates.remove(&segment.id);
+                            let index = patches.len();
+                            overlays.insert(segment.id, index);
                             patches.push((segment.id, None));
                             counts.1 += 1;
                         } else {
@@ -251,6 +278,7 @@ impl SqliteStore {
                                     question,
                                     plain_vector,
                                 });
+                            let has_question = question.is_some();
                             write_segment(
                                 &transaction,
                                 segment,
@@ -259,33 +287,22 @@ impl SqliteStore {
                                 Some(role_name(role)),
                                 &model_id,
                             )?;
-                            match plain_vector {
-                                Some(plain_vector) if question.is_some() => {
-                                    plain_candidates.insert(segment.id, plain_vector);
-                                }
-                                _ => {
-                                    plain_candidates.remove(&segment.id);
-                                }
-                            }
+                            let plain_vector = if prose_kind(segment.kind) && has_question {
+                                plain_vector
+                            } else {
+                                None
+                            };
                             let stored = StoredSegment {
                                 segment: segment.clone(),
                                 vector_norm: vector_norm(&vector),
-                                vector: vector.clone(),
+                                vector,
                                 source_role: Some(role_name(role).to_owned()),
                                 provenance: Some(segment.tool.clone().unwrap_or_default()),
                                 vector_model: model_id.clone(),
+                                plain_vector,
                             };
-                            if let Some(candidates) = loaded.as_mut() {
-                                candidates.retain(|candidate| candidate.segment.id != segment.id);
-                                candidates.push(StoredSegment {
-                                    segment: stored.segment.clone(),
-                                    vector: stored.vector.clone(),
-                                    vector_norm: stored.vector_norm,
-                                    source_role: stored.source_role.clone(),
-                                    provenance: stored.provenance.clone(),
-                                    vector_model: stored.vector_model.clone(),
-                                });
-                            }
+                            let index = patches.len();
+                            overlays.insert(segment.id, index);
                             patches.push((segment.id, Some(stored)));
                             counts.0 += 1;
                         }
@@ -427,40 +444,6 @@ fn stored_vectors(
         }
     }
     Ok(stored)
-}
-
-fn load_plain_vectors(
-    connection: &Connection,
-    filter: &ScopeFilter,
-) -> Result<HashMap<Uuid, Vec<f32>>> {
-    let (condition, values) = sql_filter(filter)?;
-    let mut statement = connection
-        .prepare(&format!(
-            "SELECT id,plain_vector FROM segments WHERE ({condition}) AND plain_vector IS NOT NULL"
-        ))
-        .context("preparing plain vector lookup")?;
-    let rows = statement.query_map(params_from_iter(values), |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
-    })?;
-    let mut vectors = HashMap::new();
-    for row in rows {
-        let (id, bytes) = row.context("reading plain vector")?;
-        ensure!(
-            bytes.len().is_multiple_of(std::mem::size_of::<f32>()),
-            "invalid SQLite plain vector length"
-        );
-        let vector = bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|chunk| f32::from_le_bytes(*chunk))
-            .collect::<Vec<_>>();
-        vectors.insert(
-            Uuid::parse_str(&id).context("parsing stored segment id")?,
-            vector,
-        );
-    }
-    Ok(vectors)
 }
 
 fn decode_stored_vector(blob: &Value, dimensions: usize) -> Option<Vec<f32>> {
