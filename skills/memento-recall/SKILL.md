@@ -11,10 +11,10 @@ Use when earlier session context may answer a question or guide continued work.
 
 ## Steps
 
-1. From the project directory, search with a full natural-language question about one thing, not a keyword list. Search again for each further topic:
+1. From the project directory, ask one full natural-language question per topic. Include concrete names already known when they help identify the memory, such as a file, function, flag, service, or exact error. Do not invent or gratuitously repeat terms; ask again for another topic:
 
    ```sh
-   memento search "What retry limit did we choose for the upload job?"
+   memento search "Why did we raise INGEST_TIMEOUT_MS in adapters/opencode/src/client.ts?"
    memento digest
    memento stats
    ```

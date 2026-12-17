@@ -17,12 +17,12 @@ export function createMemorySearchTool(deps: {
 }) {
     return {
         name: "memory_search",
-        description: "Search stored memory from earlier sessions in this project for facts, decisions, rationale, experiments, and prior work absent from files. Call this before guessing whenever the user references past work, asks why something was decided, or workspace files do not answer it. Pass one full natural-language question per call (for example \"What retry limit did we choose for the upload job?\"), not keywords; call again per topic (up to 8 hits). Scope defaults to project; use session or lineage for this conversation, or global for all projects.",
+        description: "Search stored memory from earlier sessions in this project for facts, decisions, rationale, experiments, and prior work absent from files. Call this before guessing whenever the user references past work, asks why something was decided, or workspace files do not answer it. Ask one full natural-language question per topic. Include known names, flags, or exact errors, e.g. \"Why did we raise INGEST_TIMEOUT_MS in adapters/opencode/src/client.ts?\" Do not guess identifiers. Scope defaults to project (up to 8 hits); use session or lineage for this conversation, or global for all projects.",
         input: {
             type: "object",
             properties: {
-                query: { type: "string", description: "A full question about one thing to recall from stored memory." },
-                scope: { type: "string", enum: ["session", "lineage", "project", "global"], description: "Which sessions to search." },
+                query: { type: "string", description: "A full question with any known file, function, or service names." },
+                scope: { type: "string", enum: ["session", "lineage", "project", "global"], description: "Search session, lineage, project (default), or all projects (global)." },
             },
             required: ["query"],
             additionalProperties: false,

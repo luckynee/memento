@@ -47,12 +47,15 @@ describe("memory search", () => {
         expect(notes[0]).toBeUndefined();
         expect(notes[1]).toBe(result.content);
     });
-    test("describes natural-language questions instead of keyword examples", () => {
+    test("guides specific natural-language questions and consistent scope usage", () => {
         const { tool } = setup();
-        expect(tool.description).toContain("full natural-language question");
-        expect(tool.description).not.toContain('"retry limit"');
-        expect(tool.description).not.toContain('"deploy window"');
-        expect(tool.input.properties.query.description).toContain("full question");
+        expect(tool.description).toContain("one full natural-language question per topic");
+        expect(tool.description).toContain("INGEST_TIMEOUT_MS");
+        expect(tool.description).toContain("adapters/opencode/src/client.ts");
+        expect(tool.description).toContain("Do not guess identifiers");
+        expect(tool.input.properties.query.description).toContain("known file, function, or service names");
+        expect(tool.input.properties.scope.description).toContain("project (default)");
+        expect(tool.input.properties.scope.description).toContain("all projects (global)");
     });
 
     test("passes each explicit scope and reports it in the header", async () => {
