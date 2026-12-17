@@ -85,6 +85,36 @@ fn user_and_assistant_hints() {
 }
 
 #[test]
+fn skips_only_unkeyed_bare_assistant_acknowledgements() {
+    let mut keyed_acknowledgement = item(Role::Assistant, "Got it.");
+    keyed_acknowledgement.key = Some("task.status".into());
+    let mut decision_acknowledgement = item(Role::Assistant, "Got it.");
+    decision_acknowledgement.kind_hint = Some(Kind::Decision);
+    let outcome = run(
+        vec![
+            item(Role::Assistant, "Got it."),
+            item(Role::User, "Got it."),
+            decision_acknowledgement,
+            keyed_acknowledgement,
+        ],
+        &SegmentPolicy::default(),
+    );
+
+    assert_eq!(outcome.skipped, 1);
+    assert_eq!(
+        outcome
+            .segments
+            .iter()
+            .map(|segment| segment.kind)
+            .collect::<Vec<_>>(),
+        [Kind::UserRequest, Kind::Decision, Kind::AssistantNote]
+    );
+    assert_eq!(outcome.segments[0].text, "Got it.");
+    assert_eq!(outcome.segments[1].text, "Got it.");
+    assert_eq!(outcome.segments[2].key.as_deref(), Some("task.status"));
+}
+
+#[test]
 fn detects_explicit_user_decisions_and_constraints() {
     let cases = [
         (

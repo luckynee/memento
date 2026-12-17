@@ -88,6 +88,32 @@ fn filters_progress_and_tool_preamble_notes_from_digest_profiles() {
 }
 
 #[test]
+fn recent_notes_omit_only_unkeyed_bare_acknowledgements() {
+    let mut keyed = segment(Kind::AssistantNote, "keyed-ack", 1, "Done.");
+    keyed.key = Some("task.status".into());
+    let digest = render_digest(
+        &input(vec![
+            segment(Kind::AssistantNote, "bare-ack", 0, "Done."),
+            keyed,
+            segment(
+                Kind::AssistantNote,
+                "fact",
+                2,
+                "The task is done and the path is src/main.rs.",
+            ),
+        ]),
+        4000,
+    );
+
+    assert_eq!(digest.text.matches("Done.").count(), 1);
+    assert!(
+        digest
+            .text
+            .contains("The task is done and the path is src/main.rs.")
+    );
+}
+
+#[test]
 fn overlap_is_character_based() {
     assert_eq!(merge_chunks(&["abcde", "defgh"], 3), "abcdefgh");
     assert_eq!(merge_chunks(&["abc", "xyz"], 3), "abcxyz");

@@ -3,6 +3,7 @@ use uuid::Uuid;
 
 use crate::chunk::chunk_text;
 use crate::ids::point_id;
+use crate::narration::is_bare_assistant_acknowledgement;
 use crate::policy::MemoryPolicy;
 use crate::protocol::{IngestItem, IngestRequest, Kind, Role};
 
@@ -67,6 +68,14 @@ fn segment_items_with_segment_policy(
             outcome.skipped += 1;
             continue;
         };
+        if item.role == Role::Assistant
+            && item.key.is_none()
+            && rendered.kind == Kind::AssistantNote
+            && is_bare_assistant_acknowledgement(&rendered.text)
+        {
+            outcome.skipped += 1;
+            continue;
+        }
         let mut decisions = Vec::new();
         if item.role == Role::User && item.key.is_none() {
             let (remaining, extracted) = decision_lines::extract_decision_lines(&rendered.text);

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::narration::is_progress_narration_with_policy;
+use crate::narration::{is_bare_assistant_acknowledgement, is_progress_narration_with_policy};
 pub use crate::policy::{MemoryPolicy, RerankConfig};
 use crate::protocol::{HitExplanation, Kind, SearchHit};
 use crate::segment::Segment;
@@ -147,11 +147,18 @@ fn drop_progress_narration(
     config: &RerankConfig,
     policy: &MemoryPolicy,
 ) -> usize {
-    if !config.drop_progress_narration {
-        return 0;
-    }
     let before = candidates.len();
     candidates.retain(|candidate| {
+        if candidate.segment.kind == Kind::AssistantNote
+            && candidate.segment.key.is_none()
+            && candidate.segment.tool.is_none()
+            && is_bare_assistant_acknowledgement(&candidate.segment.text)
+        {
+            return false;
+        }
+        if !config.drop_progress_narration {
+            return true;
+        }
         !matches!(candidate.segment.kind, Kind::AssistantNote | Kind::Task)
             || !is_progress_narration_with_policy(&candidate.segment.text, &policy.narration)
     });

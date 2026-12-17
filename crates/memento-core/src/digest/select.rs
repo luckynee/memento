@@ -3,7 +3,10 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::narration::{is_progress_narration_with_policy, is_tool_preamble_with_policy};
+use crate::narration::{
+    is_bare_assistant_acknowledgement, is_progress_narration_with_policy,
+    is_tool_preamble_with_policy,
+};
 use crate::policy::{DigestPolicy, MemoryPolicy, NarrationPolicy};
 use crate::protocol::{DigestResponse, Kind};
 use crate::segment::{Segment, SegmentPolicy, strip_scaffolding};
@@ -355,7 +358,8 @@ fn render_recent_notes(
             .rev()
             .filter(|entry| entry.kind == Kind::AssistantNote)
             .filter(|entry| {
-                !is_progress_narration_with_policy(&entry.text, narration_policy)
+                (entry.key.is_some() || !is_bare_assistant_acknowledgement(&entry.text))
+                    && !is_progress_narration_with_policy(&entry.text, narration_policy)
                     && !is_tool_preamble_with_policy(&entry.text, narration_policy)
             })
             .filter(|entry| {

@@ -86,6 +86,52 @@ fn progress_narration_is_filtered_before_normalization_and_recency() {
 }
 
 #[test]
+fn bare_acknowledgements_are_filtered_even_when_progress_filter_is_disabled() {
+    let mut acknowledgement = candidate("ack", 0, 1.0);
+    acknowledgement.segment.kind = Kind::AssistantNote;
+    acknowledgement.segment.text = "No problem.".into();
+    let mut answer = candidate("answer", 0, 1.0);
+    answer.segment.kind = Kind::AssistantNote;
+    answer.segment.text = "No problem. The path is src/main.rs.".into();
+    let config = RerankConfig {
+        drop_progress_narration: false,
+        ..RerankConfig::default()
+    };
+
+    let hits = rerank("path", vec![acknowledgement, answer], &config, 10);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].text, "No problem. The path is src/main.rs.");
+}
+
+#[test]
+fn acknowledgements_keep_keyed_tool_and_question_candidates() {
+    let mut keyed = candidate("keyed", 0, 1.0);
+    keyed.segment.kind = Kind::AssistantNote;
+    keyed.segment.text = "Done.".into();
+    keyed.segment.key = Some("task.status".into());
+    let mut tool = candidate("tool", 0, 1.0);
+    tool.segment.kind = Kind::AssistantNote;
+    tool.segment.text = "Got it.".into();
+    tool.segment.tool = Some("subagent".into());
+    let mut question = candidate("question", 0, 1.0);
+    question.segment.kind = Kind::AssistantNote;
+    question.segment.text = "Done?".into();
+    let config = RerankConfig {
+        drop_progress_narration: false,
+        ..RerankConfig::default()
+    };
+
+    let hits = rerank("status", vec![keyed, tool, question], &config, 10);
+    assert_eq!(hits.len(), 3);
+    assert!(
+        hits.iter()
+            .any(|hit| hit.key.as_deref() == Some("task.status"))
+    );
+    assert!(hits.iter().any(|hit| hit.text == "Got it."));
+    assert!(hits.iter().any(|hit| hit.text == "Done?"));
+}
+
+#[test]
 fn normalization_and_recency_use_newest_candidate() {
     let hits = rerank(
         "search",

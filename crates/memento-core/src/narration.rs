@@ -20,6 +20,33 @@ pub(crate) const MEASUREMENT_UNITS: &[&str] = &[
     "ms", "s", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days", "kb",
     "mb", "gb", "mib", "gib",
 ];
+const BARE_ASSISTANT_ACKNOWLEDGEMENTS: &[&str] = &[
+    "got it",
+    "no problem",
+    "committed",
+    "done",
+    "thanks",
+    "thank you",
+    "you're welcome",
+    "you are welcome",
+    "sure",
+    "understood",
+    "okay",
+    "ok",
+];
+
+pub(crate) fn is_bare_assistant_acknowledgement(text: &str) -> bool {
+    let text = text.trim();
+    if text.len() > 32 || text.ends_with('?') {
+        return false;
+    }
+    let normalized = text
+        .trim_end_matches(['.', '!', ','])
+        .trim()
+        .replace('’', "'")
+        .to_lowercase();
+    BARE_ASSISTANT_ACKNOWLEDGEMENTS.contains(&normalized.as_str())
+}
 
 pub fn is_progress_narration(text: &str) -> bool {
     is_progress_narration_with_policy(text, &NarrationPolicy::default())
@@ -107,7 +134,35 @@ fn has_keep_veto(text: &str, policy: &NarrationPolicy) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_progress_narration, is_tool_preamble};
+    use super::{is_bare_assistant_acknowledgement, is_progress_narration, is_tool_preamble};
+
+    #[test]
+    fn recognizes_only_exact_bare_acknowledgements() {
+        for text in [
+            "Got it.",
+            "got it!",
+            "GOT IT",
+            "No problem.",
+            "Committed.",
+            "Thanks!",
+            "Thank you.",
+            "You’re welcome.",
+        ] {
+            assert!(is_bare_assistant_acknowledgement(text), "{text}");
+        }
+        for text in [
+            "I got it.",
+            "Done. The fix is in src/main.rs.",
+            "Committed the fix.",
+            "Use port 7377.",
+            "The task is done.",
+            "/tmp/output",
+            "Sure, I will check.",
+            "Done?",
+        ] {
+            assert!(!is_bare_assistant_acknowledgement(text), "{text}");
+        }
+    }
 
     #[test]
     fn identifies_conservative_tool_preambles() {
