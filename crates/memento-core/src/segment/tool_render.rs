@@ -339,7 +339,7 @@ fn render_tool(tool: &ToolCall, policy: &SegmentPolicy) -> Option<RenderedItem> 
         };
         (Kind::Command, text)
     } else if policy.read_tools.contains(&name) {
-        let target = format!("{} {}", tool.name, path.as_deref().unwrap_or(""));
+        let target = render_read_target(&name, tool, path.as_deref());
         let text = match requested_read_range(&name, tool) {
             Some(range) => format!("{target} ({range})"),
             None => target,
@@ -411,6 +411,19 @@ fn requested_read_range(name: &str, tool: &ToolCall) -> Option<String> {
         (None, Some(count)) => Some(format!("requested first {count} lines")),
         (None, None) => None,
     }
+}
+
+fn render_read_target(name: &str, tool: &ToolCall, path: Option<&str>) -> String {
+    if matches!(name, "grep" | "glob")
+        && let Some(pattern) = tool.input.get("pattern").and_then(Value::as_str)
+        && !pattern.trim().is_empty()
+    {
+        return match path {
+            Some(path) => format!("{} \"{pattern}\" in {path}", tool.name),
+            None => format!("{} \"{pattern}\"", tool.name),
+        };
+    }
+    format!("{} {}", tool.name, path.unwrap_or(""))
 }
 
 fn has_read_file_target(input: &Value) -> bool {
@@ -508,6 +521,7 @@ fn tool_paths(name: &str, input: &Value) -> Vec<String> {
     let keys: &[&str] = match name {
         "webfetch" => &["url"],
         "websearch" => &["query"],
+        "grep" | "glob" => &["filePath", "path", "file"],
         _ => &["filePath", "path", "file", "pattern"],
     };
     let mut paths: Vec<String> = keys

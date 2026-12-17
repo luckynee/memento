@@ -839,7 +839,7 @@ fn read_tools_record_only_target_and_use_path_precedence() {
             "first",
         ),
         ("grep", json!({"path": "dir", "pattern": "needle"}), "dir"),
-        ("glob", json!({"pattern": "*.rs"}), "*.rs"),
+        ("glob", json!({"pattern": "*.rs"}), ""),
         ("list", json!({"file": "dir"}), "dir"),
         (
             "webfetch",
@@ -858,9 +858,51 @@ fn read_tools_record_only_target_and_use_path_precedence() {
         );
         let segment = &outcome.segments[0];
         assert_eq!(segment.kind, Kind::FileRef);
-        assert_eq!(segment.path.as_deref(), Some(target));
-        assert_eq!(segment.text, format!("{name} {target}"));
+        let expected_path = (!target.is_empty()).then_some(target);
+        assert_eq!(segment.path.as_deref(), expected_path);
+        let expected_text = match (name, target) {
+            ("grep", "dir") => "grep \"needle\" in dir".to_owned(),
+            ("glob", "") => "glob \"*.rs\"".to_owned(),
+            _ => format!("{name} {target}"),
+        };
+        assert_eq!(segment.text, expected_text);
+        if target.is_empty() {
+            assert!(segment.paths.is_empty());
+        }
     }
+}
+
+#[test]
+fn grep_and_glob_patterns_remain_searchable_without_becoming_paths() {
+    let grep = run(
+        vec![tool_item(
+            "grep",
+            json!({"path": "/workspace/src", "pattern": r"retry_\w+\d"}),
+            Some("secret match output"),
+            true,
+        )],
+        &SegmentPolicy::default(),
+    );
+    let segment = &grep.segments[0];
+    assert_eq!(segment.text, r#"grep "retry_\w+\d" in /workspace/src"#);
+    assert_eq!(segment.path.as_deref(), Some("/workspace/src"));
+    assert_eq!(segment.paths, vec!["/workspace/src"]);
+    assert!(!segment.text.contains("secret match output"));
+
+    let glob = run(
+        vec![tool_item(
+            "glob",
+            json!({"pattern": "**/retry_*.rs"}),
+            Some("secret match output"),
+            true,
+        )],
+        &SegmentPolicy::default(),
+    );
+    let segment = &glob.segments[0];
+    assert_eq!(segment.text, r#"glob "**/retry_*.rs""#);
+    assert_eq!(segment.path, None);
+    assert!(segment.paths.is_empty());
+    assert!(!segment.text.contains("secret match output"));
 }
 
 fn single_segment_text(name: &str, input: Value, ok: bool) -> String {
@@ -1025,9 +1067,9 @@ fn read_ranges_leave_other_tools_failures_and_non_file_targets_unchanged() {
         (
             "grep",
             range(json!({"path": "dir", "pattern": "needle"})),
-            "grep dir",
+            "grep \"needle\" in dir",
         ),
-        ("glob", range(json!({"pattern": "*.rs"})), "glob *.rs"),
+        ("glob", range(json!({"pattern": "*.rs"})), "glob \"*.rs\""),
         ("list", range(json!({"path": "dir"})), "list dir"),
         (
             "webfetch",
