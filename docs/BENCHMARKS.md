@@ -574,6 +574,19 @@ This checks disambiguation when a line number is known. It does not test questio
 - **Styles at ~24,800 (found in 8 / ranked first):** vague 71/23 to 73/27, paraphrase 65/31 to 65/35, keyword-no-answer 76/43 to 80/35, keyword 98/86 to 98/81, typo 88/54 to 86/52.
 - **Caveats:** one synthetic session, one embedder, 12 changed facts. More replies now reach the top 8, but the old value of a changed fact ranks first more often (7/12), and ranked-first drops at the largest size; the edit-chain ordering offsets this (with both, ~24,800: 97.1 / 63.5, old value first 2/12). Segments stored before schema v5 keep plain vectors until re-ingested.
 
+### Reply context depends on the corpus
+
+On 2026-12-17, [issue #22](https://github.com/luckynee/memento/issues/22) reported a conflicting result on a different synthetic session: replacing the search vector with the stored plain vector improved top-8 retrieval on the full question set. The report notes that its answers generally stand alone. That corpus and runner are not in this checkout.
+
+I checked the same substitution on the fictional clinic facts in `luckynee/my-embedder` at `5adc27f7b523` with the local pre-change release binary and the V6b model directory. For each of the 44 `train/vague_facts.py` facts in order, ingest `user` as a user item and `note` as its assistant reply, a second apart, one pair per minute, in one request to a fresh isolated daemon. Run each `loose` and `exact` query through project search at k=8, counting only the matching assistant source, not the user prompt. Stop the daemon, replace `vector` with `plain_vector` on all 44 replies in the disposable database, restart and repeat.
+
+| Questions | With question: first / top 8 | Plain: first / top 8 |
+| --- | ---: | ---: |
+| Loose (175) | 58 / 153 | 40 / 137 |
+| Exact and keyword (88) | 86 / 88 | 86 / 88 |
+
+This is a small, paired diagnostic with 88 segments and multiple questions per fact, not an independent estimate at large store sizes. The clinic requests often contain useful words missing from their replies. These results do not support removing reply context across the board; a comparison on a mixed held-out corpus is still needed.
+
 ## Edit-chain ordering
 
 - **Date and environment:** 2026-12-16; throwaway release `mementod` builds on scratch data directories and non-default ports; embedder `local/pilot123-v6b` (luckynee/my-embedder v6b, CLS pooling, staged Candle cache).
