@@ -5,10 +5,12 @@ import contextlib
 import datetime
 import importlib.util
 import json
+import math
 import os
 import pathlib
 import re
 import sqlite3
+import struct
 import sys
 import tempfile
 
@@ -16,7 +18,7 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 FIXTURE = REPO / "scripts/fixtures/reply-versions.json"
 ARMS = tuple(
     f"{context}-{keying}"
-    for context in ("context", "plain", "selective")
+    for context in ("context", "plain", "selective", "blend")
     for keying in ("unkeyed", "keyed")
 )
 FIELDS = (
@@ -160,10 +162,21 @@ def verify_baseline(path, fixtures):
 
 
 def configure_arm(path, fixtures, context, keyed):
-    if context not in ("context", "plain", "selective"):
+    if context not in ("context", "plain", "selective", "blend"):
         raise ValueError(f"unexpected context arm: {context}")
     with contextlib.closing(sqlite3.connect(path)) as database:
-        if context != "context":
+        if context == "blend":
+            rows = database.execute(
+                "SELECT source_id, vector, plain_vector FROM segments "
+                "WHERE source_role = 'assistant' AND source_id LIKE 'replybench.%' "
+                "AND plain_vector IS NOT NULL"
+            ).fetchall()
+            for source, contextual, plain in rows:
+                database.execute(
+                    "UPDATE segments SET vector = ? WHERE source_id = ?",
+                    (blend_vectors(contextual, plain, source), source),
+                )
+        elif context != "context":
             minimum_chars = MIN_PLAIN_CHARS if context == "selective" else 0
             database.execute(
                 "UPDATE segments SET vector = plain_vector WHERE source_role = 'assistant' "
@@ -180,6 +193,32 @@ def configure_arm(path, fixtures, context, keyed):
                         (row["id"], source_id(row["id"], version, "assistant")),
                     )
         database.commit()
+
+
+def normalized_vector(blob, source):
+    if not isinstance(blob, bytes) or not blob or len(blob) % 4:
+        raise ValueError(f"invalid vector size for {source}")
+    values = struct.unpack(f"<{len(blob) // 4}f", blob)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError(f"non-finite vector value for {source}")
+    norm = math.sqrt(sum(value * value for value in values))
+    if norm == 0:
+        raise ValueError(f"zero-norm vector for {source}")
+    return [value / norm for value in values]
+
+
+def blend_vectors(contextual_blob, plain_blob, source):
+    contextual = normalized_vector(contextual_blob, source)
+    plain = normalized_vector(plain_blob, source)
+    if len(contextual) != len(plain):
+        raise ValueError(f"vector dimensions differ for {source}")
+    blended = [(left + right) / 2 for left, right in zip(contextual, plain)]
+    norm = math.sqrt(sum(value * value for value in blended))
+    if norm <= 1e-12:
+        blended = contextual
+    else:
+        blended = [value / norm for value in blended]
+    return struct.pack(f"<{len(blended)}f", *blended)
 
 
 def rank_of(ranking, source):

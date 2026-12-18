@@ -46,7 +46,7 @@ Review fixture and snapshot diffs before accepting them. Run both test commands 
 
 ## Reply and changed-fact benchmark
 
-Build `cargo build --release -p mementod` and choose an unused non-default port. `scripts/reply-versions-bench.py` uses only the synthetic fixture and new temporary databases. It does not take an existing database as input. Set `MEMENTO_EMBEDDING_MODEL` to the absolute directory of the model under test, or omit it for the default model. Leave the query prefix at its default for comparisons with [the recorded runs](docs/BENCHMARKS.md#paired-reply-context-and-version-ordering).
+Build `cargo build --release -p mementod` and choose an unused non-default port. `scripts/reply-versions-bench.py` uses only the synthetic fixture and new temporary databases. It does not take an existing database as input. The `blend` arm equally blends normalized contextual and plain vectors for assistant reply rows with plain vectors, without changing stored `plain_vector` values. Set `MEMENTO_EMBEDDING_MODEL` to the absolute directory of the model under test, or omit it for the default model. Leave the query prefix at its default for comparisons with [the recorded runs](docs/BENCHMARKS.md#paired-reply-context-and-version-ordering).
 
 ```sh
 python3 -m unittest scripts/test_reply_versions_bench.py

@@ -593,7 +593,7 @@ For [#22](https://github.com/luckynee/memento/issues/22) and [#25](https://githu
 
 The comparison uses two separate fictional projects, museum ticketing for development and ocean sensors for a held-out check. Each has 16 changed facts and 16 related but unchanged controls. Each changed fact has two current questions (direct and vague) and one historical question. Only the exact answer source counts. A miss in the top eight is not a win over the other version just because that version is also absent.
 
-The six arms cross three vector choices (shipped question context, plain reply, or plain only for replies of at least 60 characters) with two labeling choices (no keys or a correct shared key on each old/new pair). The key comparison assumes perfect labels. It tests the ordering of known versions, not the ability to infer which chat messages supersede each other.
+The original six arms cross three vector choices (shipped question context, plain reply, or plain only for replies of at least 60 characters) with two labeling choices (no keys or a correct shared key on each old/new pair). The key comparison assumes perfect labels. It tests the ordering of known versions, not the ability to infer which chat messages supersede each other.
 
 Decision rule set before scoring: compare each vector alternative with the contextual baseline under the same labeling. To merit a default change, require at least two more current questions answered first or in eight in each project with both V6b and Arctic, with no net loss on either metric for current, historical or control questions or for context-dependent current questions. Check keyed ordering separately for current wins, historical costs and displaced controls. These are small paired diagnostics, not independent trials or estimates of accuracy in a large store.
 
@@ -619,6 +619,19 @@ Counts per project: current = first / in eight across 32 direct and vague questi
 **#22: neither alternative cleared the bar.** With V6b and no keys on holdout, plain vectors improved first-place results on self-contained answers from 7 to 10 of 16, but dropped context-dependent answers found in eight from 15 to 0 of 16. The apparent reduction in old values outranking new ones (18 to 4 of 32) hid an increase in questions retrieving neither version (1 to 17). The length rule gained one first-place current hit with V6b but lost two with Arctic and no keys. Keep context by default. This does not establish the best policy for tools, long transcripts or prompts with unrelated material.
 
 **#25: stable keys helped current answers, not historical top-1.** With context and perfect keys, both models put the current answer first on 16/16 direct and 11/16 vague holdout questions. Both still missed two vague targets in eight. The old value never preceded the current one on current questions, but the historical target never ranked first either. It remained in eight on every historical question. This arm has only two versions per fact and no competing raw copy of the answer. The next check isolates that limitation.
+
+#### Equal-weight reply blend (#22)
+
+2026-12-18. Repeated the same isolated benchmark with the same release binary and models, adding two `blend` arms. Normalize each assistant reply's contextual and plain vectors separately, average them, then normalize again. Only the search vector changes. Counts use the columns above; all 16 controls still ranked first in each project.
+
+| Model | Keys | Dev current | Dev history | Holdout current | Holdout history |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V6b | No | 15 / 31 | 4 / 7 / 13 | 9 / 26 | 3 / 6 / 10 |
+| V6b | Yes | 23 / 31 | 0 / 12 / 16 | 18 / 28 | 0 / 9 / 16 |
+| Arctic | No | 10 / 31 | 4 / 7 / 14 | 5 / 28 | 2 / 5 / 12 |
+| Arctic | Yes | 22 / 32 | 0 / 9 / 16 | 19 / 29 | 0 / 8 / 16 |
+
+The blend failed the same guard. Without keys, V6b gained two first-place hits on self-contained holdout replies (7 to 9) but lost all five first-place hits on context-dependent replies. Arctic also lost all four first-place hits on context-dependent replies. With keys, both models lost at least eight first-place hits overall on holdout. Keep the contextual vector. These are repeated measurements on the same small projects, not a new independent holdout.
 
 #### When both chat and keyed notes are present
 

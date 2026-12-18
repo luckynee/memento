@@ -4,6 +4,7 @@ import io
 import json
 import pathlib
 import sqlite3
+import struct
 import tempfile
 import unittest
 
@@ -37,6 +38,35 @@ class ScoreTests(unittest.TestCase):
         self.assertIsNone(result["target_rank"])
         self.assertEqual(result["opposite_rank"], 1)
         self.assertTrue(result["opposite_before_target"])
+
+
+class BlendTests(unittest.TestCase):
+    def test_blends_normalized_vectors_equally_and_handles_antipodes(self):
+        self.assertEqual(
+            BENCH.blend_vectors(
+                struct.pack("<2f", 3, 0), struct.pack("<2f", 0, 4), "case"
+            ),
+            struct.pack("<2f", 2**-0.5, 2**-0.5),
+        )
+        self.assertEqual(
+            BENCH.blend_vectors(
+                struct.pack("<2f", 1, 0), struct.pack("<2f", -1, 0), "case"
+            ),
+            struct.pack("<2f", 1, 0),
+        )
+
+    def test_rejects_invalid_vector_blobs(self):
+        invalid_pairs = (
+            (b"", struct.pack("<f", 1)),
+            (b"\0", struct.pack("<f", 1)),
+            (struct.pack("<f", 0), struct.pack("<f", 1)),
+            (struct.pack("<f", float("inf")), struct.pack("<f", 1)),
+            (struct.pack("<f", 1), struct.pack("<2f", 1, 0)),
+        )
+        for contextual, plain in invalid_pairs:
+            with self.subTest(contextual=contextual, plain=plain):
+                with self.assertRaises(ValueError):
+                    BENCH.blend_vectors(contextual, plain, "case")
 
 
 class FixtureTests(unittest.TestCase):
@@ -88,15 +118,30 @@ class ArmTests(unittest.TestCase):
             database.executemany(
                 "INSERT INTO segments VALUES (?, 'assistant', ?, ?, ?, NULL)",
                 [
-                    ("replybench.case.old.assistant", "x" * 59, b"context", b"plain"),
-                    ("replybench.case.new.assistant", "x" * 60, b"context", b"plain"),
+                    (
+                        "replybench.case.old.assistant",
+                        "x" * 59,
+                        struct.pack("<2f", 1, 0),
+                        struct.pack("<2f", 0, 1),
+                    ),
+                    (
+                        "replybench.case.new.assistant",
+                        "x" * 60,
+                        struct.pack("<2f", 1, 0),
+                        struct.pack("<2f", 0, 1),
+                    ),
                     (
                         "replybench.case.control.assistant",
                         "control",
-                        b"context",
-                        b"plain",
+                        struct.pack("<2f", 1, 0),
+                        struct.pack("<2f", 0, 1),
                     ),
-                    ("unrelated.reply", "x" * 70, b"context", b"plain"),
+                    (
+                        "unrelated.reply",
+                        "x" * 70,
+                        struct.pack("<2f", 1, 0),
+                        struct.pack("<2f", 0, 1),
+                    ),
                 ],
             )
         self.fixtures = [{"id": "case"}]
@@ -110,17 +155,39 @@ class ArmTests(unittest.TestCase):
                 "SELECT source_id, vector, key FROM segments ORDER BY source_id"
             ).fetchall()
 
+    def test_blend_is_keyed_only_for_old_and_new_and_preserves_plain_vectors(self):
+        baseline = self.rows()
+        BENCH.configure_arm(self.database, self.fixtures, "blend", True)
+        blended = {source: (vector, key) for source, vector, key in self.rows()}
+        expected = struct.pack("<2f", 2**-0.5, 2**-0.5)
+        self.assertEqual(blended["replybench.case.old.assistant"], (expected, "case"))
+        self.assertEqual(blended["replybench.case.new.assistant"], (expected, "case"))
+        self.assertEqual(
+            blended["replybench.case.control.assistant"],
+            (expected, None),
+        )
+        self.assertEqual(blended["unrelated.reply"], (baseline[3][1], None))
+        with sqlite3.connect(self.database) as database:
+            plain_vectors = dict(
+                database.execute("SELECT source_id, plain_vector FROM segments")
+            )
+        self.assertTrue(
+            all(value == struct.pack("<2f", 0, 1) for value in plain_vectors.values())
+        )
+
     def test_context_plain_selective_and_keyed_arms_are_isolated(self):
         baseline = self.rows()
         BENCH.configure_arm(self.database, self.fixtures, "selective", False)
         selective = self.rows()
         by_source = {source: (vector, key) for source, vector, key in selective}
-        self.assertEqual(by_source["replybench.case.old.assistant"], (b"context", None))
-        self.assertEqual(by_source["replybench.case.new.assistant"], (b"plain", None))
+        contextual = struct.pack("<2f", 1, 0)
+        plain = struct.pack("<2f", 0, 1)
+        self.assertEqual(by_source["replybench.case.old.assistant"], (contextual, None))
+        self.assertEqual(by_source["replybench.case.new.assistant"], (plain, None))
         self.assertEqual(
-            by_source["replybench.case.control.assistant"], (b"context", None)
+            by_source["replybench.case.control.assistant"], (contextual, None)
         )
-        self.assertEqual(by_source["unrelated.reply"], (b"context", None))
+        self.assertEqual(by_source["unrelated.reply"], (contextual, None))
         with sqlite3.connect(self.database) as database:
             database.executemany(
                 "UPDATE segments SET vector = ?, key = NULL WHERE source_id = ?",
@@ -129,16 +196,12 @@ class ArmTests(unittest.TestCase):
             database.commit()
         BENCH.configure_arm(self.database, self.fixtures, "plain", True)
         plain_keyed = {source: (vector, key) for source, vector, key in self.rows()}
+        self.assertEqual(plain_keyed["replybench.case.old.assistant"], (plain, "case"))
+        self.assertEqual(plain_keyed["replybench.case.new.assistant"], (plain, "case"))
         self.assertEqual(
-            plain_keyed["replybench.case.old.assistant"], (b"plain", "case")
+            plain_keyed["replybench.case.control.assistant"], (plain, None)
         )
-        self.assertEqual(
-            plain_keyed["replybench.case.new.assistant"], (b"plain", "case")
-        )
-        self.assertEqual(
-            plain_keyed["replybench.case.control.assistant"], (b"plain", None)
-        )
-        self.assertEqual(plain_keyed["unrelated.reply"], (b"context", None))
+        self.assertEqual(plain_keyed["unrelated.reply"], (contextual, None))
 
 
 class SafetyTests(unittest.TestCase):
