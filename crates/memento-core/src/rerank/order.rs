@@ -71,6 +71,7 @@ const LIST_NOUNS: &[&str] = &[
     "subtask",
     "subtasks",
 ];
+const COPY_LABELS: &[&str] = &["user decision", "decision"];
 
 pub(super) fn has_task_snapshots_to_collapse<T>(ordered: &[(T, Segment)]) -> bool {
     ordered
@@ -148,6 +149,51 @@ fn has_past_state_phrase(words: &[&str]) -> bool {
                 .find(|next| !STATE_ADVERBS.contains(*next))
                 .is_some_and(|state| PAST_STATES.contains(state))
     })
+}
+
+fn copy_text_matches(copy: &str, candidate: &str) -> bool {
+    if copy.trim() == candidate.trim() {
+        return true;
+    }
+    let (copy, copy_labeled) = strip_copy_label(copy);
+    let (candidate, candidate_labeled) = strip_copy_label(candidate);
+    let copy = copy.strip_suffix('.').unwrap_or(copy);
+    let candidate = candidate.strip_suffix('.').unwrap_or(candidate);
+    (copy_labeled || candidate_labeled)
+        && copy.split_whitespace().nth(2).is_some()
+        && copy.split_whitespace().eq(candidate.split_whitespace())
+}
+
+fn strip_copy_label(text: &str) -> (&str, bool) {
+    let trimmed = text.trim();
+    for label in COPY_LABELS {
+        let Some(prefix) = trimmed.get(..label.len()) else {
+            continue;
+        };
+        if !prefix.eq_ignore_ascii_case(label) {
+            continue;
+        }
+        let remainder = trimmed[label.len()..].trim_start();
+        if let Some(remainder) = remainder.strip_prefix(':') {
+            return (remainder.trim_start(), true);
+        }
+    }
+    (trimmed, false)
+}
+
+fn is_eligible_raw_copy(segment: &Segment) -> bool {
+    segment.key.is_none()
+        && matches!(
+            segment.kind,
+            Kind::UserRequest | Kind::AssistantNote | Kind::Decision | Kind::Constraint
+        )
+        && segment.tool.is_none()
+        && !segment.recalled
+        && segment.text.split_whitespace().nth(2).is_some()
+}
+
+fn same_copy_scope(left: &Segment, right: &Segment) -> bool {
+    left.project == right.project && left.harness == right.harness && left.session == right.session
 }
 
 pub(super) fn is_superseded(segment: &Segment, latest: &LatestKeys) -> bool {
@@ -242,7 +288,46 @@ pub(super) fn arrange_keyed<T: Copy>(
         }
     }
     arranged.extend(tail);
+    rotate_current_copy_triplets(&mut arranged, &ordered, latest);
     arranged
+}
+
+fn rotate_current_copy_triplets<T: Copy>(
+    arranged: &mut [(T, Segment)],
+    candidates: &[(T, Segment)],
+    latest: &LatestKeys,
+) {
+    for index in 0..arranged.len().saturating_sub(2) {
+        let raw = &arranged[index].1;
+        let current = &arranged[index + 1].1;
+        let old = &arranged[index + 2].1;
+        let Some(group) = group_of(current, latest) else {
+            continue;
+        };
+        if !is_eligible_raw_copy(raw)
+            || group_of(old, latest).as_ref() != Some(&group)
+            || is_superseded(current, latest)
+            || !is_superseded(old, latest)
+            || current.tool.is_some()
+            || current.recalled
+            || old.tool.is_some()
+            || old.recalled
+            || !same_copy_scope(raw, current)
+            || !same_copy_scope(raw, old)
+            || old.ts >= raw.ts
+            || raw.ts > current.ts
+            || !copy_text_matches(&raw.text, &current.text)
+            || copy_text_matches(&raw.text, &old.text)
+            || candidates.iter().any(|(_, candidate)| {
+                candidate.key.as_ref().is_some_and(|key| key != &group.1)
+                    && same_copy_scope(raw, candidate)
+                    && copy_text_matches(&raw.text, &candidate.text)
+            })
+        {
+            continue;
+        }
+        arranged[index..index + 3].rotate_left(1);
+    }
 }
 
 fn promoted_copy_slots(
@@ -252,15 +337,7 @@ fn promoted_copy_slots(
 ) -> HashMap<usize, (String, String)> {
     let mut promotions = HashMap::new();
     for (copy_index, (_, copy)) in ordered.iter().enumerate() {
-        if copy.key.is_some()
-            || !matches!(
-                copy.kind,
-                Kind::UserRequest | Kind::AssistantNote | Kind::Decision | Kind::Constraint
-            )
-            || copy.tool.is_some()
-            || copy.recalled
-            || copy.text.split_whitespace().nth(2).is_none()
-        {
+        if !is_eligible_raw_copy(copy) {
             continue;
         }
         let text = copy.text.trim();
@@ -273,7 +350,7 @@ fn promoted_copy_slots(
                 || candidate.project != copy.project
                 || candidate.harness != copy.harness
                 || candidate.session != copy.session
-                || candidate.text.trim() != text
+                || !copy_text_matches(text, candidate.text.trim())
                 || copy.ts > candidate.ts
                 || !is_superseded(candidate, latest)
             {
@@ -301,10 +378,10 @@ fn promoted_copy_slots(
                 candidate.key.is_some()
                     && candidate.project == copy.project
                     && !is_superseded(candidate, latest)
-                    && candidate.text.trim() == text
-            }) || currents
-                .values()
-                .any(|current| current.project == copy.project && current.text.trim() == text);
+                    && copy_text_matches(text, candidate.text.trim())
+            }) || currents.values().any(|current| {
+                current.project == copy.project && copy_text_matches(text, current.text.trim())
+            });
             if !has_current_copy {
                 promotions.insert(copy_index, group);
             }
@@ -566,5 +643,215 @@ mod tests {
             &HashMap::from([(("p".into(), "decision".into()), current)]),
         );
         assert_eq!(no_recalled_match[0].1.id, copy.id);
+    }
+
+    #[test]
+    fn only_explicit_labels_relax_the_exact_copy_rule() {
+        assert!(copy_text_matches("Decision: Go blue", "Decision: Go blue"));
+        assert!(!copy_text_matches("Decision: Go blue", "Go blue"));
+        assert!(!copy_text_matches("Use port 123", "Use  port 123"));
+        assert!(copy_text_matches(
+            "Use port 123",
+            "DECISION: Use  port 123."
+        ));
+        assert!(!copy_text_matches(
+            "Use port 123",
+            "Decision: Use port 123?"
+        ));
+    }
+
+    #[test]
+    fn labeled_copy_promotes_current_and_newest_superseded_version() {
+        let (old, current, _, latest) = fixture();
+        let labeled = segment(
+            8,
+            None,
+            " User decision: Use the stable blue release. ",
+            Kind::AssistantNote,
+            0,
+        );
+        let older = segment(
+            9,
+            Some("decision"),
+            "Use the stable blue release",
+            Kind::Decision,
+            0,
+        );
+        let arranged = arrange_keyed(
+            vec![
+                (9, labeled.clone()),
+                (2, old.clone()),
+                (1, older.clone()),
+                (0, current.clone()),
+            ],
+            &latest,
+            &HashMap::new(),
+        );
+        assert_eq!(arranged[0].1.id, current.id);
+        assert_eq!(arranged[1].1.id, old.id);
+        assert_eq!(arranged[2].1.id, labeled.id);
+        assert_eq!(arranged[3].1.id, older.id);
+    }
+
+    #[test]
+    fn labeled_copy_matching_rejects_changed_content_and_unknown_labels() {
+        let (old, current, _, latest) = fixture();
+        for text in [
+            "Decision: Use the stable blue releases",
+            "Decision: Use the stable blue release now",
+            "Decision: Use the stable blue release 2",
+            "Decision: Do not use the stable blue release",
+            "Reason: Use the stable blue release",
+            "Decision: Use the stable blue * release",
+            "Decision: Use the stable blue? release",
+            "Decision: Use the stable .dotfile release",
+            "Decision: Keep blue",
+            "Decision Use the stable blue release",
+        ] {
+            let copy = segment(11, None, text, Kind::UserRequest, 0);
+            let arranged = arrange_keyed(
+                vec![(9, copy.clone()), (1, old.clone())],
+                &latest,
+                &HashMap::from([(("p".into(), "decision".into()), current.clone())]),
+            );
+            assert_eq!(arranged[0].1.id, copy.id, "{text}");
+        }
+    }
+
+    #[test]
+    fn current_copy_under_another_key_vetoes_labeled_old_match() {
+        let (_, target_current, raw, latest) = fixture();
+        let labeled_old = segment(
+            12,
+            Some("decision"),
+            "Decision: Use the stable blue release.",
+            Kind::Decision,
+            1,
+        );
+        let other_current = segment(
+            13,
+            Some("other"),
+            "User decision: Use the stable blue release",
+            Kind::Decision,
+            2,
+        );
+        let mut all_latest = latest;
+        all_latest.insert(
+            ("p".into(), "other".into()),
+            crate::key::KeyLatest::from_segment(&other_current),
+        );
+        let arranged = arrange_keyed(
+            vec![
+                (9, raw.clone()),
+                (2, labeled_old),
+                (0, target_current.clone()),
+                (3, other_current.clone()),
+            ],
+            &all_latest,
+            &HashMap::from([
+                (("p".into(), "decision".into()), target_current),
+                (("p".into(), "other".into()), other_current),
+            ]),
+        );
+        assert_eq!(arranged[0].1.id, raw.id);
+    }
+
+    #[test]
+    fn current_copy_triplet_moves_current_and_old_into_top_two() {
+        let (old, current, _, latest) = fixture();
+        for (raw_text, current_text) in [
+            (
+                "Use the stable green release",
+                "Use the stable green release",
+            ),
+            (
+                "Use the stable green release",
+                "Decision: Use the stable green release",
+            ),
+        ] {
+            let mut raw = segment(20, None, raw_text, Kind::UserRequest, 2);
+            raw.ts = current.ts - Duration::hours(1);
+            let mut current = current.clone();
+            current.text = current_text.into();
+            let arranged = arrange_keyed(
+                vec![(9, raw.clone()), (0, current.clone()), (1, old.clone())],
+                &latest,
+                &HashMap::new(),
+            );
+            assert_eq!(
+                arranged.iter().map(|(_, item)| item.id).collect::<Vec<_>>(),
+                [current.id, old.id, raw.id]
+            );
+            assert_eq!(
+                arranged.iter().map(|(score, _)| *score).collect::<Vec<_>>(),
+                [0, 1, 9]
+            );
+        }
+    }
+
+    #[test]
+    fn current_copy_triplet_does_not_rotate_after_current_or_on_ambiguity() {
+        let (old, current, _, latest) = fixture();
+        let mut raw = segment(
+            21,
+            None,
+            "Use the stable green release",
+            Kind::UserRequest,
+            4,
+        );
+        let after_current = arrange_keyed(
+            vec![(9, raw.clone()), (0, current.clone()), (1, old.clone())],
+            &latest,
+            &HashMap::new(),
+        );
+        assert_eq!(after_current[0].1.id, raw.id);
+
+        raw.ts = current.ts - Duration::hours(1);
+        let mut other_latest = latest;
+        let other_current = segment(
+            22,
+            Some("other"),
+            "Decision: Use the stable green release",
+            Kind::Decision,
+            3,
+        );
+        other_latest.insert(
+            ("p".into(), "other".into()),
+            crate::key::KeyLatest::from_segment(&other_current),
+        );
+        let ambiguous = arrange_keyed(
+            vec![
+                (9, raw.clone()),
+                (0, current.clone()),
+                (1, old),
+                (2, other_current.clone()),
+            ],
+            &other_latest,
+            &HashMap::from([
+                (("p".into(), "decision".into()), current),
+                (("p".into(), "other".into()), other_current),
+            ]),
+        );
+        assert_eq!(ambiguous[0].1.id, raw.id);
+    }
+
+    #[test]
+    fn current_copy_triplet_requires_strict_old_to_copy_timestamp_order() {
+        let (old, current, _, latest) = fixture();
+        for hours in [1, 4] {
+            let raw = segment(
+                23,
+                None,
+                "Use the stable green release",
+                Kind::UserRequest,
+                hours,
+            );
+            let arranged = arrange_keyed(
+                vec![(9, raw.clone()), (0, current.clone()), (1, old.clone())],
+                &latest,
+                &HashMap::new(),
+            );
+            assert_eq!(arranged[0].1.id, raw.id);
+        }
     }
 }
