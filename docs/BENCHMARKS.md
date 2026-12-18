@@ -571,6 +571,20 @@ The first eight IDs matched the baseline in order on every question. Sandbox his
 
 Do not change the default: the first variant displaced unrelated answers, the second missed the historical gains, and neither improves the default eight. These were one-pass experiments on previously inspected data, not daemon measurements or evidence of task intent.
 
+## Local mixed embedder pilot
+
+2026-12-18. Compared V6b with a one-epoch continuation trained on 138 mixed examples (`luckynee/my-embedder` at `8c4e8f4ac8ed`, `train/local_pilot_holdout.json` and `RESULTS.md`). Used the same release `mementod` for both, separate throwaway SQLite databases on port 18592 and absolute model directories. Verified 64 stored segments per database, distinct model markers (`local/e36e0bc53b8a...` and `local/e1c58589fab7...`) and no embedded reply context.
+
+SeedShelf has 24 changed facts (12 user, 12 assistant) and eight task histories. Ingest each version pair in its own OpenCode session three days apart, with no keys or attached questions. Mark the task lists as tasks. Restart after ingest, run project search at `k=8`, and score the exact source for the requested version. The 136 queries include five variants per current fact and a historical and current question per task pair.
+
+| Cutoff | V6b | Pilot | Gains | Losses |
+| --- | ---: | ---: | ---: | ---: |
+| First | 67 | 71 | 4 | 0 |
+| Top five | 110 | 111 | 1 | 0 |
+| Top eight | 119 | 121 | 2 | 0 |
+
+The two top-eight gains came from one raw and one vague query. Both models found all eight historical tasks in five but ranked none first; both found seven current tasks in eight and ranked six first. This small synthetic test does not establish a task-history fix or a gain at scale. In a separate dense-only check on four validation repositories, first-place hits fell from 51 to 50 of 96 full questions (one gain, two losses); top-five hits stayed at 83. Keep V6b.
+
 ## Replies embedded with their question
 
 - **Date and environment:** 2026-12-16; throwaway release `mementod` builds on scratch data directories and non-default ports; embedder `local/pilot123-v6b` (luckynee/my-embedder v6b, CLS pooling, staged Candle cache).
