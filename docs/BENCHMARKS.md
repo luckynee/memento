@@ -557,6 +557,12 @@ This checks disambiguation when a line number is known. It does not test questio
 - Unit behaviour changes: a weaker hit matching one of two identifiers on a boundary no longer outranks a stronger substring-only hit (1.075 vs 1.15); in the golden query fixture, `file-edit` and `read-file` move from rank 4 to 6 for their identifier queries. The newest task snapshot now moves up to its session's best-ranked task position, directly followed by one older snapshot.
 - Caveats: the fresh set has 6 sessions and one author; v3 held-out has 76 questions; the 30k store's distractors are newer than its targets.
 
+### Caps on older task snapshots (#18)
+
+2026-12-18. Offline V6b replay in `luckynee/my-embedder` (`feedback/retention_bench.py --arrangement --first-stage-only --repeats 1`, see `RESULTS.md` under "Capping older tasks in the first six"). On scratch copies, place the newest snapshot at its session's best position, keep older ones in scored order without historical word rules, and defer near-repeats. Allow one or two older snapshots per session in the first six when alternatives exist. Compare against shipped grouping.
+
+Of 34 sandbox historical queries, shipped / cap one / cap two found 18 / 17 / 20 answers in six. All three found 22/29 current, 30/34 general and 146/203 Pilot-3 30k answers. On v3, development scored 157 / 156 / 159 of 180 and held-out scored 66 / 66 / 64 of 76. Neither cap gained the required three historical answers without held-out losses. Keep the shipped policy. The previously inspected splits are regression checks, not new independent evidence. No latency conclusion from this single pass.
+
 ## Replies embedded with their question
 
 - **Date and environment:** 2026-12-16; throwaway release `mementod` builds on scratch data directories and non-default ports; embedder `local/pilot123-v6b` (luckynee/my-embedder v6b, CLS pooling, staged Candle cache).
