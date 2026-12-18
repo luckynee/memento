@@ -563,6 +563,14 @@ This checks disambiguation when a line number is known. It does not test questio
 
 Of 34 sandbox historical queries, shipped / cap one / cap two found 18 / 17 / 20 answers in six. All three found 22/29 current, 30/34 general and 146/203 Pilot-3 30k answers. On v3, development scored 157 / 156 / 159 of 180 and held-out scored 66 / 66 / 64 of 76. Neither cap gained the required three historical answers without held-out losses. Keep the shipped policy. The previously inspected splits are regression checks, not new independent evidence. No latency conclusion from this single pass.
 
+#### Restoring task history below the default eight (#18)
+
+2026-12-18. Offline diagnostic on the same three V6b copies. For each of 556 questions, reuse one query embedding and candidate context. When grouped collapse applies, keep its first eight positions, then append the remaining candidates from `my-embedder`'s `feedback/retrieval_diag.py::arrange_tasks_in_place`, skipping already emitted indices. Keyed arrangement still runs afterward. Check final IDs and exact target source ranks through 50.
+
+The first eight IDs matched the baseline in order on every question. Sandbox historical answers rose from 21 to 30 of 34 at 20 and from 22 to 34 at 50, but general answers fell from 33 to 32 at 20 and 34 to 33 at 50. Current answers and Pilot-3 30k were unchanged at both depths. v3 development gained six and lost one at 50; v3 held-out stayed at 74/76. A second variant restored scored order after eight only if the first two pre-grouping hits were tasks from the same harness and session. It preserved the general answers but recovered none of the 12 historical misses at 50.
+
+Do not change the default: the first variant displaced unrelated answers, the second missed the historical gains, and neither improves the default eight. These were one-pass experiments on previously inspected data, not daemon measurements or evidence of task intent.
+
 ## Replies embedded with their question
 
 - **Date and environment:** 2026-12-16; throwaway release `mementod` builds on scratch data directories and non-default ports; embedder `local/pilot123-v6b` (luckynee/my-embedder v6b, CLS pooling, staged Candle cache).
