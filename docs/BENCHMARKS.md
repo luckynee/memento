@@ -685,6 +685,43 @@ With the [guarded copy ordering](DESIGN.md#keyed-decisions-explicit-supersession
 
 In a separate session, each of `5173`, `4410` and `8863` appeared in `Use port <value> for the dashboard dev server` followed a second later by a `dashboard.port` decision. Versions were one day apart. With either `Decision:` or `User decision:` labels, `Which dashboard dev port do we use?` and the original 5173 instruction both returned the 8863 and 4410 notes at `k = 2`. After a fourth-day unkeyed 5173 reversal, that raw message ranked first for both queries. The first two hits matched the prefix at `k = 8`. This tests wrappers and duplicate ordering, not arbitrary paraphrases or changes without keyed evidence.
 
+#### Reworded versions by vector similarity (#28)
+
+2026-12-19, [issue #28](https://github.com/luckynee/memento/issues/28). When a fact changes in chat without a keyed note, the two replies are usually reworded ("Within fourteen days of purchase." then "Up to 21 days after purchase."), so the 0.8 shingle rule does not group them and the older value often ranks first. The change also links same-kind unkeyed hits whose stored search vectors have cosine >= a threshold, with complete linkage across vector merges (see [version ordering](DESIGN.md)).
+
+**Setup.** Same benchmark and fixture as [paired reply context and version ordering](#paired-reply-context-and-version-ordering), run with `scripts/reply-versions-bench.py` on throwaway daemons. Baseline: release `mementod` from `27cb33e50589`, which reproduced the recorded context rows for both models. Candidate: a release build of the change with a temporary threshold override that was removed before commit. Models: V6b (`local/pilot123-v6b`) and Snowflake Arctic Embed S (default), default query prefix, CPU. The primary arm is `context-unkeyed`. Current is first / in eight across 32 direct and vague questions. History is first / in two / in eight across 16 questions. Unchanged is the 16 related control facts ranked first.
+
+Rule set before scoring: pick one threshold from {0.80, 0.85, 0.88, 0.90, 0.92, 0.95} on dev only. Pick the one that maximizes current first summed over both models, keeping per model no loss in unchanged first, current in eight, history in eight or keyed-arm current first. Then run holdout once. Adopt if current first gains at least two per model with no loss on the same guards.
+
+Dev sweep, `context-unkeyed` (keyed-arm current first was unchanged at 31/32 V6b and 28/32 Arctic in every row):
+
+| Threshold | V6b current | V6b history first / in 8 | Arctic current | Arctic history first / in 8 | Arctic unchanged |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 17 / 31 | 5 / 15 | 14 / 31 | 5 / 15 | 16 |
+| 0.80 | 30 / 31 | 0 / 15 | 24 / 31 | 0 / 10 | 15 |
+| 0.85 | 25 / 31 | 3 / 15 | 27 / 30 | 0 / 14 | 16 |
+| 0.88 | 23 / 31 | 4 / 15 | 27 / 32 | 0 / 15 | 16 |
+| 0.90 | 21 / 31 | 4 / 15 | 28 / 32 | 1 / 15 | 16 |
+| 0.92 | 21 / 31 | 4 / 15 | 26 / 32 | 2 / 15 | 16 |
+| 0.95 | 19 / 31 | 4 / 15 | 20 / 31 | 4 / 15 | 16 |
+
+V6b unchanged facts stayed 16/16 at every threshold. 0.80 and 0.85 failed the Arctic guards, and 0.88 had the largest passing sum (50).
+
+Holdout at 0.88, `context-unkeyed`:
+
+| Model | Build | Current first / in 8 | Old value above new on current | History first / in 2 / in 8 | Unchanged | Keyed current first | Median search |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V6b | Baseline | 12 / 30 | 18 | 3 / 6 / 16 | 16 | 27 / 32 | 25.0 ms |
+| V6b | 0.88 | 18 / 30 | 12 | 1 / 5 / 16 | 16 | 27 / 32 | 27.9 ms |
+| Arctic | Baseline | 11 / 27 | 17 | 2 / 4 / 15 | 16 | 27 / 32 | 26.9 ms |
+| Arctic | 0.88 | 26 / 29 | 1 | 0 / 3 / 15 | 16 | 27 / 32 | 27.5 ms |
+
+The adoption rule passed (+6 V6b, +15 Arctic). As with keyed groups, the older value now rarely ranks first on historical questions, but it stays in eight. History top two fell by one in each holdout run and from 8 to 5 on Arctic dev.
+
+**Real-data check.** The synthetic sets contain only user and assistant messages. A read-only copy of a developer's memory database (2,853 V6b segments) was searched by the release binary from `27cb33e50589` and by the change, on throwaway daemons with project scope, using each of its 205 user requests as the query. A run of the baseline binary against itself changed nothing. With vector links for every kind, top-eight order changed for 40 queries and membership for 32. Almost all of the 68 reordered pairs at cosine >= 0.88 were commands, file reads and file writes with similar structure, such as different `git commit` commands or `grep` and `read` of the same file, not versions of one fact. Vector links were therefore limited to prose kinds (user requests, assistant notes, decisions and constraints). After that change, order changed for 16 queries and membership for 9. In each of the 9, a newer message from the same thread replaced an older one: a fix plan became its result, "ok let's push" became "ok i pushed", or duplicate requests swapped. The synthetic results above were identical with the restriction in all four model and split runs.
+
+**Caveats.** These are small paired synthetic projects with two versions per fact, not the long-session set in the issue, so the issue's 19% figure was not re-measured. The best threshold depends on the model: V6b alone did best at 0.80 on dev, and Arctic at 0.90. A single constant favors Arctic on these sets, and other embedders are untested. An earlier, discarded implementation also ran holdout at 0.80, 0.90 and 0.95, but those results were not used to choose the threshold. Search time differences are within run-to-run noise.
+
 ### Warm duplicate checks on repeated flushes
 
 2026-12-17, [issue #26](https://github.com/luckynee/memento/issues/26). Compared the pre-change release binary with a local release build using the shared dense cache and top-three selection. Each run started a fresh isolated daemon on its own copy of the 88-segment clinic database above, with the same V6b weights. To stress duplicate checking, the fixture added 10,000 copies of the first reply with distinct segment and source IDs, retaining the original vectors and metadata. The client resubmitted the final user/reply pair with unchanged IDs 22 times, discarded two warmups and timed each remaining `/v1/ingest` round trip. Both builds returned two stored segments and no duplicates on the final flush.

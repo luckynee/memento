@@ -54,6 +54,7 @@ impl RerankConfig {
     pub const DEFAULT_QUESTION_REQUEST_FACTOR: f32 = 0.6;
     pub const DEFAULT_ABSENCE_FACTOR: f32 = 0.4;
     pub const DEFAULT_VERSION_SIMILARITY: f32 = 0.8;
+    pub const DEFAULT_VERSION_VECTOR_SIMILARITY: f32 = 0.88;
     pub const VERSION_ORDER_WINDOW: usize = 50;
 }
 
@@ -326,6 +327,7 @@ mod tests {
         assert!(!policy.rerank.widen_historical_task_detection);
         assert_eq!(policy.rerank.task_collapse_keep_older, 1);
         assert_eq!(RerankConfig::DEFAULT_VERSION_SIMILARITY, 0.8);
+        assert_eq!(RerankConfig::DEFAULT_VERSION_VECTOR_SIMILARITY, 0.88);
         assert_eq!(RerankConfig::VERSION_ORDER_WINDOW, 50);
         assert_eq!(
             policy.echo.min_token_length,

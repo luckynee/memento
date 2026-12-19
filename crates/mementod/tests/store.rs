@@ -458,7 +458,7 @@ async fn run_test(store: &Store) -> anyhow::Result<()> {
         ..Default::default()
     };
     let hits = store.hybrid_candidates("segment.rs", &all, 50).await?;
-    assert!(hits.iter().any(|(segment, _)| segment.id == lexical.id));
+    assert!(hits.iter().any(|(segment, _, _)| segment.id == lexical.id));
     store.mark_recalled(&[lexical.id]).await?;
     store.mark_recalled(&[lexical.id]).await?;
     assert!(
@@ -471,7 +471,7 @@ async fn run_test(store: &Store) -> anyhow::Result<()> {
     let hits = store
         .hybrid_candidates("semantic memory vector embedding", &all, 50)
         .await?;
-    assert!(hits.iter().any(|(segment, _)| segment.id == semantic.id));
+    assert!(hits.iter().any(|(segment, _, _)| segment.id == semantic.id));
     assert_eq!(store.scroll_segments(&all).await?.len(), 2);
     assert_eq!(store.count_by_kind(&all).await?.get("file_ref"), Some(&2));
     let session = SessionRecord {
@@ -1133,7 +1133,7 @@ async fn sqlite_ingest_reuses_stored_vectors_for_unchanged_chunks() {
         .await
         .unwrap()
         .into_iter()
-        .find(|(segment, _)| segment.id == retried[1].id)
+        .find(|(segment, _, _)| segment.id == retried[1].id)
         .unwrap();
     assert!(cached.0.recalled);
 }

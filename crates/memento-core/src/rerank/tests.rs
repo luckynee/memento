@@ -28,6 +28,7 @@ fn candidate(source: &str, hours: i64, score: f32) -> Candidate {
             paths: Vec::new(),
         },
         fused_score: score,
+        vector: None,
     }
 }
 

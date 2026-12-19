@@ -73,13 +73,14 @@ pub(crate) async fn search_hits(
         .await
         .map_err(ServiceError::Store)?
         .into_iter()
-        .filter(|(segment, _)| {
+        .filter(|(segment, _, _)| {
             !hidden.contains(&segment_session_key(segment))
                 && !is_excluded_source(segment, request, &excluded_sources)
         })
-        .map(|(segment, fused_score)| Candidate {
+        .map(|(segment, fused_score, vector)| Candidate {
             segment,
             fused_score,
+            vector: Some(vector.into()),
         })
         .collect::<Vec<_>>();
     let keyed = latest_keyed_segments(store, &candidates, &hidden).await?;
