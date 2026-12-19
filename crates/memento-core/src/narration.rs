@@ -20,32 +20,50 @@ pub(crate) const MEASUREMENT_UNITS: &[&str] = &[
     "ms", "s", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days", "kb",
     "mb", "gb", "mib", "gib",
 ];
-const BARE_ASSISTANT_ACKNOWLEDGEMENTS: &[&str] = &[
-    "got it",
-    "no problem",
-    "committed",
-    "done",
-    "thanks",
-    "thank you",
-    "you're welcome",
-    "you are welcome",
-    "sure",
-    "understood",
+const FILLER_WORDS: &[&str] = &[
+    "great",
+    "sounds",
+    "good",
+    "welcome",
+    "back",
+    "noted",
     "okay",
     "ok",
+    "done",
+    "changed",
+    "updated",
+    "got",
+    "it",
+    "thanks",
+    "sure",
+    "understood",
+    "makes",
+    "sense",
+    "perfect",
+    "i'll",
+    "committed",
+    "thank",
+    "you",
+    "you're",
+    "the",
+    "file",
+    "i",
+    "are",
 ];
 
 pub(crate) fn is_bare_assistant_acknowledgement(text: &str) -> bool {
     let text = text.trim();
-    if text.len() > 32 || text.ends_with('?') {
+    if text.chars().count() > 40 || text.ends_with('?') || text.chars().any(char::is_numeric) {
         return false;
     }
-    let normalized = text
-        .trim_end_matches(['.', '!', ','])
-        .trim()
-        .replace('’', "'")
-        .to_lowercase();
-    BARE_ASSISTANT_ACKNOWLEDGEMENTS.contains(&normalized.as_str())
+    let normalized = text.replace('’', "'").to_lowercase();
+    let words: Vec<&str> = normalized
+        .split(|character: char| {
+            character.is_whitespace() || ['.', ',', '!', ';'].contains(&character)
+        })
+        .filter(|word| !word.is_empty())
+        .collect();
+    !words.is_empty() && words.len() <= 6 && words.iter().all(|word| FILLER_WORDS.contains(word))
 }
 
 pub fn is_progress_narration(text: &str) -> bool {
@@ -137,31 +155,53 @@ mod tests {
     use super::{is_bare_assistant_acknowledgement, is_progress_narration, is_tool_preamble};
 
     #[test]
-    fn recognizes_only_exact_bare_acknowledgements() {
+    fn recognizes_short_notes_made_only_of_filler_words() {
         for text in [
             "Got it.",
             "got it!",
             "GOT IT",
-            "No problem.",
             "Committed.",
             "Thanks!",
             "Thank you.",
             "You’re welcome.",
+            "You are welcome.",
+            "Great.",
+            "Sounds good.",
+            "Welcome back.",
+            "Makes sense, noted.",
+            "Updated the file.",
+            "I got it.",
+            " Great!!!Okay;noted,thanks. ",
         ] {
             assert!(is_bare_assistant_acknowledgement(text), "{text}");
         }
         for text in [
-            "I got it.",
+            "No problem.",
             "Done. The fix is in src/main.rs.",
+            "The logs are clean.",
+            "Pushed to main.",
             "Committed the fix.",
-            "Use port 7377.",
             "The task is done.",
-            "/tmp/output",
+            "Use port 7377.",
             "Sure, I will check.",
+            "/tmp/output",
             "Done?",
+            "Yes.",
+            "No.",
+            "great 12",
+            "...",
         ] {
             assert!(!is_bare_assistant_acknowledgement(text), "{text}");
         }
+    }
+
+    #[test]
+    fn filler_limits_count_characters_and_words_independently() {
+        let note = "You’re welcome; perfect, thanks! Got it.";
+        assert_eq!(note.chars().count(), 40);
+        assert!(is_bare_assistant_acknowledgement(note));
+        assert!(!is_bare_assistant_acknowledgement(&format!("{note}!")));
+        assert!(!is_bare_assistant_acknowledgement("Ok ok ok ok ok ok ok"));
     }
 
     #[test]
