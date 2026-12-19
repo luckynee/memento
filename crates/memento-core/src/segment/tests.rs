@@ -92,7 +92,7 @@ fn skips_only_unkeyed_bare_assistant_acknowledgements() {
     decision_acknowledgement.kind_hint = Some(Kind::Decision);
     let outcome = run(
         vec![
-            item(Role::Assistant, "Got it."),
+            item(Role::Assistant, "Great."),
             item(Role::User, "Got it."),
             decision_acknowledgement,
             keyed_acknowledgement,

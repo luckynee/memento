@@ -35,7 +35,7 @@ fn input(segments: Vec<Segment>) -> DigestInput {
 fn subagent_profile_filters_latest_request_and_short_notes() {
     let data = input(vec![
         segment(Kind::UserRequest, "old", 0, "old request"),
-        segment(Kind::AssistantNote, "short", 1, " Noted. "),
+        segment(Kind::AssistantNote, "short", 1, " Tests pass. "),
         segment(Kind::AssistantNote, "boundary", 2, &"é".repeat(40)),
         segment(Kind::UserRequest, "new", 3, "delegate this task"),
     ]);
@@ -45,12 +45,12 @@ fn subagent_profile_filters_latest_request_and_short_notes() {
         render_digest_with_profile(&data, 4000, DigestProfile::Default)
     );
     assert!(default.text.contains("delegate this task"));
-    assert!(default.text.contains("Noted."));
+    assert!(default.text.contains("Tests pass."));
     let filtered = render_digest_with_profile(&data, 4000, DigestProfile::Subagent);
     assert!(filtered.text.contains("parent session's memory"));
     assert!(filtered.text.contains("old request"));
     assert!(!filtered.text.contains("delegate this task"));
-    assert!(!filtered.text.contains("Noted."));
+    assert!(!filtered.text.contains("Tests pass."));
     assert!(filtered.text.contains(&"é".repeat(40)));
     assert_eq!(filtered.segments, 2);
 }

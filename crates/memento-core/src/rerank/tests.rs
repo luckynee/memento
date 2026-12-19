@@ -89,7 +89,7 @@ fn progress_narration_is_filtered_before_normalization_and_recency() {
 fn bare_acknowledgements_are_filtered_even_when_progress_filter_is_disabled() {
     let mut acknowledgement = candidate("ack", 0, 1.0);
     acknowledgement.segment.kind = Kind::AssistantNote;
-    acknowledgement.segment.text = "No problem.".into();
+    acknowledgement.segment.text = "Great.".into();
     let mut answer = candidate("answer", 0, 1.0);
     answer.segment.kind = Kind::AssistantNote;
     answer.segment.text = "No problem. The path is src/main.rs.".into();
