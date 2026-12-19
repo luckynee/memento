@@ -124,6 +124,7 @@ fn rerank_snapshot(segments: &[Segment], query: &str) -> Value {
         .map(|(index, segment)| Candidate {
             segment: segment.clone(),
             fused_score: (segments.len() - index) as f32,
+            vector: None,
         })
         .collect();
     let hits = rerank(query, candidates, &RerankConfig::default(), 50);
@@ -195,6 +196,7 @@ fn candidate_for(segments: &[Segment], source_id: &str, fused_score: f32) -> Can
             .unwrap_or_else(|| panic!("missing fixture segment {source_id}"))
             .clone(),
         fused_score,
+        vector: None,
     }
 }
 
@@ -621,6 +623,7 @@ fn ranking_golden() {
             .unwrap()
             .clone(),
         fused_score,
+        vector: None,
     })
     .collect();
     let candidates = candidates
@@ -649,6 +652,7 @@ fn ranking_golden() {
             .unwrap()
             .clone(),
         fused_score,
+        vector: None,
     })
     .collect();
     snapshot_json(

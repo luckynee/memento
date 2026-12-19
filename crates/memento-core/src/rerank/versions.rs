@@ -1,7 +1,9 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use crate::equivalence::{SHINGLE_WORDS, restatement_tokens, shingle_words};
+use crate::key::cosine_similarity;
 use crate::protocol::Kind;
 use crate::segment::Segment;
 
@@ -36,11 +38,19 @@ pub(super) fn defer_restatements<T>(ordered: Vec<(T, Segment)>) -> Vec<(T, Segme
 pub(super) fn order_versions_newest_first<T>(
     ordered: Vec<(T, Segment)>,
     similarity: f32,
+    vector_similarity: f32,
     window: usize,
+    vectors: &HashMap<uuid::Uuid, Option<Arc<[f32]>>>,
 ) -> Vec<(T, Segment)> {
     let window_len = ordered.len().min(window);
+    let groups = version_groups(
+        &ordered[..window_len],
+        similarity,
+        vector_similarity,
+        vectors,
+    );
     let mut source_for_position: Vec<usize> = (0..ordered.len()).collect();
-    for positions in version_groups(&ordered[..window_len], similarity) {
+    for positions in groups {
         let mut newest_first = positions.clone();
         newest_first.sort_by(|left, right| ordered[*right].1.ts.cmp(&ordered[*left].1.ts));
         for (slot, source) in positions.into_iter().zip(newest_first) {
@@ -56,7 +66,12 @@ pub(super) fn order_versions_newest_first<T>(
 
 type ShingleIds = Vec<[usize; SHINGLE_WORDS]>;
 
-fn version_groups<T>(window: &[(T, Segment)], similarity: f32) -> Vec<Vec<usize>> {
+fn version_groups<T>(
+    window: &[(T, Segment)],
+    similarity: f32,
+    vector_similarity: f32,
+    vectors: &HashMap<uuid::Uuid, Option<Arc<[f32]>>>,
+) -> Vec<Vec<usize>> {
     let mut vocabulary = HashMap::new();
     let eligible: Vec<(usize, ShingleIds)> = window
         .iter()
@@ -79,15 +94,69 @@ fn version_groups<T>(window: &[(T, Segment)], similarity: f32) -> Vec<Vec<usize>
             }
         }
     }
-    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (index, (position, _)) in eligible.iter().enumerate() {
+    let mut groups = BTreeMap::<usize, Vec<usize>>::new();
+    for index in 0..eligible.len() {
         let root = find(&mut parents, index);
-        groups.entry(root).or_default().push(*position);
+        groups.entry(root).or_default().push(index);
+    }
+    let mut groups = groups.into_values().collect::<Vec<_>>();
+    let mut group_index = 0;
+    while group_index < groups.len() {
+        let mut later_index = group_index + 1;
+        while later_index < groups.len() {
+            let complete_link = groups[group_index].iter().all(|left_index| {
+                groups[later_index].iter().all(|right_index| {
+                    let (left_position, left_shingles) = &eligible[*left_index];
+                    let (right_position, right_shingles) = &eligible[*right_index];
+                    linked_versions(
+                        &window[*left_position].1,
+                        left_shingles,
+                        &window[*right_position].1,
+                        right_shingles,
+                        similarity,
+                        vector_similarity,
+                        vectors,
+                    )
+                })
+            });
+            if complete_link {
+                let members = groups.remove(later_index);
+                groups[group_index].extend(members);
+            } else {
+                later_index += 1;
+            }
+        }
+        group_index += 1;
     }
     groups
-        .into_values()
-        .filter(|positions| positions.len() > 1)
+        .into_iter()
+        .filter(|members| members.len() > 1)
+        .map(|members| members.into_iter().map(|index| eligible[index].0).collect())
         .collect()
+}
+
+fn linked_versions(
+    left: &Segment,
+    left_shingles: &[[usize; SHINGLE_WORDS]],
+    right: &Segment,
+    right_shingles: &[[usize; SHINGLE_WORDS]],
+    similarity: f32,
+    vector_similarity: f32,
+    vectors: &HashMap<uuid::Uuid, Option<Arc<[f32]>>>,
+) -> bool {
+    if left.kind != right.kind || same_source(left, right) {
+        return false;
+    }
+    if sorted_jaccard(left_shingles, right_shingles) >= similarity {
+        return true;
+    }
+    let (Some(Some(left_vector)), Some(Some(right_vector))) =
+        (vectors.get(&left.id), vectors.get(&right.id))
+    else {
+        return false;
+    };
+    left_vector.len() == right_vector.len()
+        && cosine_similarity(left_vector, right_vector) >= vector_similarity
 }
 
 fn shingle_ids(text: &str, vocabulary: &mut HashMap<String, usize>) -> ShingleIds {
@@ -167,6 +236,35 @@ fn union(parents: &mut [usize], left: usize, right: usize) {
 mod tests {
     use super::*;
     use crate::equivalence::shingle_jaccard;
+    use crate::protocol::Kind;
+    use chrono::{TimeZone, Utc};
+    use uuid::Uuid;
+
+    fn version(id: u128, source: &str, text: &str, hours: i64) -> Segment {
+        Segment {
+            id: Uuid::from_u128(id),
+            harness: "h".into(),
+            project: "p".into(),
+            session: source.into(),
+            kind: Kind::Decision,
+            text: text.into(),
+            source_id: source.into(),
+            chunk_index: 0,
+            ts: Utc.timestamp_opt(hours * 3600, 0).single().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: Vec::new(),
+        }
+    }
+
+    fn vector_links(vectors: &[(u128, &[f32])]) -> HashMap<Uuid, Option<Arc<[f32]>>> {
+        vectors
+            .iter()
+            .map(|(id, vector)| (Uuid::from_u128(*id), Some(Arc::from(*vector))))
+            .collect()
+    }
 
     #[test]
     fn interned_shingle_jaccard_matches_string_shingle_jaccard() {
@@ -191,5 +289,116 @@ mod tests {
                 "{left} | {right}"
             );
         }
+    }
+
+    #[test]
+    fn vector_similarity_orders_reworded_versions_newest_first() {
+        let ordered = vec![
+            (
+                (),
+                version(1, "old", "Within fourteen days of purchase.", 1),
+            ),
+            ((), version(2, "new", "Up to 21 days after purchase.", 2)),
+        ];
+        let vectors = vector_links(&[(1, &[1.0, 0.0]), (2, &[0.95, 0.05])]);
+        let result = order_versions_newest_first(ordered, 0.8, 0.9, 50, &vectors);
+        assert_eq!(
+            result.iter().map(|item| item.1.id).collect::<Vec<_>>(),
+            [Uuid::from_u128(2), Uuid::from_u128(1)]
+        );
+    }
+
+    #[test]
+    fn vectors_below_threshold_leave_pair_order_unchanged() {
+        let ordered = vec![
+            (
+                (),
+                version(1, "old", "Within fourteen days of purchase.", 2),
+            ),
+            ((), version(2, "new", "Up to 21 days after purchase.", 1)),
+        ];
+        let vectors = vector_links(&[(1, &[1.0, 0.0]), (2, &[0.0, 1.0])]);
+        let result = order_versions_newest_first(ordered, 0.8, 0.9, 50, &vectors);
+        assert_eq!(
+            result.iter().map(|item| item.1.id).collect::<Vec<_>>(),
+            [Uuid::from_u128(1), Uuid::from_u128(2)]
+        );
+    }
+
+    #[test]
+    fn vector_version_groups_use_complete_linkage() {
+        let ordered = vec![
+            ((), version(1, "a", "old alpha bravo charlie", 1)),
+            ((), version(2, "b", "middle delta echo foxtrot", 2)),
+            ((), version(3, "c", "new golf hotel india", 3)),
+        ];
+        let vectors = vector_links(&[(1, &[1.0, 0.0]), (2, &[0.9, 0.4358899]), (3, &[0.8, 0.6])]);
+        let result = order_versions_newest_first(ordered, 0.8, 0.9, 50, &vectors);
+        assert_eq!(
+            result.iter().map(|item| item.1.id).collect::<Vec<_>>(),
+            [Uuid::from_u128(2), Uuid::from_u128(1), Uuid::from_u128(3)]
+        );
+    }
+
+    #[test]
+    fn keyed_task_recalled_and_same_source_versions_do_not_vector_group() {
+        for (id, source, kind, key, recalled) in [
+            (2, "new", Kind::Decision, Some("fact.k"), false),
+            (3, "new", Kind::Task, None, false),
+            (4, "new", Kind::Decision, None, true),
+            (5, "old", Kind::Decision, None, false),
+        ] {
+            let mut first = version(1, "old", "Within fourteen days of purchase.", 1);
+            let mut second = version(id, source, "Up to 21 days after purchase.", 2);
+            first.kind = kind;
+            second.kind = kind;
+            second.key = key.map(str::to_owned);
+            second.recalled = recalled;
+            let ordered = vec![((), first), ((), second)];
+            let vectors = vector_links(&[(1, &[1.0, 0.0]), (id, &[0.95, 0.05])]);
+            let result = order_versions_newest_first(ordered, 0.8, 0.9, 50, &vectors);
+            assert_eq!(
+                result.iter().map(|item| item.1.id).collect::<Vec<_>>(),
+                [Uuid::from_u128(1), Uuid::from_u128(id)]
+            );
+        }
+    }
+
+    #[test]
+    fn missing_vectors_preserve_existing_shingle_only_order() {
+        let ordered = vec![
+            (
+                (),
+                version(1, "old", "Within fourteen days of purchase.", 1),
+            ),
+            ((), version(2, "new", "Up to 21 days after purchase.", 2)),
+        ];
+        let result = order_versions_newest_first(ordered, 0.8, 0.9, 50, &HashMap::new());
+        assert_eq!(
+            result.iter().map(|item| item.1.id).collect::<Vec<_>>(),
+            [Uuid::from_u128(1), Uuid::from_u128(2)]
+        );
+    }
+
+    #[test]
+    fn vector_groups_preserve_unlinked_slots_and_output_length() {
+        let ordered = vec![
+            (
+                (),
+                version(1, "old", "Within fourteen days of purchase.", 1),
+            ),
+            (
+                (),
+                version(3, "other", "An unrelated note with no fact overlap.", 3),
+            ),
+            ((), version(2, "new", "Up to 21 days after purchase.", 2)),
+        ];
+        let vectors = vector_links(&[(1, &[1.0, 0.0]), (2, &[0.95, 0.05])]);
+        let result = order_versions_newest_first(ordered, 0.8, 0.9, 50, &vectors);
+        assert_eq!(result.len(), 3);
+        assert_eq!(
+            result.iter().map(|item| item.1.id).collect::<Vec<_>>(),
+            [Uuid::from_u128(2), Uuid::from_u128(3), Uuid::from_u128(1)]
+        );
     }
 }

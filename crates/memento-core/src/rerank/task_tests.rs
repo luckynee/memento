@@ -198,6 +198,7 @@ fn candidate(segment: Segment, score: f32) -> Candidate {
     Candidate {
         segment,
         fused_score: score,
+        vector: None,
     }
 }
 

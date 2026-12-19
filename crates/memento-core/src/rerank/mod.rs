@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::narration::{is_bare_assistant_acknowledgement, is_progress_narration_with_policy};
 pub use crate::policy::{MemoryPolicy, RerankConfig};
@@ -26,6 +27,7 @@ use versions::{defer_restatements, order_versions_newest_first};
 pub struct Candidate {
     pub segment: Segment,
     pub fused_score: f32,
+    pub vector: Option<Arc<[f32]>>,
 }
 
 pub struct RerankOptions<'a> {
@@ -94,6 +96,10 @@ pub fn rerank_with(
         candidates.truncate(policy.rerank.candidate_pool_size);
     }
     let narration_dropped = drop_progress_narration(&mut candidates, options.config, policy);
+    let vectors = candidates
+        .iter()
+        .map(|candidate| (candidate.segment.id, candidate.vector.clone()))
+        .collect::<HashMap<_, _>>();
     let Some(mut scored) = score_candidates(query, candidates, options.config) else {
         return Vec::new();
     };
@@ -117,7 +123,7 @@ pub fn rerank_with(
         duplicates_removed,
         demote_recalled,
     };
-    let deduplicated = arrange_versions(deduplicated, options.config, policy);
+    let deduplicated = arrange_versions(deduplicated, options.config, policy, &vectors);
     let collapse_tasks = options.config.collapse_task_snapshots
         && policy.rerank.collapse_task_snapshots
         && has_task_snapshots_to_collapse(&deduplicated)
@@ -199,6 +205,7 @@ fn arrange_versions(
     ordered: Vec<(ScoreParts, Segment)>,
     config: &RerankConfig,
     policy: &MemoryPolicy,
+    vectors: &HashMap<uuid::Uuid, Option<Arc<[f32]>>>,
 ) -> Vec<(ScoreParts, Segment)> {
     let deferred = if config.defer_restatements && policy.rerank.defer_restatements {
         defer_restatements(ordered)
@@ -211,7 +218,9 @@ fn arrange_versions(
     order_versions_newest_first(
         deferred,
         RerankConfig::DEFAULT_VERSION_SIMILARITY,
+        RerankConfig::DEFAULT_VERSION_VECTOR_SIMILARITY,
         RerankConfig::VERSION_ORDER_WINDOW,
+        vectors,
     )
 }
 

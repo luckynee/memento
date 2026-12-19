@@ -161,7 +161,7 @@ impl SqliteConnection {
         lexical_query: &str,
         lexical: (u64, Vec<Uuid>),
         limit: u64,
-    ) -> Result<Vec<(Segment, f32)>> {
+    ) -> Result<Vec<(Segment, f32, Vec<f32>)>> {
         self.ensure_dense_cache()?;
         let lexical_ids = if self.cache_generation == lexical.0 {
             lexical.1
@@ -191,15 +191,19 @@ impl SqliteConnection {
             dense.truncate(50);
         }
         dense.sort_by(comparator);
-        let mut scores = HashMap::<Uuid, (Segment, f32)>::new();
+        let mut scores = HashMap::<Uuid, (Segment, f32, Vec<f32>)>::new();
         for (rank, (candidate, _)) in dense.into_iter().enumerate() {
             scores.insert(
                 candidate.segment.id,
-                (candidate.segment.clone(), 1.0 / (rank + 2) as f32),
+                (
+                    candidate.segment.clone(),
+                    1.0 / (rank + 2) as f32,
+                    candidate.vector.clone(),
+                ),
             );
         }
         for (rank, id) in lexical_ids.into_iter().enumerate() {
-            if let Some((_, score)) = scores.get_mut(&id) {
+            if let Some((_, score, _)) = scores.get_mut(&id) {
                 *score += 1.0 / (rank + 2) as f32;
             } else {
                 let candidate_index = candidates
@@ -210,7 +214,14 @@ impl SqliteConnection {
                     matches_filter(&candidate.segment, filter),
                     "missing lexical segment"
                 );
-                scores.insert(id, (candidate.segment.clone(), 1.0 / (rank + 2) as f32));
+                scores.insert(
+                    id,
+                    (
+                        candidate.segment.clone(),
+                        1.0 / (rank + 2) as f32,
+                        candidate.vector.clone(),
+                    ),
+                );
             }
         }
         let mut result: Vec<_> = scores.into_values().collect();
@@ -312,7 +323,7 @@ impl SqliteStore {
         query: &str,
         filter: &ScopeFilter,
         limit: u64,
-    ) -> Result<Vec<(Segment, f32)>> {
+    ) -> Result<Vec<(Segment, f32, Vec<f32>)>> {
         validate_filter(filter)?;
         let filter = filter.clone();
         let lexical_query = fts_query(query);

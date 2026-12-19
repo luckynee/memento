@@ -818,7 +818,9 @@
             .await
             .unwrap();
         assert_eq!(actual, expected);
-        assert!(actual.iter().any(|(candidate, _)| candidate.id == inserted_id));
+        assert!(actual
+            .iter()
+            .any(|(candidate, _, _)| candidate.id == inserted_id));
         let unchanged = store
             .run({
                 let filter = filter.clone();

@@ -31,6 +31,7 @@ fn candidate(index: u128, kind: Kind, text: &str, path: Option<&str>) -> Candida
             paths: Vec::new(),
         },
         fused_score: 1.0,
+        vector: None,
     }
 }
 
