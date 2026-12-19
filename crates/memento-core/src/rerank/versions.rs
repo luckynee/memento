@@ -150,6 +150,9 @@ fn linked_versions(
     if sorted_jaccard(left_shingles, right_shingles) >= similarity {
         return true;
     }
+    if !is_prose_version_kind(left.kind) {
+        return false;
+    }
     let (Some(Some(left_vector)), Some(Some(right_vector))) =
         (vectors.get(&left.id), vectors.get(&right.id))
     else {
@@ -195,6 +198,13 @@ fn sorted_jaccard(left: &[[usize; SHINGLE_WORDS]], right: &[[usize; SHINGLE_WORD
         return 0.0;
     }
     shared as f32 / union as f32
+}
+
+fn is_prose_version_kind(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::UserRequest | Kind::AssistantNote | Kind::Decision | Kind::Constraint
+    )
 }
 
 fn is_version_eligible(segment: &Segment) -> bool {
@@ -306,6 +316,43 @@ mod tests {
             result.iter().map(|item| item.1.id).collect::<Vec<_>>(),
             [Uuid::from_u128(2), Uuid::from_u128(1)]
         );
+    }
+
+    #[test]
+    fn only_prose_kinds_group_by_vector() {
+        for kind in [Kind::Command, Kind::FileRef, Kind::FileChange] {
+            let mut older = version(1, "old", "git commit -m 'first change'", 1);
+            let mut newer = version(2, "new", "grep src/other_module.rs", 2);
+            older.kind = kind;
+            newer.kind = kind;
+            let vectors = vector_links(&[(1, &[1.0, 0.0]), (2, &[1.0, 0.0])]);
+            let result =
+                order_versions_newest_first(vec![((), older), ((), newer)], 0.8, 0.9, 50, &vectors);
+            assert_eq!(
+                result.iter().map(|item| item.1.id).collect::<Vec<_>>(),
+                [Uuid::from_u128(1), Uuid::from_u128(2)],
+                "{kind:?}"
+            );
+        }
+        for kind in [
+            Kind::UserRequest,
+            Kind::AssistantNote,
+            Kind::Decision,
+            Kind::Constraint,
+        ] {
+            let mut older = version(1, "old", "Within fourteen days of purchase.", 1);
+            let mut newer = version(2, "new", "Up to 21 days after purchase.", 2);
+            older.kind = kind;
+            newer.kind = kind;
+            let vectors = vector_links(&[(1, &[1.0, 0.0]), (2, &[1.0, 0.0])]);
+            let result =
+                order_versions_newest_first(vec![((), older), ((), newer)], 0.8, 0.9, 50, &vectors);
+            assert_eq!(
+                result.iter().map(|item| item.1.id).collect::<Vec<_>>(),
+                [Uuid::from_u128(2), Uuid::from_u128(1)],
+                "{kind:?}"
+            );
+        }
     }
 
     #[test]
