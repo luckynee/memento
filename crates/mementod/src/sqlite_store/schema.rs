@@ -148,7 +148,8 @@ fn upgrade_v5(
 fn ensure_edit_indexes(connection: &Connection) -> Result<()> {
     connection.execute_batch(
         "CREATE INDEX IF NOT EXISTS segments_edit_path_ts ON segments(harness, session, kind, path, ts_seconds, ts_nanos);
-        CREATE INDEX IF NOT EXISTS segments_edit_turn_ts ON segments(harness, session, source_role, ts_seconds, ts_nanos);",
+        CREATE INDEX IF NOT EXISTS segments_edit_turn_ts ON segments(harness, session, source_role, ts_seconds, ts_nanos);
+        CREATE INDEX IF NOT EXISTS segments_session_source ON segments(harness, session, source_id, chunk_index);",
     )
     .context("creating SQLite edit lookup indexes")
 }
@@ -202,6 +203,7 @@ fn create_schema(connection: &Connection) -> Result<()> {
         );
         CREATE INDEX IF NOT EXISTS segments_project ON segments(project);
         CREATE INDEX IF NOT EXISTS segments_session ON segments(harness, session);
+        CREATE INDEX IF NOT EXISTS segments_session_source ON segments(harness, session, source_id, chunk_index);
         CREATE INDEX IF NOT EXISTS segments_kind ON segments(kind);
         CREATE INDEX IF NOT EXISTS segments_source ON segments(source_id);
         CREATE INDEX IF NOT EXISTS segments_ts ON segments(ts_seconds, ts_nanos);
