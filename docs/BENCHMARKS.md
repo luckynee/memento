@@ -798,3 +798,20 @@ Three alternating before/after pairs gave median flush times of **68.4 / 23.7 ms
 - **Rule, fixed before scoring:** adopt if reasoning questions gain at least 10 points of top 8 and the existing 451 specific questions lose at most 1 point overall and 2 on prose.
 - **Results, top 8 at k=8:** with reasoning stored as plain assistant notes (ranking commits above), reasoning questions 15.8 -> 94.7 and existing questions 391 -> 389 of 451 (prose 96.0 -> 94.9), which passed. Plain notes, however, filled digest Recent notes with in-turn narration (9 of 11 items in one long session), displacing status reports, so reasoning is stored as its own `reasoning` kind that digests and primers skip. On the shipped build (main plus the kind, without the ranking commits): reasoning questions 13.7 -> 95.8, existing 349 -> 348 of 451, prose unchanged; all 106 digests (default and 2,000-char budgets) and all 4 primers were byte-identical with and without the reasoning segments.
 - **Caveats:** one question writer that read the reasoning text; reasoning from other harnesses (Claude Code, Codex, agy importers) is still dropped.
+
+### Command penalty for prose queries, re-tested (2026-12-20)
+
+`RerankConfig::DEFAULT_PROSE_COMMAND_FACTOR` (0.6, from `3ba427b`: a 53-question sweep in November) multiplies command scores when a query has no identifier or flag. That applies to 76% of the agent-written command queries in my-embedder #9. It was re-tested at 0.8 and 1.0 on `0c9596e` with the constant patched, against a rule fixed before scoring:
+- command facts gain at least 3 points on average, and Luna's rows at least 2;
+- no prose row drops more than 2.5 points, and no prose group's mean drops more than 1;
+- replay sets are not lower overall.
+
+**Results**
+- **my-embedder #9** (project scope, top 8 at `k=8`; 8 agent rows: Haiku and Luna × fresh, primer, compaction, subagent; change against 0.6):
+  - **0.8:** commands +2.2 on average (Luna +3.4), writes at worst -1.4.
+  - **1.0:** commands +3.2 (Luna +4.1, every row between +0.9 and +6.0), edits -0.4, assistant facts at worst -2.2, writes at worst -2.7.
+- **53-session replay** (top 8 at `k=8`, against 0.6):
+  - **0.8:** fresh set 87.6 -> 87.1, other sets unchanged.
+  - **1.0:** dev 84.1 -> 84.9, holdout 87.1 -> 87.8 but holdout prose 96.1 -> 94.1, fresh 87.6 -> 87.1, reasoning unchanged.
+
+**Verdict:** neither value passes, so the factor stays at 0.6. Even with no penalty, command facts gain only about 3 points. Most command targets are missing from the dense candidates altogether, so the remaining lever is the embedder.
