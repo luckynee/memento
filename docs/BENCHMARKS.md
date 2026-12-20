@@ -20,6 +20,7 @@
 - **Recall has limits:** In a small native-versus-plugin test, both switch runs recalled five conversation decisions but missed two details found only in file contents; the native switch recalled all seven. Digests do not retain full file contents. See [native versus plugin benchmark](#native-versus-plugin-benchmark).
 - **Refactor and heuristic ablation:** On 60 new targets over a 3,577-segment memory copy, retrieval after the December 2026 refactors was identical per question to the build before them. Disabling the identifier bonus lowered MRR on both splits and dropped one target from the top six; disabling the question factor was mixed; the absence factor had no effect on this sample. No heuristic was removed. See [refactor identity and heuristic ablation](#refactor-identity-and-heuristic-ablation).
 - **Tool output kept:** On a replay of 53 real OpenCode sessions, keeping up to 8,000 chars of command output and storing shell background results raised top-8 retrieval of facts from the formerly cut output from 32.9% to 68.3% and of background results from 5.9% to 47.1%, while prose fell from 92.7% to 89.9%, which missed the pre-set 2-point bound. See [tool output kept for retrieval](#tool-output-kept-for-retrieval).
+- **Search ranking:** On the same replay at the default k=8, lexical phrases without stopwords and the best sibling chunk inside each hit raised top-8 retrieval on specific questions from 75.5% to 86.4% on holdout and from 78.7% to 88.2% on a fresh question set, with prose up from 89.7% to 94.1%. See [search ranking on the same replay](#search-ranking-on-the-same-replay-33).
 - **Agents may not search:** In a single-run-per-model test, models skipped memory search on 29 of 60 memory-dependent prompts even with the revised tool description. See [spontaneous memory_search use](#spontaneous-memory_search-use).
 
 The sections below are a detailed experiment log, grouped by topic rather than strictly by date. Each entry records its setup and caveats; comparisons and token totals should not be treated as guarantees or as cost estimates by themselves.
@@ -766,3 +767,25 @@ Three alternating before/after pairs gave median flush times of **68.4 / 23.7 ms
 - **Verdict:** the rule rejected both variants on prose (-2.8 points, three answers that moved from ranks 6-7 to 12-16). Restoring the 2,000-char edit limit did not change prose and lowered kept output (-3.1), so the extra command chunks, not edits, cause the prose loss. Search already returns at most one chunk per source in both builds (no repeated source in 3,464 top-8 hits); more chunks per command raise its best-chunk match. The maintainer chose to ship the full change (+36 found and -4 lost of 273) and to recover prose on the ranking side.
 - **Ingest cost:** 64-item requests took at most 16.9 s (old) and 43.8 s (new) against the adapter's 60 s timeout. The adapter therefore also limits each request to 96,000 estimated embedding characters: over the same 53 sessions the largest request is 95,806, and it ingested in 23.3 s with another embedding job running (8.6 s on the old build for its smaller segments).
 - **Caveats:** one developer's memory, two projects, one question writer that saw the excerpt (its wording is closer to the stored text than a real agent's, so absolute numbers are optimistic; the old and new builds got the same questions). Reasoning parts, which hold many in-turn assistant notes for `claude-agent`, are still not ingested.
+
+### Search ranking on the same replay (#33)
+
+2026-12-20. Same 53-session stores and V6b embedder as above; release `mementod` builds of main `fb554681b53d` and of the three ranking commits (lexical phrases and content words, k-independent edit-superseded deferral, best sibling chunk inside a hit). Requests use `k=8`, the default; the first table above used `k=50`, which then moved edit-superseded hits to about rank 45 and so understated the top 8 by up to 2 points.
+
+- **Question sets:** the 273 specific questions above, split by `sha256("issue33-rank:" + id) % 2` into dev (126) and holdout (147); and a fresh set written the same way from 263 targets sampled with seed 77 that share no source with the first set (262 questions, 178 specific; no background results remained).
+- **Method:** misses were diagnosed on dev with an offline replica of candidate retrieval and reranking (same stored vectors, query embeddings identical to the daemon's, FTS5 on a read-only copy), which agreed with the daemon on 269 of 273 questions. The change set was fixed on dev before holdout was scored, and holdout before the fresh set. A second opinion (agy, Gemini Neon High) classified the 28 dev misses independently and judged 4 of them unanswerable without more context.
+- **Results (top 8 at k=8 / answer in the top 50 at k=50, real daemon):**
+
+| Set (n) | Main | Ranking commits |
+|---|---|---|
+| Dev (126) | 77.8 / 88.9 | 84.9 / 94.4 |
+| Holdout (147) | 75.5 / 89.1 | 86.4 / 96.6 |
+| Fresh (178) | 78.7 / 92.7 | 88.2 / 96.6 |
+| Fresh prose (68) | 89.7 | 94.1 |
+| Fresh cut command output (72) | 69.4 | 84.7 |
+| Fresh kept command output (38) | 76.3 | 84.2 |
+
+- **Parts, holdout top 8 (replica):** lexical query alone 83.0; sibling chunk alone 81.0; both 86.4.
+- **Not adopted:** RRF constant 10, lexical weight 1.5, and searching command and edit segments by their stored plain vectors (without the question) changed dev by at most 1.6 points; on the fresh set the best of them (plain vectors) added 1.1 points to the committed set, under the 1.5-point bar fixed before scoring. Repeating the first line of a command or edit (up to 160 chars) in front of its later chunks, measured on a rebuilt store, gave 82.5 / 85.7 / 88.8 on dev / holdout / fresh: 388 of 451 against 391 without it.
+- **Cost:** responses at `k=8` grew from about 5,900 to 8,200 characters because multi-chunk hits now carry a second chunk.
+- **Caveats:** same corpus and question writer as above (wording close to the stored text, so absolute numbers are optimistic); the remaining misses include questions such as "What was the real wall-clock time of the benchmark run?" that match dozens of stored runs equally well.
