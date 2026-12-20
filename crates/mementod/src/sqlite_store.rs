@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -769,12 +769,68 @@ pub(super) fn cosine_with_norms(
 }
 
 pub(super) fn fts_query(query: &str) -> String {
-    query
-        .split(|character: char| !character.is_alphanumeric())
-        .filter(|token| !token.is_empty())
-        .map(|token| format!("\"{}\"", token.replace('"', "\"\"")))
-        .collect::<Vec<_>>()
-        .join(" OR ")
+    const LEXICAL_STOPWORDS: &[&str] = &[
+        "a", "an", "the", "is", "are", "was", "were", "be", "been", "being", "am", "do", "does",
+        "did", "done", "have", "has", "had", "having", "will", "would", "shall", "should", "can",
+        "could", "may", "might", "must", "of", "in", "on", "at", "to", "for", "from", "by", "with",
+        "about", "into", "over", "after", "before", "between", "through", "during", "without",
+        "within", "than", "then", "that", "this", "these", "those", "there", "here", "it", "its",
+        "they", "them", "their", "we", "our", "you", "your", "i", "me", "my", "he", "she", "his",
+        "her", "what", "which", "who", "whom", "whose", "when", "where", "why", "how", "whether",
+        "if", "or", "and", "but", "not", "no", "nor", "so", "as", "also", "any", "all", "each",
+        "every", "some", "such", "only", "just", "very", "more", "most", "other", "same", "both",
+        "few", "many", "much", "own",
+    ];
+
+    let mut terms = Vec::new();
+    let mut seen = HashSet::new();
+    let mut fallback = Vec::new();
+    for raw_token in query.split_whitespace() {
+        let token = raw_token
+            .trim_matches(|character: char| !character.is_alphanumeric() && character != '_');
+        let parts = token
+            .split(|character: char| !character.is_alphanumeric())
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>();
+        if parts.is_empty() {
+            continue;
+        }
+        fallback.extend(
+            parts
+                .iter()
+                .map(|part| format!("\"{}\"", part.replace('"', "\"\""))),
+        );
+        if parts.len() > 1 {
+            let phrase = format!("\"{}\"", parts.join(" ").replace('"', "\"\""));
+            let has_letters = token.chars().any(char::is_alphabetic);
+            let has_digits = token.chars().any(char::is_numeric);
+            let term = if has_letters && has_digits {
+                format!("{phrase} *")
+            } else {
+                phrase
+            };
+            add_lexical_term(&mut terms, &mut seen, term);
+        }
+        for part in parts {
+            if !LEXICAL_STOPWORDS.contains(&part.to_lowercase().as_str()) {
+                add_lexical_term(
+                    &mut terms,
+                    &mut seen,
+                    format!("\"{}\"", part.replace('"', "\"\"")),
+                );
+            }
+        }
+    }
+    if terms.is_empty() {
+        terms = fallback;
+    }
+    terms.join(" OR ")
+}
+
+fn add_lexical_term(terms: &mut Vec<String>, seen: &mut HashSet<String>, term: String) {
+    if seen.insert(term.to_lowercase()) {
+        terms.push(term);
+    }
 }
 
 #[cfg(test)]

@@ -200,7 +200,7 @@ fn distinct_messages_keep_the_best_chunk_and_fill_k() {
     assert_eq!(
         hits.iter().map(|hit| hit.text.as_str()).collect::<Vec<_>>(),
         [
-            "best chunk",
+            "weaker chunkbest chunk",
             "next",
             "other session",
             "other harness",
@@ -214,6 +214,86 @@ fn distinct_messages_keep_the_best_chunk_and_fill_k() {
         hits,
         rerank("search", reversed, &RerankConfig::default(), 6)
     );
+}
+
+#[test]
+fn rerank_merges_best_scored_sibling_chunk_without_changing_hits() {
+    let mut best = candidate("message", 0, 1.0);
+    best.segment.chunk_index = 1;
+    best.segment.text = "middle overlap-right".into();
+    let mut sibling = candidate("message", 0, 0.9);
+    sibling.segment.chunk_index = 0;
+    sibling.segment.text = "left-middle overlap-".into();
+    let other = candidate("other", 0, 0.8);
+
+    let hits = rerank(
+        "search",
+        vec![best.clone(), sibling, other],
+        &RerankConfig::default(),
+        2,
+    );
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].id, best.segment.id);
+    assert_eq!(hits[0].text, "left-middle overlap-right");
+    assert_eq!(hits[1].text, "other");
+}
+
+#[test]
+fn rerank_separates_non_adjacent_sibling_chunks() {
+    let mut best = candidate("message", 0, 1.0);
+    best.segment.chunk_index = 3;
+    best.segment.text = "later".into();
+    let mut sibling = candidate("message", 0, 0.9);
+    sibling.segment.chunk_index = 0;
+    sibling.segment.text = "earlier".into();
+
+    let hits = rerank("search", vec![best, sibling], &RerankConfig::default(), 2);
+    assert_eq!(hits[0].text, "earlier\n[...]\nlater");
+}
+
+#[test]
+fn rerank_only_merges_siblings_from_the_same_source() {
+    let mut best = candidate("message", 0, 1.0);
+    best.segment.chunk_index = 1;
+    best.segment.text = "best".into();
+    let mut other_session = candidate("message", 0, 0.9);
+    other_session.segment.session = "other".into();
+    other_session.segment.chunk_index = 2;
+    other_session.segment.text = "other session".into();
+    let mut other_source = candidate("different", 0, 0.8);
+    other_source.segment.chunk_index = 2;
+    other_source.segment.text = "other source".into();
+
+    let hits = rerank(
+        "search",
+        vec![best, other_session, other_source],
+        &RerankConfig::default(),
+        3,
+    );
+    assert_eq!(hits[0].text, "best");
+    assert_eq!(hits.len(), 3);
+}
+
+#[test]
+fn rerank_leaves_single_chunks_and_disabled_dedup_unchanged() {
+    let single = candidate("single", 0, 1.0);
+    let mut first = candidate("repeated", 0, 0.9);
+    first.segment.chunk_index = 0;
+    first.segment.text = "first".into();
+    let mut second = candidate("repeated", 0, 0.8);
+    second.segment.chunk_index = 1;
+    second.segment.text = "second".into();
+    let mut policy = MemoryPolicy::default();
+    policy.rerank.one_chunk_per_source = false;
+    let options = RerankOptions {
+        config: &RerankConfig::default(),
+        policy: &policy,
+        latest: &LatestKeys::new(),
+        currents: &HashMap::new(),
+        explain: false,
+    };
+    let hits = rerank_with("search", vec![single, first, second], 3, &options);
+    assert_eq!(texts(&hits), ["single", "first", "second"]);
 }
 
 fn full_task_collapse() -> RerankConfig {
@@ -359,7 +439,7 @@ fn historical_task_queries_keep_older_snapshots_at_their_scored_position() {
             &RerankConfig::default(),
             3,
         );
-        assert_eq!(texts(&hits), ["older snapshot", "a", "b"], "{query}");
+        assert_eq!(texts(&hits), ["older snapshot tail", "a", "b"], "{query}");
         let mut reversed = task_snapshot_candidates();
         reversed.reverse();
         assert_eq!(
@@ -375,7 +455,7 @@ fn historical_task_queries_keep_older_snapshots_at_their_scored_position() {
         );
         assert_eq!(
             texts(&all),
-            ["older snapshot", "a", "b", "c", "newer snapshot"],
+            ["older snapshot tail", "a", "b", "c", "newer snapshot"],
             "{query}"
         );
     }
@@ -400,7 +480,7 @@ fn current_and_ambiguous_task_queries_put_the_newest_snapshot_first_by_default()
         );
         assert_eq!(
             texts(&hits),
-            ["newer snapshot", "older snapshot", "a"],
+            ["newer snapshot", "older snapshot tail", "a"],
             "{query}"
         );
     }
@@ -429,7 +509,7 @@ fn disabled_collapse_in_config_or_policy_keeps_scored_order_for_any_query() {
         };
         for query in [HISTORICAL_TASK_QUERIES[0], COLLAPSING_TASK_QUERIES[0]] {
             let hits = rerank_with(query, task_snapshot_candidates(), 3, &options);
-            assert_eq!(texts(&hits), ["older snapshot", "a", "b"], "{query}");
+            assert_eq!(texts(&hits), ["older snapshot tail", "a", "b"], "{query}");
         }
     }
 }
@@ -441,7 +521,7 @@ fn rerank_wrappers_honor_disabled_collapse_in_config() {
         ..RerankConfig::default()
     };
     let query = COLLAPSING_TASK_QUERIES[0];
-    let expected = ["older snapshot", "a", "b"];
+    let expected = ["older snapshot tail", "a", "b"];
     let plain = rerank(query, task_snapshot_candidates(), &disabled, 3);
     assert_eq!(texts(&plain), expected);
     let keyed_run = rerank_keyed(
@@ -467,7 +547,10 @@ fn rerank_wrappers_honor_disabled_collapse_in_config() {
         &RerankConfig::default(),
         3,
     );
-    assert_eq!(texts(&collapsed), ["newer snapshot", "older snapshot", "a"]);
+    assert_eq!(
+        texts(&collapsed),
+        ["newer snapshot", "older snapshot tail", "a"]
+    );
     let fully_collapsed = rerank(query, task_snapshot_candidates(), &full_task_collapse(), 3);
     assert_eq!(texts(&fully_collapsed), ["a", "b", "c"]);
 }
@@ -514,7 +597,7 @@ fn equal_scored_chunks_select_deterministically() {
         2,
     );
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].text, "earlier");
+    assert_eq!(hits[0].text, "earlierlater");
     assert_eq!(
         hits,
         rerank("search", vec![earlier, later], &RerankConfig::default(), 2)
