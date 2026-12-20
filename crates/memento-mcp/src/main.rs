@@ -266,6 +266,7 @@ impl Server {
             text: args.text,
             injected: false,
             recalled: false,
+            reasoning: false,
             key,
             kind_hint: match args.kind {
                 NoteKind::Decision => Some(Kind::Decision),

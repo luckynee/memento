@@ -11,6 +11,7 @@ fn item(role: Role, text: &str) -> IngestItem {
         text: text.into(),
         injected: false,
         recalled: false,
+        reasoning: false,
         key: None,
         kind_hint: None,
         tool: None,
@@ -82,6 +83,23 @@ fn user_and_assistant_hints() {
             expected
         );
     }
+}
+
+#[test]
+fn reasoning_assistant_is_segmented_separately_and_tool_flag_is_ignored() {
+    let mut reasoning = item(Role::Assistant, "I should verify the stored value.");
+    reasoning.reasoning = true;
+    let mut tool = tool_item("bash", json!({"command": "echo ok"}), Some("ok"), true);
+    tool.reasoning = true;
+    let outcome = run(vec![reasoning, tool], &SegmentPolicy::default());
+    assert_eq!(
+        outcome
+            .segments
+            .iter()
+            .map(|segment| segment.kind)
+            .collect::<Vec<_>>(),
+        vec![Kind::Reasoning, Kind::Command]
+    );
 }
 
 #[test]

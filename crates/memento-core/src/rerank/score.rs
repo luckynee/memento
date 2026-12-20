@@ -241,7 +241,7 @@ pub(super) fn is_identifier(token: &str) -> bool {
 pub(super) fn kind_order(kind: Kind) -> u8 {
     match kind {
         Kind::UserRequest => 0,
-        Kind::AssistantNote => 1,
+        Kind::AssistantNote | Kind::Reasoning => 1,
         Kind::Decision => 2,
         Kind::Constraint => 3,
         Kind::Task => 4,

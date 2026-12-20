@@ -12,10 +12,11 @@ export type IngestItem = {
     injected?: boolean;
     recalled?: boolean;
     key?: string;
+    reasoning?: boolean;
 };
 
 export const INGEST_ITEM_REQUIRED_KEYS = ["source_id", "ts", "role", "text", "kind_hint", "tool"] as const;
-export const INGEST_ITEM_OPTIONAL_KEYS = ["injected", "recalled", "key"] as const;
+export const INGEST_ITEM_OPTIONAL_KEYS = ["injected", "recalled", "key", "reasoning"] as const;
 export const INGEST_ITEM_TOOL_REQUIRED_KEYS = ["name", "input", "output", "ok"] as const;
 
 export type RecallReference = {

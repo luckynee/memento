@@ -5,6 +5,7 @@
       "injected": true,
       "key": "release.codename",
       "kind_hint": "decision",
+      "reasoning": true,
       "recalled": true,
       "role": "assistant",
       "source_id": "message-1",

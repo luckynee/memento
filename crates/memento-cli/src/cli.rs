@@ -199,6 +199,7 @@ impl From<ScopeArg> for Scope {
 pub(crate) enum KindArg {
     UserRequest,
     AssistantNote,
+    Reasoning,
     Decision,
     Constraint,
     Task,
@@ -212,6 +213,7 @@ impl From<KindArg> for Kind {
         match value {
             KindArg::UserRequest => Self::UserRequest,
             KindArg::AssistantNote => Self::AssistantNote,
+            KindArg::Reasoning => Self::Reasoning,
             KindArg::Decision => Self::Decision,
             KindArg::Constraint => Self::Constraint,
             KindArg::Task => Self::Task,

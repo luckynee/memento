@@ -37,6 +37,7 @@ fn progress_narration_is_filtered_before_normalization_and_recency() {
     let mut candidates = Vec::new();
     for (index, kind) in [
         Kind::AssistantNote,
+        Kind::Reasoning,
         Kind::Task,
         Kind::UserRequest,
         Kind::Decision,
@@ -51,7 +52,7 @@ fn progress_narration_is_filtered_before_normalization_and_recency() {
         let mut item = candidate(&format!("kind-{index}"), 0, 1.0);
         item.segment.kind = kind;
         item.segment.text = "I'll check the logs.".into();
-        if matches!(kind, Kind::AssistantNote | Kind::Task) {
+        if matches!(kind, Kind::AssistantNote | Kind::Reasoning | Kind::Task) {
             item.segment.ts += Duration::hours(24);
             item.fused_score = 10.0;
         }
@@ -65,7 +66,8 @@ fn progress_narration_is_filtered_before_normalization_and_recency() {
     let hits = rerank("logs", candidates.clone(), &RerankConfig::default(), 20);
     assert_eq!(hits.len(), 7);
     assert!(!hits.iter().any(|hit| {
-        matches!(hit.kind, Kind::AssistantNote | Kind::Task) && hit.text == "I'll check the logs."
+        matches!(hit.kind, Kind::AssistantNote | Kind::Reasoning | Kind::Task)
+            && hit.text == "I'll check the logs."
     }));
     assert!(hits.iter().any(|hit| hit.kind == Kind::UserRequest));
     assert!(hits.iter().any(|hit| hit.text == "The logs are clean."));
@@ -79,11 +81,20 @@ fn progress_narration_is_filtered_before_normalization_and_recency() {
         drop_progress_narration: false,
         ..RerankConfig::default()
     };
-    assert_eq!(rerank("logs", candidates, &config, 20).len(), 9);
+    assert_eq!(rerank("logs", candidates, &config, 20).len(), 10);
     let mut dropped = candidate("dropped", 0, 1.0);
     dropped.segment.kind = Kind::Task;
     dropped.segment.text = "Checking logs".into();
     assert!(rerank("logs", vec![dropped], &RerankConfig::default(), 1).is_empty());
+}
+
+#[test]
+fn reasoning_progress_narration_is_filtered_like_assistant_notes() {
+    let mut narration = candidate("reasoning", 0, 1.0);
+    narration.segment.kind = Kind::Reasoning;
+    narration.segment.text = "I'll check the logs.".into();
+    let hits = rerank("logs", vec![narration], &RerankConfig::default(), 10);
+    assert!(hits.is_empty());
 }
 
 #[test]

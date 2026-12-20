@@ -27,7 +27,12 @@ pub type Store = crate::sqlite_store::SqliteStore;
 pub(crate) fn prose_kind(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::UserRequest | Kind::AssistantNote | Kind::Decision | Kind::Constraint | Kind::Task
+        Kind::UserRequest
+            | Kind::AssistantNote
+            | Kind::Reasoning
+            | Kind::Decision
+            | Kind::Constraint
+            | Kind::Task
     )
 }
 

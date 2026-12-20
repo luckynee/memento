@@ -161,8 +161,10 @@ fn drop_progress_narration(
 ) -> usize {
     let before = candidates.len();
     candidates.retain(|candidate| {
-        if candidate.segment.kind == Kind::AssistantNote
-            && candidate.segment.key.is_none()
+        if matches!(
+            candidate.segment.kind,
+            Kind::AssistantNote | Kind::Reasoning
+        ) && candidate.segment.key.is_none()
             && candidate.segment.tool.is_none()
             && is_bare_assistant_acknowledgement(&candidate.segment.text)
         {
@@ -171,8 +173,10 @@ fn drop_progress_narration(
         if !config.drop_progress_narration {
             return true;
         }
-        !matches!(candidate.segment.kind, Kind::AssistantNote | Kind::Task)
-            || !is_progress_narration_with_policy(&candidate.segment.text, &policy.narration)
+        !matches!(
+            candidate.segment.kind,
+            Kind::AssistantNote | Kind::Reasoning | Kind::Task
+        ) || !is_progress_narration_with_policy(&candidate.segment.text, &policy.narration)
     });
     before - candidates.len()
 }
@@ -180,8 +184,10 @@ fn drop_progress_narration(
 fn demotes_recalled(scored: &[(ScoreParts, Segment)], policy: &MemoryPolicy) -> bool {
     scored.iter().any(|(_, segment)| {
         !segment.recalled
-            && (!matches!(segment.kind, Kind::AssistantNote | Kind::Task)
-                || !is_progress_narration_with_policy(&segment.text, &policy.narration))
+            && (!matches!(
+                segment.kind,
+                Kind::AssistantNote | Kind::Reasoning | Kind::Task
+            ) || !is_progress_narration_with_policy(&segment.text, &policy.narration))
     })
 }
 

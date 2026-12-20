@@ -77,6 +77,7 @@ pub(super) fn item(
         text,
         injected,
         recalled: false,
+        reasoning: false,
         key: None,
         kind_hint: None,
         tool: None,

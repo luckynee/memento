@@ -44,6 +44,49 @@
     }
 
     #[tokio::test]
+    async fn reasoning_kind_round_trips_and_filters_in_search() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let segment = Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, b"reasoning"),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind: Kind::Reasoning,
+            text: "Only the reasoning record mentions this retrieval token.".into(),
+            source_id: "reasoning".into(),
+            chunk_index: 0,
+            ts: "2026-01-01T00:00:00Z".parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        };
+        store
+            .upsert_segments(std::slice::from_ref(&segment))
+            .await
+            .unwrap();
+        let loaded = store.scroll_segments(&ScopeFilter::default()).await.unwrap();
+        assert_eq!(loaded, vec![segment]);
+        let hits = store
+            .hybrid_candidates(
+                "reasoning record",
+                &ScopeFilter {
+                    kinds: Some(vec![Kind::Reasoning]),
+                    ..Default::default()
+                },
+                10,
+            )
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0.kind, Kind::Reasoning);
+    }
+
+    #[tokio::test]
     async fn lineage_cutoff_is_inclusive_and_subsecond_precise() {
         let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
             .await

@@ -67,7 +67,7 @@ pub(super) struct Entry {
 fn kind_order(kind: Kind) -> u8 {
     match kind {
         Kind::UserRequest => 0,
-        Kind::AssistantNote => 1,
+        Kind::AssistantNote | Kind::Reasoning => 1,
         Kind::Decision => 2,
         Kind::Constraint => 3,
         Kind::Task => 4,
@@ -80,6 +80,9 @@ fn kind_order(kind: Kind) -> u8 {
 pub(super) fn entries(segments: &[Segment], policy: &DigestPolicy) -> Vec<Entry> {
     let mut groups: BTreeMap<(&str, &str, &str), Vec<&Segment>> = BTreeMap::new();
     for segment in segments {
+        if segment.kind == Kind::Reasoning {
+            continue;
+        }
         if segment.tool.as_deref().is_some_and(|name| {
             !matches!(segment.kind, Kind::Command | Kind::FileRef)
                 && (segment.kind != Kind::Task || !name.eq_ignore_ascii_case("todowrite"))

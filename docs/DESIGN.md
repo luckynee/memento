@@ -90,9 +90,10 @@ OpenCode v2.3.2 is the originally tested baseline, not a current pin.
     {
       "source_id": "msg_1",
       "ts": "2026-11-18T10:00:00Z",
-      "role": "user",
+      "role": "assistant",
       "text": "...",
       "kind_hint": null,
+      "reasoning": false,
       "tool": null
     },
     {
@@ -107,7 +108,7 @@ OpenCode v2.3.2 is the originally tested baseline, not a current pin.
 }
 ```
 
-`role` is one of `user`, `assistant`, `tool`. Adapters drop reasoning content (provider-specific, often encrypted).
+`role` is one of `user`, `assistant`, `tool`. Assistant items may set `reasoning: true` to store in-turn reasoning as the searchable `reasoning` kind. It defaults to false and is omitted when false; older daemons ignore it. Reasoning can be tentative and is excluded from digests and project primers.
 
 ### Edited turns (edit chain)
 
@@ -168,7 +169,7 @@ Raw transcripts are not indexed. Tool output dominates coding sessions and file 
 | Input | Kind | Stored text |
 | --- | --- | --- |
 | user text | explicit `decision` or `constraint` hint; otherwise, without a hint, a conservative decision/constraint phrase rule; else `user_request` | full text, chunked |
-| assistant text | `kind_hint` if valid (`decision`, `constraint`, `task`), else `assistant_note` | full text, chunked, except short unkeyed `assistant_note` entries consisting only of filler words |
+| assistant text | if `reasoning` is true, `reasoning`; else `kind_hint` if valid (`decision`, `constraint`, `task`), else `assistant_note` | full text, chunked, except short unkeyed assistant notes and reasoning entries consisting only of filler words |
 | tool in edit set (`edit`, `write`, `patch`, `apply_patch`, `multiedit`) | `file_change` | `<tool> <paths>` plus rendered body truncated to 8000 chars |
 | tool in shell set (`bash`, `shell`) | `command` | command line truncated to 2000 chars plus output up to 8000 chars; longer output keeps the first 4000 and last 4000 chars around a `...[N chars omitted]...` line, so the real end (exit lines) is kept |
 | tool in read set (`read`, `grep`, `glob`, `list`, `webfetch`, `websearch`) | `file_ref` | `<tool> <target>` plus the requested line range for eligible `read` calls; `grep` and `glob` keep the quoted pattern and optional `in <path>`; no output |
@@ -187,6 +188,10 @@ Raw transcripts are not indexed. Tool output dominates coding sessions and file 
 - Assistant and tool segments are embedded with the turn's user question in front: the search vector is computed from `User asked: <question>\n<text>`, where the question is the first 300 characters of the latest non-injected, non-empty user item in the request, or, when the request has a reply before any such item, of the session's latest stored user segment at or before that reply. The stored text, FTS and digests are unchanged. The question goes in `segments.embed_context` and the vector of the plain text in `segments.plain_vector`; the restatement filter compares plain vectors, so two identical replies to differently worded questions still match. Re-embedding after a model change recomputes both. Segments stored before schema v5 keep their plain vectors until they are ingested again.
 - An adapter can resend a growing message. For each batch the daemon looks up the stored chunks by point ID and reuses a valid vector only if the text, the question and the model marker still match. It embeds the remaining chunks outside the database lock. Reuse skips inference, not the write: metadata, duplicate checks, stale-chunk removal and cache updates still apply. A duplicate discarded on an earlier ingest has no vector to reuse.
 - Empty segments are skipped.
+
+The `reasoning` kind is searchable and can be selected with the `kinds` filter. It follows assistant-note reranking rules but never enters digest or project-primer selection.
+
+Ingest items with `reasoning: true` are treated as assistant reasoning only when their role is `assistant`; the flag has no effect on user or tool items. Reasoning text follows assistant text scaffolding removal, chunking, embedding context and recalled marking, but does not receive user decision/constraint detection.
 
 ### Ingest restatement filter
 
@@ -440,7 +445,7 @@ The daemon records activity on ingest, session updates, continuation claims, sea
 
 ### Transcript importers (CLI)
 
-`memento import claude-code|codex|agy --transcript PATH [--session ID] [--project DIR]` parses the JSONL into neutral items and posts them. Incremental: a cursor file in `${XDG_STATE_HOME:-~/.local/state}/memento/cursors.json` keyed by canonical transcript path stores a byte offset at a complete line. If the latest real user turn has no assistant text after its last tool call or result, the cursor stays at that user turn's start, so the next import replays its recall calls with the answer. Intermediate text followed by another tool call does not complete a turn; a later real user prompt starts a new turn and abandons unmatched calls. Replayed source IDs remain stable. Existing cursors already inside a turn are not automatically repaired; `--full` re-imports from the start. Codex command outputs are decoded from plain text (`Process exited with code N`, `Exit code: N`) or JSON wrappers (`output`, `metadata.exit_code`). Codex forks link to their `forked_from_id` parent with the session metadata timestamp as cutoff unless a different parent is already linked. Reasoning (`thinking`, `reasoning`) is dropped. Claude Code records with `isMeta: true`, `isSidechain` subagent transcripts, and harness command/caveat wrappers are marked `injected` or stripped by the policy. Codex `session_meta`, `turn_context`, `<environment_context>` and `<user_instructions>` user messages are marked `injected`. agy records include `USER_INPUT`, `SYSTEM_MESSAGE` (hook injections, skipped), `PLANNER_RESPONSE`, and `GENERIC`.
+`memento import claude-code|codex|agy --transcript PATH [--session ID] [--project DIR]` parses the JSONL into neutral items and posts them. Incremental: a cursor file in `${XDG_STATE_HOME:-~/.local/state}/memento/cursors.json` keyed by canonical transcript path stores a byte offset at a complete line. If the latest real user turn has no assistant text after its last tool call or result, the cursor stays at that user turn's start, so the next import replays its recall calls with the answer. Intermediate text followed by another tool call does not complete a turn; a later real user prompt starts a new turn and abandons unmatched calls. Replayed source IDs remain stable. Existing cursors already inside a turn are not automatically repaired; `--full` re-imports from the start. Codex command outputs are decoded from plain text (`Process exited with code N`, `Exit code: N`) or JSON wrappers (`output`, `metadata.exit_code`). Codex forks link to their `forked_from_id` parent with the session metadata timestamp as cutoff unless a different parent is already linked. These transcript importers continue to drop provider reasoning. Claude Code records with `isMeta: true`, `isSidechain` subagent transcripts, and harness command/caveat wrappers are marked `injected` or stripped by the policy. Codex `session_meta`, `turn_context`, `<environment_context>` and `<user_instructions>` user messages are marked `injected`. agy records include `USER_INPUT`, `SYSTEM_MESSAGE` (hook injections, skipped), `PLANNER_RESPONSE`, and `GENERIC`.
 
 ### Hooks (CLI)
 
