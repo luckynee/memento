@@ -24,9 +24,23 @@
         }
         assert_eq!(
             fts_query("\"foo\" AND NEAR(bar)*:baz"),
-            "\"foo\" OR \"AND\" OR \"NEAR\" OR \"bar\" OR \"baz\""
+            "\"foo\" OR \"NEAR bar baz\" OR \"NEAR\" OR \"bar\" OR \"baz\""
         );
         assert!(fts_query("* : \"").is_empty());
+        assert_eq!(
+            fts_query("what was the parquet validation result"),
+            "\"parquet\" OR \"validation\" OR \"result\""
+        );
+        assert_eq!(fts_query("the and or"), "\"the\" OR \"and\" OR \"or\"");
+        assert_eq!(
+            fts_query("train/README.md"),
+            "\"train README md\" OR \"train\" OR \"README\" OR \"md\""
+        );
+        assert_eq!(
+            fts_query("sh_2884c"),
+            "\"sh 2884c\" * OR \"sh\" OR \"2884c\""
+        );
+        assert_eq!(fts_query("alpha alpha ALPHA beta"), "\"alpha\" OR \"beta\"");
     }
 
     #[tokio::test]
