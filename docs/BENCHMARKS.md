@@ -19,6 +19,7 @@
 - **Compaction:** In that audit, two manual compactions went from 376k to 80k context tokens. A separate 349k-token history produced a 26.0k-token next request with the fixed adapter versus 44.4k for the earlier control, with correct recall in both; the exact number of comparison runs was not recorded. See [real usage audit](#real-usage-audit) and [manual compaction summary size](#manual-compaction-summary-size).
 - **Recall has limits:** In a small native-versus-plugin test, both switch runs recalled five conversation decisions but missed two details found only in file contents; the native switch recalled all seven. Digests do not retain full file contents. See [native versus plugin benchmark](#native-versus-plugin-benchmark).
 - **Refactor and heuristic ablation:** On 60 new targets over a 3,577-segment memory copy, retrieval after the December 2026 refactors was identical per question to the build before them. Disabling the identifier bonus lowered MRR on both splits and dropped one target from the top six; disabling the question factor was mixed; the absence factor had no effect on this sample. No heuristic was removed. See [refactor identity and heuristic ablation](#refactor-identity-and-heuristic-ablation).
+- **Tool output kept:** On a replay of 53 real OpenCode sessions, keeping up to 8,000 chars of command output and storing shell background results raised top-8 retrieval of facts from the formerly cut output from 32.9% to 68.3% and of background results from 5.9% to 47.1%, while prose fell from 92.7% to 89.9%, which missed the pre-set 2-point bound. See [tool output kept for retrieval](#tool-output-kept-for-retrieval).
 - **Agents may not search:** In a single-run-per-model test, models skipped memory search on 29 of 60 memory-dependent prompts even with the revised tool description. See [spontaneous memory_search use](#spontaneous-memory_search-use).
 
 The sections below are a detailed experiment log, grouped by topic rather than strictly by date. Each entry records its setup and caveats; comparisons and token totals should not be treated as guarantees or as cost estimates by themselves.
@@ -744,3 +745,24 @@ Three alternating before/after pairs gave median flush times of **68.4 / 23.7 ms
 
 - **Styles at ~24,800 (ranked first):** typo 54 to 60, keyword 86 to 85; found in 8 unchanged for every style.
 - **Caveats:** one synthetic session, one embedder, 12 changed facts, all edited with exact `oldString` matches. Changes made by shell commands, patches or edits to truncated text are not detected. The remaining case is a fact changed without editing the text an earlier turn wrote.
+
+## Tool output kept for retrieval
+
+2026-12-20, [issue #33](https://github.com/luckynee/memento/issues/33). Compared main `00b80fd730c5` with the change that keeps up to 8,000 chars of command output (first and last halves), 2,000 of the command line, 8,000 of edit bodies and subagent reports, and stores OpenCode shell background results. Runner: `scripts/storage-replay-bench.py`.
+
+- **Date and environment:** 2026-12-20; throwaway release `mementod` builds of both commits on scratch databases and non-default ports; embedder `local/pilot123-v6b`; i9-13950HX.
+- **Corpus:** 53 real OpenCode sessions whose directory is the memento or my-embedder project root (subagent runs included, 122 synthetic query-generation sessions in subdirectories excluded), rebuilt read-only from OpenCode's database and mapped with each commit's own `transcript.ts::mapMessage`: 5,398 items (old) and 5,432 (new, the extra 34 are shell background results), ingested in 64-item requests. Stored segments 6,369 (old) and 10,603 (new); commands grew from 1,444 to 5,021 and file changes from 2,770 to 3,427.
+- **Questions:** 434 targets sampled with seed 33 from the new export: shell output facts in the part the old 400-char tail drops (150) and in the kept tail (100), background results (34), assistant prose of at least 200 chars (150). `claude-agent/haiku#medium` wrote one agent-style question and an exact answer substring per target from the excerpt (433 kept). A hit counts when its text contains the answer. "Specific" questions are those whose answer appears in at most 5 segments of the new store (273); the rule uses only these.
+- **Rule, fixed before scoring:** adopt if the cut-output top 8 rises by at least 10 points and prose and kept-output top 8 each fall by at most 2.
+- **Results (specific questions, top 8 / top 50; answer stored in the session):**
+
+| Group (n) | Old | New | Edit bodies 2,000, rest new |
+|---|---|---|---|
+| Cut command output (82) | 32.9 / 35.4; 25.6% | 68.3 / 87.8; 100% | 64.6 / 85.4 |
+| Kept command output (65) | 67.7 / 84.6 | 66.2 / 83.1 | 64.6 / 83.1 |
+| Background results (17) | 5.9 / 5.9; 11.8% | 47.1 / 70.6; 100% | 47.1 / 70.6 |
+| Prose (109) | 92.7 / 97.2 | 89.9 / 96.3 | 89.9 / 96.3 |
+
+- **Verdict:** the rule rejected both variants on prose (-2.8 points, three answers that moved from ranks 6-7 to 12-16). Restoring the 2,000-char edit limit did not change prose and lowered kept output (-3.1), so the extra command chunks, not edits, cause the prose loss. Search already returns at most one chunk per source in both builds (no repeated source in 3,464 top-8 hits); more chunks per command raise its best-chunk match. The maintainer chose to ship the full change (+36 found and -4 lost of 273) and to recover prose on the ranking side.
+- **Ingest cost:** 64-item requests took at most 16.9 s (old) and 43.8 s (new) against the adapter's 60 s timeout. The adapter therefore also limits each request to 96,000 estimated embedding characters: over the same 53 sessions the largest request is 95,806, and it ingested in 23.3 s with another embedding job running (8.6 s on the old build for its smaller segments).
+- **Caveats:** one developer's memory, two projects, one question writer that saw the excerpt (its wording is closer to the stored text than a real agent's, so absolute numbers are optimistic; the old and new builds got the same questions). Reasoning parts, which hold many in-turn assistant notes for `claude-agent`, are still not ingested.
