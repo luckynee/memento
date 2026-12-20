@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use memento_core::{
     key::KeyLatest,
     lineage::{Ancestor, SessionKey},
-    protocol::{Scope, SearchHit, SearchRequest},
+    protocol::{DEFAULT_SEARCH_LIMIT, Scope, SearchHit, SearchRequest},
     rerank::{Candidate, LatestKeys, MemoryPolicy, RerankConfig, RerankOptions, rerank_with},
     segment::Segment,
 };
@@ -91,7 +91,7 @@ pub(crate) async fn search_hits(
     let hits = rerank_with(
         &request.query,
         candidates,
-        request.k,
+        search_k_window(request.k),
         &RerankOptions {
             config: rerank,
             policy: &MemoryPolicy::default(),
@@ -100,7 +100,12 @@ pub(crate) async fn search_hits(
             explain: request.explain,
         },
     );
-    defer_edit_superseded(store, hits).await
+    let deferred = defer_edit_superseded(store, hits).await?;
+    Ok(deferred.into_iter().take(request.k).collect())
+}
+
+fn search_k_window(k: usize) -> usize {
+    k.div_ceil(DEFAULT_SEARCH_LIMIT) * DEFAULT_SEARCH_LIMIT
 }
 
 async fn defer_edit_superseded(
@@ -114,10 +119,16 @@ async fn defer_edit_superseded(
     if superseded.is_empty() {
         return Ok(hits);
     }
-    let (deferred, kept): (Vec<_>, Vec<_>) = hits
-        .into_iter()
-        .partition(|hit| superseded.contains(&hit.id));
-    Ok(kept.into_iter().chain(deferred).collect())
+    Ok(hits
+        .chunks(DEFAULT_SEARCH_LIMIT)
+        .flat_map(|block| {
+            let (deferred, kept): (Vec<_>, Vec<_>) = block
+                .iter()
+                .cloned()
+                .partition(|hit| superseded.contains(&hit.id));
+            kept.into_iter().chain(deferred)
+        })
+        .collect())
 }
 
 pub(crate) async fn search_with_state(
@@ -289,6 +300,76 @@ mod tests {
                 harness: "h".into(),
                 session: "s".into(),
             }
+        );
+    }
+
+    #[test]
+    fn search_k_window_rounds_up_to_eight_hit_blocks() {
+        assert_eq!(search_k_window(8), 8);
+        assert_eq!(search_k_window(9), 16);
+        assert_eq!(search_k_window(50), 56);
+        assert_eq!(search_k_window(0), 0);
+    }
+
+    #[tokio::test]
+    async fn edit_superseded_deferral_preserves_eight_hit_prefix_across_k_values() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::sqlite(
+            directory.path().join("deferred-prefix.db"),
+            std::sync::Arc::new(FakeEmbedder),
+        )
+        .await
+        .unwrap();
+        store.ensure_schema().await.unwrap();
+        let mut superseded_candidate = segment("h", "s", "superseded", 0);
+        superseded_candidate.id = uuid::Uuid::from_u128(1);
+        store
+            .upsert_segments(&[superseded_candidate])
+            .await
+            .unwrap();
+        let db = rusqlite::Connection::open(directory.path().join("deferred-prefix.db")).unwrap();
+        db.execute(
+            "UPDATE segments SET edit_superseded=1 WHERE id=?1",
+            [uuid::Uuid::from_u128(1).to_string()],
+        )
+        .unwrap();
+        drop(db);
+        let hits = (0..56)
+            .map(|index| {
+                let mut candidate = segment("h", "s", &format!("source-{index}"), 0);
+                candidate.id = uuid::Uuid::from_u128(index + 1);
+                memento_core::protocol::SearchHit {
+                    id: candidate.id,
+                    harness: candidate.harness,
+                    session: candidate.session,
+                    kind: candidate.kind,
+                    text: candidate.text,
+                    ts: candidate.ts,
+                    score: 1.0 - index as f32 / 100.0,
+                    path: candidate.path,
+                    key: None,
+                    superseded: false,
+                    explain: None,
+                }
+            })
+            .collect::<Vec<_>>();
+        let old_k8 = hits[..8]
+            .iter()
+            .skip(1)
+            .chain(std::iter::once(&hits[0]))
+            .map(|hit| hit.id)
+            .collect::<Vec<_>>();
+        let output_k8 = defer_edit_superseded(&store, hits[..8].to_vec())
+            .await
+            .unwrap();
+        let output_k50 = defer_edit_superseded(&store, hits.clone()).await.unwrap();
+        assert_eq!(
+            output_k8.iter().map(|hit| hit.id).collect::<Vec<_>>(),
+            old_k8
+        );
+        assert_eq!(
+            output_k8.iter().map(|hit| hit.id).collect::<Vec<_>>(),
+            output_k50[..8].iter().map(|hit| hit.id).collect::<Vec<_>>()
         );
     }
 
