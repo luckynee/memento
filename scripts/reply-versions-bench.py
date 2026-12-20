@@ -37,7 +37,7 @@ FIELDS = (
     "control_query",
 )
 MIN_PLAIN_CHARS = 60
-BASE_TIME = datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)
+BASE_TIME = datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
 
 
 def load_retrieval_bench():
@@ -355,7 +355,7 @@ def run(args):
                     args.port, "/v1/ingest", make_ingest(fixtures), timeout=60
                 )
                 if not isinstance(response, dict):
-                    raise RuntimeError("ingest returned an unexpected response")
+                    raise TypeError("ingest returned an unexpected response")
             model_marker = verify_baseline(base, fixtures)
             segments = bench.read_segments(base)
             result_rows = []

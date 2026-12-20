@@ -64,9 +64,11 @@ class BlendTests(unittest.TestCase):
             (struct.pack("<f", 1), struct.pack("<2f", 1, 0)),
         )
         for contextual, plain in invalid_pairs:
-            with self.subTest(contextual=contextual, plain=plain):
-                with self.assertRaises(ValueError):
-                    BENCH.blend_vectors(contextual, plain, "case")
+            with (
+                self.subTest(contextual=contextual, plain=plain),
+                self.assertRaises(ValueError),
+            ):
+                BENCH.blend_vectors(contextual, plain, "case")
 
 
 class FixtureTests(unittest.TestCase):
