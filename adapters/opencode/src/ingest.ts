@@ -232,7 +232,7 @@ export type RecallState = {
 };
 
 function messageKey(item: IngestItem): string {
-    return item.source_id.replace(/:(?:text|tool):.*$/, "");
+    return item.source_id.replace(/:(?:text|tool|reasoning):.*$/, "");
 }
 
 export function applyRecall(

@@ -2,13 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { mapMessage, selectNewMessages } from "../src/transcript";
 
 describe("transcript mapping", () => {
-    test("maps user and assistant text, ignores reasoning and unfinished tools", () => {
+    test("maps user and assistant text, skips empty reasoning and unfinished tools", () => {
         expect(mapMessage({ id: "u", type: "user", time: { created: 0 }, text: " hello " })).toEqual([
             { source_id: "u", ts: "1970-01-01T00:00:00.000Z", role: "user", text: " hello ", kind_hint: null, tool: null },
         ]);
         expect(mapMessage({
             id: "a", type: "assistant", time: { created: 1000 }, content: [
-                { type: "reasoning", text: "secret" },
+                { type: "reasoning", text: "" },
                 { type: "text", text: "answer" },
                 { type: "text", text: " " },
                 { type: "tool", id: "x", name: "read", state: { status: "streaming", input: "" } },
@@ -21,6 +21,60 @@ describe("transcript mapping", () => {
         expect(mapMessage({ id: "other", type: "system", time: { created: 0 } })).toEqual([]);
         expect(mapMessage({ id: "synthetic", type: "synthetic", time: { created: 0 }, text: "generated" })).toEqual([]);
         expect(mapMessage({ id: "bad", type: "user", time: { created: NaN }, text: "x" })).toEqual([]);
+    });
+
+    test("maps non-empty reasoning in content order without marking text items", () => {
+        expect(mapMessage({
+            id: "mixed",
+            type: "assistant",
+            time: { created: 1000 },
+            content: [
+                { type: "text", text: "answer" },
+                { type: "reasoning", text: "  considered the options  " },
+                { type: "tool", id: "read-1", name: "read", state: { status: "completed", input: {}, content: [] } },
+            ],
+        })).toEqual([
+            {
+                source_id: "mixed:text:0",
+                ts: "1970-01-01T00:00:01.000Z",
+                role: "assistant",
+                text: "answer",
+                kind_hint: null,
+                tool: null,
+            },
+            {
+                source_id: "mixed:reasoning:1",
+                ts: "1970-01-01T00:00:01.000Z",
+                role: "assistant",
+                text: "considered the options",
+                kind_hint: null,
+                tool: null,
+                reasoning: true,
+            },
+            {
+                source_id: "mixed:tool:read-1",
+                ts: "1970-01-01T00:00:01.000Z",
+                role: "tool",
+                text: "",
+                kind_hint: null,
+                tool: { name: "read", input: {}, output: "", ok: true },
+            },
+        ]);
+    });
+
+    test("skips reasoning without non-whitespace string text", () => {
+        const items = mapMessage({
+            id: "reasoning",
+            type: "assistant",
+            time: { created: 1000 },
+            content: [
+                { type: "reasoning", text: "" },
+                { type: "reasoning", text: " \n\t " },
+                { type: "reasoning", text: 42 },
+                { type: "reasoning" },
+            ],
+        });
+        expect(items).toEqual([]);
     });
 
     test("maps only wrapped subagent reports and caps their text", () => {
