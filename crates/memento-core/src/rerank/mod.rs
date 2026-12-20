@@ -5,6 +5,7 @@ use crate::narration::{is_bare_assistant_acknowledgement, is_progress_narration_
 pub use crate::policy::{MemoryPolicy, RerankConfig};
 use crate::protocol::{HitExplanation, Kind, SearchHit};
 use crate::segment::Segment;
+const NON_ADJACENT_CHUNK_SEPARATOR: &str = "\n[...]\n";
 mod order;
 mod score;
 mod versions;
@@ -43,6 +44,8 @@ struct RequestTrace {
     duplicates_removed: usize,
     demote_recalled: bool,
 }
+
+type SourceKey = (String, String, String);
 
 pub fn rerank(
     query: &str,
@@ -117,7 +120,7 @@ pub fn rerank_with(
             .then_with(|| left.path.cmp(&right.path))
             .then_with(|| kind_order(left.kind).cmp(&kind_order(right.kind)))
     });
-    let (deduplicated, duplicates_removed) = drop_repeated_sources(scored, policy);
+    let (deduplicated, siblings, duplicates_removed) = drop_repeated_sources(scored, policy);
     let trace = RequestTrace {
         narration_dropped,
         duplicates_removed,
@@ -136,7 +139,10 @@ pub fn rerank_with(
     arrange_keyed(arranged, options.latest, options.currents)
         .into_iter()
         .take(k)
-        .map(|(parts, segment)| build_hit(parts, segment, options, &trace))
+        .map(|(parts, segment)| {
+            let sibling = siblings.get(&source_key(&segment));
+            build_hit(parts, segment, sibling, options, &trace)
+        })
         .collect()
 }
 
@@ -182,23 +188,62 @@ fn demotes_recalled(scored: &[(ScoreParts, Segment)], policy: &MemoryPolicy) -> 
 fn drop_repeated_sources(
     scored: Vec<(ScoreParts, Segment)>,
     policy: &MemoryPolicy,
-) -> (Vec<(ScoreParts, Segment)>, usize) {
+) -> (
+    Vec<(ScoreParts, Segment)>,
+    HashMap<SourceKey, Segment>,
+    usize,
+) {
     let total = scored.len();
     let mut seen_sources = HashSet::new();
-    let kept: Vec<(ScoreParts, Segment)> = scored
-        .into_iter()
-        .filter(|(_, segment)| {
-            !policy.rerank.one_chunk_per_source
-                || segment.source_id.is_empty()
-                || seen_sources.insert((
-                    segment.harness.clone(),
-                    segment.session.clone(),
-                    segment.source_id.clone(),
-                ))
-        })
-        .collect();
+    let mut siblings = HashMap::new();
+    let mut kept = Vec::new();
+    for (parts, segment) in scored {
+        if !policy.rerank.one_chunk_per_source || segment.source_id.is_empty() {
+            kept.push((parts, segment));
+            continue;
+        }
+        let key = source_key(&segment);
+        if seen_sources.insert(key.clone()) {
+            kept.push((parts, segment));
+            continue;
+        }
+        if let Some((_, best)) = kept.iter().find(|(_, best)| source_key(best) == key)
+            && segment.chunk_index != best.chunk_index
+        {
+            siblings.entry(key).or_insert(segment);
+        }
+    }
     let removed = total - kept.len();
-    (kept, removed)
+    (kept, siblings, removed)
+}
+
+fn source_key(segment: &Segment) -> SourceKey {
+    (
+        segment.harness.clone(),
+        segment.session.clone(),
+        segment.source_id.clone(),
+    )
+}
+
+fn merge_hit_text(segment: &Segment, sibling: Option<&Segment>, policy: &MemoryPolicy) -> String {
+    let Some(sibling) = sibling else {
+        return segment.text.clone();
+    };
+    let (earlier, later) = if segment.chunk_index < sibling.chunk_index {
+        (segment, sibling)
+    } else {
+        (sibling, segment)
+    };
+    if earlier.chunk_index.abs_diff(later.chunk_index) == 1 {
+        return crate::digest::merge_chunks(
+            &[&earlier.text, &later.text],
+            policy.digest.chunk_merge_overlap_chars,
+        );
+    }
+    format!(
+        "{}{}{}",
+        earlier.text, NON_ADJACENT_CHUNK_SEPARATOR, later.text
+    )
 }
 
 fn arrange_versions(
@@ -227,6 +272,7 @@ fn arrange_versions(
 fn build_hit(
     parts: ScoreParts,
     segment: Segment,
+    sibling: Option<&Segment>,
     options: &RerankOptions<'_>,
     trace: &RequestTrace,
 ) -> SearchHit {
@@ -249,7 +295,7 @@ fn build_hit(
         id: segment.id,
         score: parts.score,
         kind: segment.kind,
-        text: segment.text,
+        text: merge_hit_text(&segment, sibling, options.policy),
         harness: segment.harness,
         session: segment.session,
         ts: segment.ts,
