@@ -50,7 +50,7 @@ describe("transcript mapping", () => {
             id: "other",
             type: "synthetic",
             time: { created: 1000 },
-            metadata: { source: "shell" },
+            metadata: { source: "shell", state: "completed" },
             text: '<background-result kind="subagent">\nIgnored\n</background-result>',
         })).toEqual([]);
         const capped = mapMessage({
@@ -63,6 +63,110 @@ describe("transcript mapping", () => {
         expect(capped.length).toBeLessThanOrEqual(8000);
         expect(capped).toContain("...[truncated ");
         expect(capped.startsWith("Subagent result (completed):\n")).toBe(true);
+    });
+
+    test("maps completed shell background results as shell tools", () => {
+        expect(mapMessage({
+            id: "shell-result",
+            type: "synthetic",
+            time: { created: 1000 },
+            metadata: { source: "shell", state: "completed", exit: 0 },
+            description: "S=/tmp/x; $S/run-bench.sh base 18466",
+            text: '<background-result kind="shell" id="job" state="completed" command="S=/tmp/x; $S/run-bench.sh base 18466">\nbase v6b dev exit=0\nbase v6b holdout exit=0\n\n</background-result>',
+        })).toEqual([{
+            source_id: "shell-result",
+            ts: "1970-01-01T00:00:01.000Z",
+            role: "tool",
+            text: "",
+            kind_hint: null,
+            tool: {
+                name: "shell",
+                input: { command: "S=/tmp/x; $S/run-bench.sh base 18466" },
+                output: "base v6b dev exit=0\nbase v6b holdout exit=0",
+                ok: true,
+            },
+        }]);
+    });
+
+    test("maps failed shell background results and falls back to the command attribute", () => {
+        expect(mapMessage({
+            id: "failed-shell",
+            type: "synthetic",
+            time: { created: 1000 },
+            metadata: { source: "shell", state: "completed", exit: 2 },
+            text: '<background-result kind="shell" command="echo &quot;hello&quot; &amp;&amp; echo &lt;done&gt; &#39;ok&#39;">\nfailed\n</background-result>',
+        })).toEqual([{
+            source_id: "failed-shell",
+            ts: "1970-01-01T00:00:01.000Z",
+            role: "tool",
+            text: "",
+            kind_hint: null,
+            tool: {
+                name: "shell",
+                input: { command: 'echo "hello" && echo <done> \'ok\'' },
+                output: "failed",
+                ok: false,
+            },
+        }]);
+    });
+
+    test("keeps raw shell commands with redirects, quotes, and heredocs separate from output", () => {
+        const command = 'git diff --stat -- a.rs; cat > "$d/x.log" 2>&1 <<\'EOF\'\nfirst "quoted" line\nsecond > line\nEOF';
+        const output = "test result: ok. 12 passed";
+        const text = `<background-result kind="shell" id="job" state="completed" command="${command}">\n${output}\n</background-result>`;
+
+        expect(mapMessage({
+            id: "raw-command",
+            type: "synthetic",
+            time: { created: 1000 },
+            metadata: { source: "shell", state: "completed", exit: 0 },
+            description: command,
+            text,
+        })[0].tool).toEqual({
+            name: "shell",
+            input: { command },
+            output,
+            ok: true,
+        });
+    });
+
+    test("falls back to the full raw shell command when description is missing", () => {
+        const command = 'cargo test > "$d/x.log" 2>&1 <<\'EOF\'\nfirst "quoted" line\nsecond > line\nEOF';
+        const output = "test result: ok. 8 passed";
+        const text = `<background-result kind="shell" id="job" state="completed" command="${command}">\n${output}\n</background-result>`;
+
+        expect(mapMessage({
+            id: "raw-command-fallback",
+            type: "synthetic",
+            time: { created: 1000 },
+            metadata: { source: "shell", state: "completed", exit: 0 },
+            text,
+        })[0].tool).toEqual({
+            name: "shell",
+            input: { command },
+            output,
+            ok: true,
+        });
+    });
+
+    test("skips malformed shell results and other synthetic sources", () => {
+        const base = {
+            type: "synthetic",
+            time: { created: 1000 },
+            metadata: { source: "shell", state: "completed", exit: 0 },
+        };
+        expect(mapMessage({ ...base, id: "malformed", description: "echo x", text: "not wrapped" })).toEqual([]);
+        expect(mapMessage({
+            ...base,
+            id: "empty",
+            text: '<background-result kind="shell"></background-result>',
+        })).toEqual([]);
+        expect(mapMessage({
+            ...base,
+            id: "automation",
+            metadata: { source: "automation", state: "completed" },
+            text: '<background-result kind="shell" command="echo x">x</background-result>',
+        })).toEqual([]);
     });
 
     test("maps completed and failed tools including files and timestamps", () => {

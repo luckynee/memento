@@ -13,9 +13,34 @@ type Storage = {
 
 export const INGEST_BATCH_MAX_ITEMS = 64;
 export const INGEST_BATCH_MAX_BYTES = 2 * 1024 * 1024;
+export const INGEST_BATCH_MAX_EMBED_CHARS = 96_000;
 
 type MessageUnit = { items: IngestItem[]; cursor?: string };
 type RecallBatch = { items: IngestItem[]; cursor?: string; recall: RecallReference[] };
+type MutableRecallBatch = { items: IngestItem[]; cursor?: string; bytes: number; embedChars: number; recall: Map<string, RecallReference> };
+type PackedItem = { item: IngestItem; bytes: number; embedChars: number; recall: RecallReference[] };
+
+export function estimatedEmbedChars(item: IngestItem): number {
+    if (item.role !== "tool" || !item.tool) {
+        return item.text.length;
+    }
+    const name = item.tool.name.toLowerCase();
+    const outputLength = item.tool.output?.length ?? 0;
+    if (name === "bash" || name === "shell") {
+        const command = item.tool.input && typeof item.tool.input === "object" && "command" in item.tool.input
+            ? item.tool.input.command
+            : undefined;
+        const commandLength = typeof command === "string" ? command.length : 0;
+        return Math.min(commandLength, 2000) + Math.min(outputLength, 8000);
+    }
+    if (["edit", "write", "patch", "apply_patch", "multiedit"].includes(name)) {
+        return Math.min(JSON.stringify(item.tool.input).length, 8000);
+    }
+    if (name === "task" || name === "subagent") {
+        return Math.min(outputLength, 8000);
+    }
+    return Math.min(JSON.stringify(item.tool.input).length, 500);
+}
 
 function normalizeMessages(messages: unknown[]): MessageUnit[] {
     return messages.map((message) => {
@@ -47,45 +72,97 @@ function jsonEntryBytes(value: unknown): number {
     return Buffer.byteLength(JSON.stringify(value)) + 1;
 }
 
-function referenceBytes(incoming: RecallReference[], existing?: ReadonlyMap<string, RecallReference>): number {
-    return incoming.reduce((bytes, group) => bytes + (existing?.has(group.text)
-        ? group.source_ids.reduce((total, id) => total + jsonEntryBytes(id), 0)
-        : jsonEntryBytes(group)), 0);
-}
-
 function packMessages(
     units: MessageUnit[],
     provenance: ReadonlyMap<string, Set<string>>,
     maxItems = INGEST_BATCH_MAX_ITEMS,
     maxBytes = INGEST_BATCH_MAX_BYTES,
+    maxEmbedChars = INGEST_BATCH_MAX_EMBED_CHARS,
 ): RecallBatch[] {
     const batches: RecallBatch[] = [];
-    let current: { items: IngestItem[]; cursor?: string; bytes: number; recall: Map<string, RecallReference> } | undefined;
-    function finish(batch: NonNullable<typeof current>) {
-        batches.push({ items: batch.items, cursor: batch.cursor, recall: [...batch.recall.values()] });
+    let current: MutableRecallBatch | undefined;
+    function finish(batch: MutableRecallBatch) {
+        batches.push({ items: batch.items, ...(batch.cursor !== undefined ? { cursor: batch.cursor } : {}), recall: [...batch.recall.values()] });
     }
-    for (const unit of units) {
-        const incoming = provenanceForItems(unit.items, provenance);
-        const itemBytes = unit.items.reduce((sum, item) => sum + jsonEntryBytes(item), 0);
-        let addedBytes = itemBytes + referenceBytes(incoming, current?.recall);
-        if (current?.items.length
-            && (current.items.length + unit.items.length > maxItems || current.bytes + addedBytes > maxBytes)) {
-            finish(current);
-            current = undefined;
-            addedBytes = itemBytes + referenceBytes(incoming);
-        }
-        current ??= { items: [], recall: new Map(), bytes: 0 };
+    function startBatch(previousCursor?: string): MutableRecallBatch {
+        return { items: [], cursor: previousCursor, recall: new Map(), bytes: 0, embedChars: 0 };
+    }
+    function exceedsLimit(items: number, bytes: number, chars: number): boolean {
+        return items > maxItems || bytes > maxBytes || chars > maxEmbedChars;
+    }
+    function addRecall(target: MutableRecallBatch, incoming: RecallReference[]): void {
         for (const group of incoming) {
-            const existing = current.recall.get(group.text);
+            const existing = target.recall.get(group.text);
             if (existing) {
                 existing.source_ids.push(...group.source_ids);
             } else {
-                current.recall.set(group.text, group);
+                target.recall.set(group.text, { ...group, source_ids: [...group.source_ids] });
             }
         }
-        current.items.push(...unit.items);
-        current.bytes += addedBytes;
-        current.cursor = unit.cursor ?? current.cursor;
+    }
+    for (const unit of units) {
+        const previousCursor = current?.cursor ?? batches.at(-1)?.cursor;
+        const packedItems: PackedItem[] = unit.items.map((item) => ({
+            item,
+            bytes: jsonEntryBytes(item),
+            embedChars: estimatedEmbedChars(item),
+            recall: provenanceForItems([item], provenance),
+        }));
+        const unitParts: MutableRecallBatch[] = [];
+        let part = startBatch(previousCursor);
+        for (const packed of packedItems) {
+            const referenceBytes = recallBytesIfAdded(part, packed.recall);
+            if (part.items.length && exceedsLimit(
+                part.items.length + 1,
+                part.bytes + packed.bytes + referenceBytes,
+                part.embedChars + packed.embedChars,
+            )) {
+                unitParts.push(part);
+                part = startBatch(previousCursor);
+            }
+            const addedReferences = recallBytesIfAdded(part, packed.recall);
+            addRecall(part, packed.recall);
+            part.items.push(packed.item);
+            part.bytes += packed.bytes + addedReferences;
+            part.embedChars += packed.embedChars;
+        }
+        if (part.items.length) {
+            unitParts.push(part);
+        }
+        if (!unitParts.length) {
+            continue;
+        }
+        const firstPart = unitParts[0];
+        const canJoinCurrent = current && unitParts.length === 1 && !exceedsLimit(
+            current.items.length + firstPart.items.length,
+            current.bytes + firstPart.bytes - [...firstPart.recall.values()].reduce((total, group) => total + jsonEntryBytes(group), 0)
+                + recallBytesIfAdded(current, provenanceForItems(firstPart.items, provenance)),
+            current.embedChars + firstPart.embedChars,
+        );
+        if (canJoinCurrent && current) {
+            mergeBatch(current, firstPart, provenance);
+            unitParts.shift();
+        } else if (current) {
+            finish(current);
+            current = undefined;
+        }
+        if (!canJoinCurrent && unitParts.length > 1) {
+            unitParts[0].cursor = previousCursor;
+        }
+        for (const [index, nextPart] of unitParts.entries()) {
+            if (current) {
+                finish(current);
+            }
+            current = nextPart;
+            if (index < unitParts.length - 1) {
+                current.cursor = undefined;
+            } else {
+                current.cursor = unit.cursor ?? current.cursor;
+            }
+        }
+        if (current && unitParts.length === 0) {
+            current.cursor = unit.cursor ?? current.cursor;
+        }
     }
     if (current) {
         finish(current);
@@ -93,13 +170,48 @@ function packMessages(
     return batches;
 }
 
+function recallBytesIfAdded(current: MutableRecallBatch, incoming: RecallReference[]): number {
+    return incoming.reduce((total, group) => {
+        const existing = current.recall.get(group.text);
+        return total + (existing
+            ? group.source_ids.reduce((bytes, id) => bytes + jsonEntryBytes(id), 0)
+            : jsonEntryBytes(group));
+    }, 0);
+}
+
+function addRecall(target: MutableRecallBatch, incoming: RecallReference[]): void {
+    for (const group of incoming) {
+        const existing = target.recall.get(group.text);
+        if (existing) {
+            existing.source_ids.push(...group.source_ids);
+        } else {
+            target.recall.set(group.text, { ...group, source_ids: [...group.source_ids] });
+        }
+    }
+}
+
+function mergeBatch(target: MutableRecallBatch, incoming: MutableRecallBatch, provenance: ReadonlyMap<string, Set<string>>): void {
+    target.items.push(...incoming.items);
+    target.embedChars += incoming.embedChars;
+    const references = provenanceForItems(incoming.items, provenance);
+    const referenceBytes = references.reduce((total, group) => {
+        const existing = target.recall.get(group.text);
+        return total + (existing
+            ? group.source_ids.reduce((bytes, id) => bytes + jsonEntryBytes(id), 0)
+            : jsonEntryBytes(group));
+    }, 0);
+    target.bytes += incoming.bytes + referenceBytes;
+    addRecall(target, references);
+}
+
 export function batchMessages(
     messages: unknown[],
     maxItems = INGEST_BATCH_MAX_ITEMS,
     maxBytes = INGEST_BATCH_MAX_BYTES,
     provenance: ReadonlyMap<string, Set<string>> = new Map(),
+    maxEmbedChars = INGEST_BATCH_MAX_EMBED_CHARS,
 ): RecallBatch[] {
-    return packMessages(normalizeMessages(messages), provenance, maxItems, maxBytes);
+    return packMessages(normalizeMessages(messages), provenance, maxItems, maxBytes, maxEmbedChars);
 }
 
 const RECALL_TOOL_PATTERN = /(?:^|__|[/.])memory_(?:search|digest|continue)$/i;

@@ -310,7 +310,7 @@ fn render_tool(tool: &ToolCall, policy: &SegmentPolicy) -> Option<RenderedItem> 
         let mut output = tool
             .output
             .as_deref()
-            .map(|output| truncate_suffix(output, output_limit))
+            .map(|output| truncate_output(output, output_limit))
             .unwrap_or_default();
         if !succeeded
             && !output
@@ -565,11 +565,15 @@ pub(super) fn truncate_prefix(text: &str, max_chars: usize) -> String {
     format!("{prefix}...[truncated {} chars]", count - max_chars)
 }
 
-fn truncate_suffix(text: &str, max_chars: usize) -> String {
+fn truncate_output(text: &str, max_chars: usize) -> String {
     let count = text.chars().count();
     if count <= max_chars {
         return text.to_owned();
     }
-    let suffix: String = text.chars().skip(count - max_chars).collect();
-    format!("{suffix}...[truncated {} chars]", count - max_chars)
+    let head_chars = max_chars / 2;
+    let tail_chars = max_chars - head_chars;
+    let omitted_chars = count - max_chars;
+    let head: String = text.chars().take(head_chars).collect();
+    let tail: String = text.chars().skip(count - tail_chars).collect();
+    format!("{head}\n...[{omitted_chars} chars omitted]...\n{tail}")
 }

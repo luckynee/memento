@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ActivityEntry } from "../src/activity-log";
 import { MementoClient, MementoError } from "../src/client";
-import { createIngestor } from "../src/ingest";
+import { batchMessages, createIngestor, estimatedEmbedChars } from "../src/ingest";
 import type { IngestItem } from "../src/transcript";
 
 const user = (id: string) => ({ id, type: "user", time: { created: 0 }, text: id });
@@ -973,6 +973,100 @@ test("repeated successful claims replace the fixed continuation instruction", as
 
 describe("batched backlog ingestion", () => {
     const backlog = (count: number) => Array.from({ length: count }, (_, index) => user(`m${index}`));
+
+    const toolItem = (name: string, input: unknown, output: string | null = null): IngestItem => ({
+        source_id: "tool",
+        ts: "2026-01-01T00:00:00.000Z",
+        role: "tool",
+        text: "",
+        kind_hint: null,
+        tool: { name, input, output, ok: true },
+    });
+
+    test("estimates embedding characters by item type and tool caps", () => {
+        expect(estimatedEmbedChars({ ...toolItem("unused", null), role: "assistant", text: "hello", tool: null })).toBe(5);
+        expect(estimatedEmbedChars(toolItem("bash", { command: "c".repeat(3000) }, "o".repeat(9000)))).toBe(10_000);
+        expect(estimatedEmbedChars(toolItem("edit", { body: "x".repeat(9000) }))).toBe(8000);
+        expect(estimatedEmbedChars(toolItem("task", {}, "o".repeat(9000)))).toBe(8000);
+        expect(estimatedEmbedChars(toolItem("other", { value: "x".repeat(600) }))).toBe(500);
+    });
+
+    test("embed budget starts a new batch between units", () => {
+        const batches = batchMessages([assistant("a", "x".repeat(60)), assistant("b", "y".repeat(60))], 64, 100_000, new Map(), 100);
+        expect(batches.map((batch) => batch.items.map((item) => item.source_id))).toEqual([["a:text:0"], ["b:text:0"]]);
+    });
+
+    test("splits oversized units at item boundaries and keeps cursor on the final part", () => {
+        const message = {
+            id: "large",
+            type: "assistant",
+            time: { created: 0 },
+            content: [
+                { type: "text", text: "x".repeat(60) },
+                { type: "text", text: "y".repeat(60) },
+                { type: "text", text: "z".repeat(101) },
+            ],
+        };
+        const batches = batchMessages([user("previous"), message], 64, 100_000, new Map(), 100);
+        expect(batches.map((batch) => batch.items.map((item) => item.source_id))).toEqual([
+            ["previous"],
+            ["large:text:0"],
+            ["large:text:1"],
+            ["large:text:2"],
+        ]);
+        expect(batches.map((batch) => batch.cursor)).toEqual(["previous", undefined, undefined, "large"]);
+    });
+
+    test("keeps recall references with the split items they reference", () => {
+        const message = {
+            id: "large",
+            type: "assistant",
+            time: { created: 0 },
+            content: [
+                { type: "text", text: "x".repeat(60) },
+                { type: "text", text: "y".repeat(60) },
+            ],
+        };
+        const provenance = new Map([
+            ["large:text:0", new Set(["first reference"])],
+            ["large:text:1", new Set(["second reference"])],
+        ]);
+        const batches = batchMessages([message], 64, 100_000, provenance, 100);
+        expect(batches.map((batch) => batch.recall)).toEqual([
+            [{ source_ids: ["large:text:0"], text: "first reference" }],
+            [{ source_ids: ["large:text:1"], text: "second reference" }],
+        ]);
+    });
+
+    test("keeps an item over the embed budget alone", () => {
+        const batches = batchMessages([assistant("large", "x".repeat(101)), assistant("small", "y")], 64, 100_000, new Map(), 100);
+        expect(batches.map((batch) => batch.items.map((item) => item.source_id))).toEqual([["large:text:0"], ["small:text:0"]]);
+    });
+
+    test("batches large tool units in linear time", () => {
+        const largeUnit = {
+            id: "large-unit",
+            type: "assistant",
+            time: { created: 0 },
+            content: Array.from({ length: 400 }, (_, index) => ({
+                type: "tool",
+                id: `tool-${index}`,
+                name: "task",
+                state: { status: "completed", input: {}, content: [{ type: "text", text: "x".repeat(60_000) }] },
+            })),
+        };
+        const messages = [largeUnit, ...Array.from({ length: 50 }, (_, index) => user(`small-${index}`))];
+        const started = performance.now();
+        const batches = batchMessages(messages);
+        expect(performance.now() - started).toBeLessThan(500);
+        for (const batch of batches) {
+            expect(batch.items.length <= 64 || batch.items.length === 1).toBe(true);
+            expect(batch.items.reduce((total, item) => total + estimatedEmbedChars(item), 0) <= 96_000
+                || batch.items.length === 1).toBe(true);
+            expect(new TextEncoder().encode(JSON.stringify(batch.items)).length <= 2 * 1024 * 1024
+                || batch.items.length === 1).toBe(true);
+        }
+    });
 
     test("splits a backlog into bounded batches and advances the cursor per batch", async () => {
         const fake = setup();

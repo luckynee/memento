@@ -58,11 +58,11 @@ impl Default for SegmentPolicy {
 }
 
 impl SegmentPolicy {
-    pub const DEFAULT_EDIT_INPUT_MAX_CHARS: usize = 2000;
-    pub const DEFAULT_COMMAND_MAX_CHARS: usize = 500;
-    pub const DEFAULT_FAILED_OUTPUT_MAX_CHARS: usize = 1000;
-    pub const DEFAULT_SUCCESSFUL_OUTPUT_MAX_CHARS: usize = 400;
-    pub const DEFAULT_SUBAGENT_OUTPUT_MAX_CHARS: usize = 2000;
+    pub const DEFAULT_EDIT_INPUT_MAX_CHARS: usize = 8000;
+    pub const DEFAULT_COMMAND_MAX_CHARS: usize = 2000;
+    pub const DEFAULT_FAILED_OUTPUT_MAX_CHARS: usize = 8000;
+    pub const DEFAULT_SUCCESSFUL_OUTPUT_MAX_CHARS: usize = 8000;
+    pub const DEFAULT_SUBAGENT_OUTPUT_MAX_CHARS: usize = 8000;
     pub const DEFAULT_CHUNK_MAX_CHARS: usize = 1000;
     pub const DEFAULT_CHUNK_OVERLAP_CHARS: usize = 150;
 }

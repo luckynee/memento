@@ -37,6 +37,43 @@ function renderContent(value: unknown): string {
     }).join("\n");
 }
 
+function shellBackgroundResult(text: string, description: unknown): { command: string; output: string } | undefined {
+    const closingTagIndex = text.lastIndexOf("</background-result>");
+    if (!text.startsWith('<background-result kind="shell"') || closingTagIndex < 0) {
+        return undefined;
+    }
+    const prefix = '<background-result kind="shell"';
+    const descriptionText = typeof description === "string" ? description : "";
+    const descriptions = descriptionText.trim()
+        ? [descriptionText, descriptionText.trim()]
+        : [];
+    for (const command of descriptions) {
+        const suffix = `command="${command}">`;
+        const headerEnd = text.indexOf(suffix, prefix.length);
+        const descriptionStart = headerEnd < 0 ? -1 : text.lastIndexOf(' command="', headerEnd);
+        if (descriptionStart >= prefix.length && headerEnd < closingTagIndex) {
+            return {
+                command: descriptionText.trim(),
+                output: text.slice(headerEnd + suffix.length, closingTagIndex).trim(),
+            };
+        }
+    }
+    const fallback = text.match(/^<background-result kind="shell"[\s\S]*?command="([\s\S]*?)">\n/);
+    if (!fallback || fallback.index === undefined) {
+        return undefined;
+    }
+    return {
+        command: fallback[1].replace(/&quot;|&amp;|&lt;|&gt;|&#39;/g, (entity) => ({
+            "&quot;": '"',
+            "&amp;": "&",
+            "&lt;": "<",
+            "&gt;": ">",
+            "&#39;": "'",
+        })[entity] ?? entity),
+        output: text.slice(fallback.index + fallback[0].length, closingTagIndex).trim(),
+    };
+}
+
 export function mapMessage(value: unknown): IngestItem[] {
     const message = record(value);
     if (!message || typeof message.id !== "string") {
@@ -47,6 +84,28 @@ export function mapMessage(value: unknown): IngestItem[] {
         return [];
     }
     const metadata = record(message.metadata);
+    if (message.type === "synthetic" && metadata?.source === "shell") {
+        const text = typeof message.text === "string" ? message.text : "";
+        const result = shellBackgroundResult(text, message.description);
+        if (!result) {
+            return [];
+        }
+        const { command, output } = result;
+        if (!output && !command) {
+            return [];
+        }
+        const state = typeof metadata.state === "string" ? metadata.state : "";
+        const exit = metadata.exit;
+        const ok = state === "completed" && (exit === undefined || exit === 0);
+        return [{
+            source_id: message.id,
+            ts: messageTimestamp,
+            role: "tool",
+            text: "",
+            kind_hint: null,
+            tool: { name: "shell", input: { command }, output, ok },
+        }];
+    }
     if (message.type === "synthetic" && metadata?.source === "subagent") {
         const text = typeof message.text === "string" ? message.text : "";
         const report = text.match(BACKGROUND_RESULT_PATTERN)?.[1]?.trim() ?? "";
