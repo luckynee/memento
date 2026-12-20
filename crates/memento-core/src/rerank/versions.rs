@@ -203,7 +203,11 @@ fn sorted_jaccard(left: &[[usize; SHINGLE_WORDS]], right: &[[usize; SHINGLE_WORD
 fn is_prose_version_kind(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::UserRequest | Kind::AssistantNote | Kind::Decision | Kind::Constraint
+        Kind::UserRequest
+            | Kind::AssistantNote
+            | Kind::Reasoning
+            | Kind::Decision
+            | Kind::Constraint
     )
 }
 
@@ -337,6 +341,7 @@ mod tests {
         for kind in [
             Kind::UserRequest,
             Kind::AssistantNote,
+            Kind::Reasoning,
             Kind::Decision,
             Kind::Constraint,
         ] {

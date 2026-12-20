@@ -102,6 +102,8 @@ pub struct IngestItem {
     pub injected: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recalled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reasoning: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     pub kind_hint: Option<Kind>,
@@ -121,6 +123,7 @@ pub enum Role {
 pub enum Kind {
     UserRequest,
     AssistantNote,
+    Reasoning,
     Decision,
     Constraint,
     Task,
@@ -483,10 +486,15 @@ mod tests {
     }
 
     #[test]
-    fn enums_use_snake_case_and_reject_reasoning() {
+    fn enums_use_snake_case_and_roles_reject_reasoning() {
         assert_eq!(
             serde_json::to_value(Kind::FileChange).unwrap(),
             "file_change"
+        );
+        assert_eq!(serde_json::to_value(Kind::Reasoning).unwrap(), "reasoning");
+        assert_eq!(
+            serde_json::from_str::<Kind>("\"reasoning\"").unwrap(),
+            Kind::Reasoning
         );
         assert_eq!(serde_json::to_value(Scope::Global).unwrap(), "global");
         assert_eq!(serde_json::to_value(Retention::Keep).unwrap(), "keep");
@@ -550,6 +558,50 @@ mod tests {
         let parsed: IngestItem = serde_json::from_value(with).unwrap();
         assert!(parsed.recalled);
         assert_eq!(serde_json::to_value(&parsed).unwrap()["recalled"], true);
+    }
+
+    #[test]
+    fn reasoning_field_is_optional_and_omitted_when_false() {
+        let without = json!({
+            "source_id": "m", "ts": "2026-11-18T10:00:00Z", "role": "assistant",
+            "text": "t", "kind_hint": null, "tool": null
+        });
+        let parsed: IngestItem = serde_json::from_value(without).unwrap();
+        assert!(!parsed.reasoning);
+        assert!(
+            serde_json::to_value(&parsed)
+                .unwrap()
+                .get("reasoning")
+                .is_none()
+        );
+        let with: IngestItem = serde_json::from_value(json!({
+            "source_id": "m", "ts": "2026-11-18T10:00:00Z", "role": "assistant",
+            "text": "t", "reasoning": true, "kind_hint": null, "tool": null
+        }))
+        .unwrap();
+        assert!(with.reasoning);
+    }
+
+    #[test]
+    fn ingest_item_without_reasoning_keeps_legacy_serialization() {
+        let item = IngestItem {
+            source_id: "m".into(),
+            ts: "2026-11-18T10:00:00Z".parse().unwrap(),
+            role: Role::Assistant,
+            text: "t".into(),
+            injected: false,
+            recalled: false,
+            reasoning: false,
+            key: None,
+            kind_hint: None,
+            tool: None,
+        };
+        let value = serde_json::to_value(item).unwrap();
+        assert!(value.get("reasoning").is_none());
+        assert_eq!(
+            serde_json::to_string(&value).unwrap(),
+            r#"{"injected":false,"kind_hint":null,"role":"assistant","source_id":"m","text":"t","tool":null,"ts":"2026-11-18T10:00:00Z"}"#
+        );
     }
 
     #[test]

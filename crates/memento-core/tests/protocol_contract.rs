@@ -56,6 +56,7 @@ fn ingest_item() -> IngestItem {
         text: "A representative memory".into(),
         injected: true,
         recalled: true,
+        reasoning: true,
         key: Some("release.codename".into()),
         kind_hint: Some(Kind::Decision),
         tool: Some(ToolCall {
@@ -116,6 +117,7 @@ fn contract_fixtures() -> Vec<(&'static str, Value)> {
                 items: vec![IngestItem {
                     injected: false,
                     recalled: false,
+                    reasoning: false,
                     key: None,
                     kind_hint: None,
                     tool: None,

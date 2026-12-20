@@ -242,9 +242,13 @@ pub(super) fn render_item(item: &IngestItem, policy: &SegmentPolicy) -> Option<R
             })
         }
         Role::Assistant => Some(RenderedItem {
-            kind: match item.kind_hint {
-                Some(kind @ (Kind::Decision | Kind::Constraint | Kind::Task)) => kind,
-                _ => Kind::AssistantNote,
+            kind: if item.reasoning {
+                Kind::Reasoning
+            } else {
+                match item.kind_hint {
+                    Some(kind @ (Kind::Decision | Kind::Constraint | Kind::Task)) => kind,
+                    _ => Kind::AssistantNote,
+                }
             },
             text: strip_scaffolding(&item.text, policy),
             tool: None,

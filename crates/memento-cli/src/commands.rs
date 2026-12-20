@@ -190,6 +190,7 @@ pub(crate) fn run_note(client: &Client, cli: &Cli, args: &NoteArgs) -> Result<()
             text: args.text.clone(),
             injected: false,
             recalled: false,
+            reasoning: false,
             key,
             kind_hint: match args.kind {
                 NoteKind::Decision => Some(Kind::Decision),

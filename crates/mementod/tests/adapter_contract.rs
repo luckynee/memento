@@ -35,6 +35,7 @@ fn segment_request(
             text: text.into(),
             injected: false,
             recalled: false,
+            reasoning: kind == Kind::Reasoning,
             key: None,
             kind_hint: Some(kind),
             tool: None,

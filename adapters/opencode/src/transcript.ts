@@ -152,6 +152,17 @@ export function mapMessage(value: unknown): IngestItem[] {
                 tool: null,
             });
         }
+        if (part?.type === "reasoning" && typeof part.text === "string" && part.text.trim()) {
+            items.push({
+                source_id: `${message.id}:reasoning:${index}`,
+                ts: messageTimestamp,
+                role: "assistant",
+                text: part.text.trim(),
+                kind_hint: null,
+                tool: null,
+                reasoning: true,
+            });
+        }
         if (part?.type !== "tool" || typeof part.id !== "string" || typeof part.name !== "string") {
             return;
         }

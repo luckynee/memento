@@ -72,6 +72,7 @@ fn request(session: &FixtureSession) -> IngestRequest {
                 text: item.text.clone(),
                 injected: false,
                 recalled: item.recalled,
+                reasoning: false,
                 key: item.key.clone(),
                 kind_hint: item.kind_hint,
                 tool: item.tool.clone(),
@@ -103,7 +104,9 @@ fn segment_role(segment: &Segment) -> Role {
     match segment.kind {
         Kind::Command | Kind::FileRef | Kind::FileChange | Kind::Task => Role::Tool,
         Kind::UserRequest => Role::User,
-        Kind::AssistantNote | Kind::Decision | Kind::Constraint => Role::Assistant,
+        Kind::AssistantNote | Kind::Reasoning | Kind::Decision | Kind::Constraint => {
+            Role::Assistant
+        }
     }
 }
 

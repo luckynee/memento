@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ActivityEntry } from "../src/activity-log";
 import { MementoClient, MementoError } from "../src/client";
-import { batchMessages, createIngestor, estimatedEmbedChars } from "../src/ingest";
+import { applyRecall, batchMessages, createIngestor, estimatedEmbedChars } from "../src/ingest";
 import type { IngestItem } from "../src/transcript";
 
 const user = (id: string) => ({ id, type: "user", time: { created: 0 }, text: id });
@@ -1144,6 +1144,67 @@ describe("batched backlog ingestion", () => {
         await fake.ingestor.flush("s");
         const recall = fake.ingests.flatMap((call) => call.recall ?? []);
         expect(recall).toEqual([{ source_ids: ["a1:text:2"], text: "found" }]);
+    });
+    test("reasoning items in a recalled message carry the same provenance as its text", async () => {
+        const fake = setup();
+        fake.contexts.set("s", [{
+            id: "a1",
+            type: "assistant",
+            time: { created: 0 },
+            content: [
+                { type: "tool", id: "call", name: "memento/memory_search", state: { status: "completed", input: {}, content: [{ type: "text", text: "found" }] } },
+                { type: "text", text: "answer" },
+                { type: "reasoning", text: "because" },
+            ],
+        }]);
+        await fake.ingestor.flush("s");
+        expect(fake.ingests.flatMap((call) => call.recall ?? [])).toEqual([{
+            source_ids: ["a1:text:1", "a1:reasoning:2"],
+            text: "found",
+        }]);
+    });
+    test("reasoning between assistant text and tool items does not split recall state", () => {
+        const textItem: IngestItem = {
+            source_id: "a1:text:0",
+            ts: "1970-01-01T00:00:00.000Z",
+            role: "assistant",
+            text: "answer",
+            kind_hint: null,
+            tool: null,
+        };
+        const reasoningItem: IngestItem = {
+            source_id: "a1:reasoning:1",
+            ts: "1970-01-01T00:00:00.000Z",
+            role: "assistant",
+            text: "because",
+            kind_hint: null,
+            tool: null,
+            reasoning: true,
+        };
+        const toolItemForMessage: IngestItem = {
+            source_id: "a1:tool:call",
+            ts: "1970-01-01T00:00:00.000Z",
+            role: "tool",
+            text: "",
+            kind_hint: null,
+            tool: { name: "shell", input: {}, output: "", ok: true },
+        };
+        const initialState = {
+            turnRecalled: true,
+            turnText: "found",
+            lastMessageKey: "a1",
+            beforeLastMessage: { turnRecalled: true, injectionPending: false, turnText: "found", injectionText: "" },
+        };
+        const withoutReasoning = applyRecall(initialState, [{ items: [textItem, toolItemForMessage] }]);
+        const withReasoning = applyRecall(initialState, [{ items: [textItem, reasoningItem, toolItemForMessage] }]);
+        expect(withReasoning.turnRecalled).toBe(withoutReasoning.turnRecalled);
+        expect(withReasoning.injectionPending).toBe(withoutReasoning.injectionPending);
+        expect(withReasoning.turnText).toBe(withoutReasoning.turnText);
+        expect(withReasoning.injectionText).toBe(withoutReasoning.injectionText);
+        expect(withReasoning.lastMessageKey).toBe(withoutReasoning.lastMessageKey);
+        expect(withReasoning.beforeLastMessage).toEqual(withoutReasoning.beforeLastMessage);
+        expect(withReasoning.references.get("a1:text:0")).toEqual(withoutReasoning.references.get("a1:text:0"));
+        expect(withReasoning.references.get("a1:reasoning:1")).toEqual(new Set(["found"]));
     });
     test("recall reference ends at the next user message", async () => {
         const fake = setup();

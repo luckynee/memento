@@ -70,7 +70,7 @@ fn segment_items_with_segment_policy(
         };
         if item.role == Role::Assistant
             && item.key.is_none()
-            && rendered.kind == Kind::AssistantNote
+            && matches!(rendered.kind, Kind::AssistantNote | Kind::Reasoning)
             && is_bare_assistant_acknowledgement(&rendered.text)
         {
             outcome.skipped += 1;

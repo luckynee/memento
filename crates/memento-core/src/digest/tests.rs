@@ -32,6 +32,38 @@ fn input(segments: Vec<Segment>) -> DigestInput {
 }
 
 #[test]
+fn reasoning_segments_do_not_change_digest_text_or_count() {
+    let without_reasoning = input(vec![
+        segment(
+            Kind::UserRequest,
+            "u",
+            0,
+            "Implement the requested behavior.",
+        ),
+        segment(Kind::AssistantNote, "a", 1, "The tests pass."),
+    ]);
+    let with_reasoning = input(vec![
+        segment(
+            Kind::UserRequest,
+            "u",
+            0,
+            "Implement the requested behavior.",
+        ),
+        segment(
+            Kind::Reasoning,
+            "r",
+            1,
+            "I should inspect one more edge case.",
+        ),
+        segment(Kind::AssistantNote, "a", 2, "The tests pass."),
+    ]);
+    let baseline = render_digest(&without_reasoning, 4000);
+    let reasoning_digest = render_digest(&with_reasoning, 4000);
+    assert_eq!(reasoning_digest.text, baseline.text);
+    assert_eq!(reasoning_digest.segments, baseline.segments);
+}
+
+#[test]
 fn subagent_profile_filters_latest_request_and_short_notes() {
     let data = input(vec![
         segment(Kind::UserRequest, "old", 0, "old request"),
