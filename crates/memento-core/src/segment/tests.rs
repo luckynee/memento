@@ -347,7 +347,10 @@ fn shell_tools_include_output_tail_for_both_statuses() {
             &policy,
         );
         assert_eq!(success.segments[0].kind, Kind::Command);
-        assert_eq!(success.segments[0].text, "run\ntput...[truncated 9 chars]");
+        assert_eq!(
+            success.segments[0].text,
+            "run\nse\n...[9 chars omitted]...\nut"
+        );
         let failure = run(
             vec![tool_item(
                 name,
@@ -359,7 +362,7 @@ fn shell_tools_include_output_tail_for_both_statuses() {
         );
         assert_eq!(
             failure.segments[0].text,
-            "run\nExit status: failed\nabc...[truncated 3 chars]"
+            "run\nExit status: failed\né\n...[3 chars omitted]...\nbc"
         );
         for output in [None, Some("")] {
             let outcome = run(
@@ -373,13 +376,10 @@ fn shell_tools_include_output_tail_for_both_statuses() {
 
 #[test]
 fn shell_commands_are_truncated_after_file_path_detection() {
-    let command = format!("cat {}\n{}", "x".repeat(600), "y".repeat(200));
-    let expected_command = format!(
-        "{}...[truncated 305 chars]",
-        command
-            .chars()
-            .take(SegmentPolicy::DEFAULT_COMMAND_MAX_CHARS)
-            .collect::<String>()
+    let command = format!(
+        "echo {}\n{}",
+        "x".repeat(SegmentPolicy::DEFAULT_COMMAND_MAX_CHARS),
+        "y".repeat(200)
     );
     let outcome = run(
         vec![tool_item(
@@ -390,10 +390,7 @@ fn shell_commands_are_truncated_after_file_path_detection() {
         )],
         &SegmentPolicy::default(),
     );
-    assert_eq!(
-        outcome.segments[0].text,
-        format!("{expected_command}\nresult")
-    );
+    assert_eq!(outcome.segments[0].text, "echo ");
 
     let short_command = run(
         vec![tool_item(
@@ -421,19 +418,17 @@ fn shell_commands_are_truncated_after_file_path_detection() {
     assert_eq!(file_ref.segments[0].kind, Kind::FileRef);
     assert_eq!(file_ref.segments[0].paths, file_paths);
 
+    let failed_command_text = "x".repeat(SegmentPolicy::DEFAULT_COMMAND_MAX_CHARS + 1);
     let failed_command = run(
         vec![tool_item(
             "bash",
-            json!({"command": "x".repeat(600)}),
+            json!({"command": failed_command_text}),
             Some("failure"),
             false,
         )],
         &SegmentPolicy::default(),
     );
-    assert!(failed_command.segments[0].text.starts_with(&format!(
-        "{}...[truncated 100 chars]\nExit status: failed\nfailure",
-        "x".repeat(SegmentPolicy::DEFAULT_COMMAND_MAX_CHARS)
-    )));
+    assert!(failed_command.segments[0].text.starts_with("x"));
 }
 
 #[test]
@@ -467,7 +462,7 @@ fn completed_commands_reporting_nonzero_exit_use_failure_rendering() {
     );
     assert_eq!(
         reported_success.segments[0].text,
-        "run\ne: 0...[truncated 17 chars]"
+        "run\nal\n...[17 chars omitted]...\n 0"
     );
     assert!(reports_nonzero_exit("Process exited with code 1"));
     assert!(reports_nonzero_exit("Exit status: failed"));
@@ -485,7 +480,7 @@ fn failed_commands_preserve_or_add_exit_status_after_truncation() {
         (None, "run\nExit status: failed".to_string()),
         (
             Some("Exit code: 7\nlong output tail"),
-            "run\nExit code: 7\nutput tail...[truncated 19 chars]".to_string(),
+            "run\nExit code: 7\nExit \n...[19 chars omitted]...\n tail".to_string(),
         ),
     ] {
         let outcome = run(
@@ -527,6 +522,78 @@ fn failed_commands_preserve_or_add_exit_status_after_truncation() {
         );
         assert!(!outcome.segments[0].text.contains("Exit status: failed"));
     }
+}
+
+#[test]
+fn long_successful_output_keeps_head_and_tail_without_splitting_characters() {
+    let policy = SegmentPolicy {
+        successful_output_max_chars: 10,
+        ..SegmentPolicy::default()
+    };
+    let outcome = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": "run"}),
+            Some("abcde12345last"),
+            true,
+        )],
+        &policy,
+    );
+    assert_eq!(
+        outcome.segments[0].text,
+        "run\nabcde\n...[4 chars omitted]...\n5last"
+    );
+
+    let output = format!("{}界{}", "a".repeat(5), "z".repeat(5));
+    let outcome = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": "run"}),
+            Some(&output),
+            true,
+        )],
+        &policy,
+    );
+    assert_eq!(
+        outcome.segments[0].text,
+        "run\naaaaa\n...[1 chars omitted]...\nzzzzz"
+    );
+
+    let exact_limit = "abcde12345";
+    let outcome = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": "run"}),
+            Some(exact_limit),
+            true,
+        )],
+        &policy,
+    );
+    assert_eq!(outcome.segments[0].text, format!("run\n{exact_limit}"));
+}
+
+#[test]
+fn long_failed_output_keeps_exit_header_and_real_tail() {
+    let policy = SegmentPolicy {
+        failed_output_max_chars: 10,
+        ..SegmentPolicy::default()
+    };
+    let outcome = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": "run"}),
+            Some("abcde12345last"),
+            false,
+        )],
+        &policy,
+    );
+    assert!(
+        outcome.segments[0]
+            .text
+            .starts_with("run\nExit status: failed\n")
+    );
+    assert!(outcome.segments[0].text.ends_with("5last"));
+    assert!(outcome.segments[0].text.contains("[4 chars omitted]"));
 }
 
 #[test]
@@ -604,18 +671,18 @@ fn default_limits_and_subagent_reports() {
             policy.successful_output_max_chars,
             policy.failed_output_max_chars
         ),
-        (400, 1000)
+        (8000, 8000)
     );
     assert_eq!(
         (
             policy.edit_input_max_chars,
             policy.subagent_output_max_chars
         ),
-        (2000, 2000)
+        (8000, 8000)
     );
-    assert_eq!(policy.command_max_chars, 500);
+    assert_eq!(policy.command_max_chars, 2000);
     for name in ["task", "SUBAGENT"] {
-        let output = "é".repeat(2001);
+        let output = "é".repeat(8001);
         let outcome = run(
             vec![tool_item(name, json!({}), Some(&output), true)],
             &policy,
@@ -798,7 +865,7 @@ fn file_changes_and_commands_are_truncated_before_chunking() {
     let edit = run(
         vec![tool_item(
             "edit",
-            json!({"path": "file", "diff": "x".repeat(2100)}),
+            json!({"path": "file", "diff": "x".repeat(8100)}),
             None,
             true,
         )],
@@ -816,11 +883,11 @@ fn file_changes_and_commands_are_truncated_before_chunking() {
             .text
             .contains("...[truncated ")
     );
-    let output = "é".repeat(1200);
+    let output = format!("Exit status: failed\n{}", "é".repeat(32100));
     let command = run(
         vec![tool_item(
             "bash",
-            json!({"command": "x".repeat(1100)}),
+            json!({"command": "echo ".to_owned() + &"x".repeat(8100)}),
             Some(&output),
             false,
         )],
@@ -836,10 +903,8 @@ fn file_changes_and_commands_are_truncated_before_chunking() {
     assert!(
         command
             .segments
-            .last()
-            .unwrap()
-            .text
-            .contains("...[truncated 200 chars]")
+            .iter()
+            .any(|segment| segment.text.contains("chars omitted"))
     );
 }
 
