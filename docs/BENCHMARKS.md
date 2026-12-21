@@ -21,6 +21,7 @@
 - **Refactor and heuristic ablation:** On 60 new targets over a 3,577-segment memory copy, retrieval after the December 2026 refactors was identical per question to the build before them. Disabling the identifier bonus lowered MRR on both splits and dropped one target from the top six; disabling the question factor was mixed; the absence factor had no effect on this sample. No heuristic was removed. See [refactor identity and heuristic ablation](#refactor-identity-and-heuristic-ablation).
 - **Tool output kept:** On a replay of 53 real OpenCode sessions, keeping up to 8,000 chars of command output and storing shell background results raised top-8 retrieval of facts from the formerly cut output from 32.9% to 68.3% and of background results from 5.9% to 47.1%, while prose fell from 92.7% to 89.9%, which missed the pre-set 2-point bound. See [tool output kept for retrieval](#tool-output-kept-for-retrieval).
 - **Search ranking:** On the same replay at the default k=8, lexical phrases without stopwords and the best sibling chunk inside each hit raised top-8 retrieval on specific questions from 75.5% to 86.4% on holdout and from 78.7% to 88.2% on a fresh question set, with prose up from 89.7% to 94.1%. See [search ranking on the same replay](#search-ranking-on-the-same-replay-33).
+- **Real agent queries:** The 30 real `memory_search` calls from this developer's history, run as typed against the store as it was then, found a judged full or partial answer in the top 8 for 23 of the 26 that had one stored. On the 53-session replay, agent-written queries scored 71.7-78.8% top 8 against 87.9% for questions written from the excerpt, about the same as the developer message itself (78.4%), because agents mostly passed that message through. See [real agent queries](#real-agent-queries-2026-12-21).
 - **Agents may not search:** In a single-run-per-model test, models skipped memory search on 29 of 60 memory-dependent prompts even with the revised tool description. See [spontaneous memory_search use](#spontaneous-memory_search-use).
 
 The sections below are a detailed experiment log, grouped by topic rather than strictly by date. Each entry records its setup and caveats; comparisons and token totals should not be treated as guarantees or as cost estimates by themselves.
@@ -828,3 +829,31 @@ Test, with a rule fixed before scoring: disposable store copies with `vector := 
 | my-embedder v7cmd (trained on output-fact questions) | +11.05 (+10.81) | +3.96 / +8.11 | +3.9 | fresh prose -2.9 |
 
 Neither arm passes; the shipped vectors stay. On the replay, V6b with plain vectors gained 13 questions (12 tool output) and lost 7, mostly ranked 7-8 before. The reply-versions benchmark has no tool segments and is unaffected. Details are in my-embedder `RESULTS.md` (`f732b4f215a4`). The replay has now informed this change, so a follow-up (for example the maximum of both vectors) needs new questions.
+
+## Real agent queries (2026-12-21)
+
+The replay questions above were written by a model that saw the stored excerpt, and luckynee/my-embedder #9 has deliberately vague users over synthetic projects. Two tests measure queries closer to real use. Both used embedder `local/pilot123-v6b`, project scope (one query global) and the default k=8, on throwaway `mementod` daemons with scratch databases and free ports. B used `target/release/mementod` built from `0c9596e13fe7` (later commits are docs only); the binary path for A's pool run was not recorded.
+
+**A. Real `memory_search` calls** (`scripts/real-query-bench.py extract|pool|judge|score`). All 36 distinct queries agents issued in this developer's OpenCode (12) and Claude Code (24) history; codex had none and agy logs keep only prompt text. Six had no project data before their timestamp and were excluded. The other 30 (27 memento, 3 my-embedder) ran as typed against a read-only copy of the live store (4,981 segments) cut to segments before each query's time. Haiku (`claude-agent/haiku#medium`) judged a pool of hybrid top 50 plus FTS top 20 per query as answers, partial or no; scoring counts any judged segment in the top 8, so it is not single-target.
+
+| Judging order | Full answer stored | Found in top 8 | Full or partial stored | Found in top 8 |
+| --- | ---: | ---: | ---: | ---: |
+| Search rank | 10 | 8 | 26 | 23 (88%) |
+| Shuffled | 8 | 7 | 27 | 24 (89%) |
+
+Per-candidate agreement between the two orders was 88.5% (1,229/1,389), so the judge showed no large position bias. Four queries had nothing stored; most asked whether the user had approved something, and the agent then asked the user. Both full-answer misses had a partial at rank 1; one full answer (earlier command output with a script's source) was only in the FTS pool, never in the hybrid top 50. Real queries were keyword-rich ("evalrank.py --binary --db --root --model replay 53-session ...") or full questions naming keys and issue numbers.
+
+**B. Agent-written queries on the 53-session replay** (`scripts/agent-query-replay-bench.py targets|write-messages|contexts|write-queries|score`). The same 546 targets and V6b store with reasoning parts (11,695 segments) as above. Haiku wrote one developer message per target from the excerpt and answer, told not to include the answer or copy unusual identifiers. GPT-6 Luna (`openai/gpt-6-luna#medium`) and Haiku then wrote the `memory_search` query from that message without the excerpt, given either the project primer (`/v1/project-primer`, 4,000-char budget, framed like the adapter) or the session's compaction digest at the target time. Targets whose answer was already visible in the context were excluded (primer 3, compaction 90). Scoring is single-target by answer substring, as in the replay. The `score` step reproduced the recorded excerpt-question rates exactly (dev 84.1%, fresh 87.6%, holdout 87.1%, reasoning 94.7%, same ids).
+
+| Query | n | Overall | Prose | Reasoning | Tool output | Background |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Excerpt question | 546 | 87.9 | 95.5 | 94.7 | 80.7 | 52.9 |
+| Developer message as is | 546 | 78.4 | 89.3 | 93.7 | 66.1 | 29.4 |
+| Luna, primer | 543 | 78.8 | 89.1 | 94.7 | 66.8 | 29.4 |
+| Luna, compaction | 456 | 77.6 | 88.9 | 93.5 | 67.2 | 29.4 |
+| Haiku, primer | 543 | 77.5 | 87.9 | 90.5 | 66.4 | 29.4 |
+| Haiku, compaction | 456 | 71.7 | 84.3 | 75.0 | 65.2 | 29.4 |
+
+Agents mostly passed the developer message through: the query equalled the message (case and punctuation ignored) for Luna 76% (primer) and 56% (compaction), Haiku 43% and 24%. Paired on the same targets, Luna with the primer found 14 targets the excerpt question missed and missed 63 it found; the raw message 14 and 66. Haiku's rewrites after compaction lost 12 points on reasoning notes against the primer. Tool output stays the weakest group, about 14 points below the excerpt question.
+
+- **Caveats:** one developer's memory and two projects. A has n=30 and an LLM judge with no human labels. In B the developer messages were written with the excerpt in view, so they name the topic more precisely than a vague user; and single-target scoring counts a hit on another segment holding the same fact as a miss, which A's judged scoring does not. The B rows are therefore not directly comparable with A's 88%; whether the 10-point gap to excerpt questions comes from wording or from duplicate facts elsewhere in the store was not measured.
