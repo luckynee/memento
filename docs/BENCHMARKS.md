@@ -815,3 +815,16 @@ Three alternating before/after pairs gave median flush times of **68.4 / 23.7 ms
   - **1.0:** dev 84.1 -> 84.9, holdout 87.1 -> 87.8 but holdout prose 96.1 -> 94.1, fresh 87.6 -> 87.1, reasoning unchanged.
 
 **Verdict:** neither value passes, so the factor stays at 0.6. Even with no penalty, command facts gain only about 3 points. Most command targets are missing from the dense candidates altogether, so the remaining lever is the embedder.
+
+### Plain vectors for tool segments (2026-12-21)
+
+Assistant, command, file_change and file_ref segments are searched by their `User asked: <question>\n<text>` vector. The reply-context tests above measured assistant replies only. On luckynee/my-embedder #9 (agent-written questions over 15 synthetic projects, project scope, top 8, 8 agent rows), dense-only V6b finds command-output facts 46.1% of the time on plain text but 30.0% on the stored prefixed vectors; edits 56.5 -> 44.8, writes 69.8 -> 59.5.
+
+Test, with a rule fixed before scoring: disposable store copies with `vector := plain_vector` for command, file_change and file_ref only, same `0c9596e`-equivalent binary. Adopt only if #9 commands gain at least 8 points (Luna 5), edits do not drop, no prose row drops more than 2.5 points and no prose group more than 1; and on the 53-session replay tool output gains at least 2 points, prose drops at most 1 per set and no set drops overall.
+
+| Embedder | #9 commands (Luna) | #9 edits / writes | Replay tool | Replay failures |
+| --- | ---: | ---: | ---: | --- |
+| V6b | +7.68 (+6.26) | +2.54 / +6.42 | +3.1 | dev -0.8, fresh prose -1.5, reasoning -1.1 |
+| my-embedder v7cmd (trained on output-fact questions) | +11.05 (+10.81) | +3.96 / +8.11 | +3.9 | fresh prose -2.9 |
+
+Neither arm passes; the shipped vectors stay. On the replay, V6b with plain vectors gained 13 questions (12 tool output) and lost 7, mostly ranked 7-8 before. The reply-versions benchmark has no tool segments and is unaffected. Details are in my-embedder `RESULTS.md` (`f732b4f215a4`). The replay has now informed this change, so a follow-up (for example the maximum of both vectors) needs new questions.
