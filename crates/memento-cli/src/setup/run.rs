@@ -36,6 +36,18 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
     }
     let daemon_mode =
         select_daemon_mode(args, interactive, previous_setup.is_empty(), previous_mode)?;
+    let embedding_model = if daemon_mode == crate::daemon::DaemonMode::Native {
+        match args.embedding_model {
+            Some(model) => model,
+            None if interactive => select_embedding_model(&previous_setup)?,
+            None => embedding_model_from_setup(&previous_setup)?,
+        }
+    } else {
+        if args.embedding_model.is_some() {
+            return Err(external_embedding_model_error());
+        }
+        embedding_model_from_setup(&previous_setup)?
+    };
     let scope = select_scope(args, interactive)?;
     if scope == Scope::User && args.project.is_some() {
         return Err(CliError::other("--project cannot be used with user scope"));
@@ -79,6 +91,7 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
         embedded_plugin,
         url: cli.url.clone(),
         daemon_mode,
+        embedding_model,
         resume: args.resume,
         primer: args.primer,
         compaction: args.compaction,
@@ -93,6 +106,13 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
     if !confirm_changes(args, interactive)? {
         return Ok(());
     }
+    let switching_embedding_model = previous_mode == crate::daemon::DaemonMode::Native
+        && daemon_mode == crate::daemon::DaemonMode::Native
+        && previous_setup
+            .get("embedding_model")
+            .and_then(Value::as_str)
+            .unwrap_or("arctic")
+            != embedding_model.alias();
     if daemon_mode == crate::daemon::DaemonMode::Native {
         if previous_mode != crate::daemon::DaemonMode::Native
             && crate::daemon::docker_memory_exists()?
@@ -104,9 +124,25 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
                 "Docker memory exists; migrate it with memento daemon migrate before selecting native mode",
             ));
         }
-        crate::daemon::warmup()?;
-        if !daemon_healthy || previous_mode != crate::daemon::DaemonMode::Native {
-            crate::daemon::start_native(cli, crate::daemon::idle_seconds(&previous_setup))?;
+        crate::daemon::warmup(embedding_model)?;
+        if switching_embedding_model {
+            if daemon_healthy {
+                crate::daemon::native_down(cli)?;
+            }
+            crate::daemon::start_native(
+                cli,
+                crate::daemon::idle_seconds(&previous_setup),
+                embedding_model,
+            )?;
+        }
+        if !switching_embedding_model
+            && (!daemon_healthy || previous_mode != crate::daemon::DaemonMode::Native)
+        {
+            crate::daemon::start_native(
+                cli,
+                crate::daemon::idle_seconds(&previous_setup),
+                embedding_model,
+            )?;
         }
     } else if previous_mode == crate::daemon::DaemonMode::Docker
         && crate::daemon::docker_memory_exists()?
@@ -120,6 +156,11 @@ pub fn run(cli: &Cli, args: &SetupArgs) -> Result<(), CliError> {
     }
     apply_selected_harnesses(&selected, &modes, &context)?;
     save_setup_receipt(&context, &selected, &modes, has_opencode, &previous_setup)?;
+    if switching_embedding_model {
+        println!(
+            "Old memory is being re-embedded in the background; run memento doctor to see progress."
+        );
+    }
     println!("Next: restart your harness; Codex may ask you to trust project hooks.");
     Ok(())
 }
@@ -172,6 +213,7 @@ fn save_setup_receipt(
         "skills": context.install_skills,
         "managed_daemon": false,
         "daemon_mode": context.daemon_mode.name(),
+        "embedding_model": context.embedding_model.alias(),
         "daemon_url": context.url,
         "native_idle_exit_secs": crate::daemon::idle_seconds(previous_setup),
         "opencode_plugin": if context.embedded_plugin {

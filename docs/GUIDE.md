@@ -68,6 +68,18 @@ For OpenCode, setup also accepts:
 
 `memento doctor` reports the installed per-harness settings.
 
+### Choosing the embedding model
+
+Native setup defaults to Snowflake Arctic Embed S. The interactive wizard lets you opt in to `memento-embed-s`, fine-tuned on coding-agent sessions. Non-interactive setup can select either model:
+
+```sh
+memento setup --yes --harness opencode --scope project --embedding-model memento-embed-s
+```
+
+The first download is about 133 MB. Switching models with setup warms the selected model and restarts the native daemon; existing memory is re-embedded in the background. `memento doctor` reports the pending count. Switch back with `memento setup --embedding-model arctic`.
+
+An explicit `MEMENTO_EMBEDDING_MODEL` in the environment that starts the daemon takes precedence over the saved setup choice. In external mode, the daemon operator must set this variable; `memento setup --embedding-model` is only available for native mode.
+
 ## Using a custom embedding model
 
 The default is Snowflake Arctic Embed S. To use compatible BERT weights of any output dimension locally, put `config.json`, `tokenizer.json` and `model.safetensors` in one directory. Test the directory without changing stored vectors:

@@ -93,6 +93,47 @@ fn embedding_health_lines(health: &Value) -> Vec<String> {
     lines
 }
 
+fn embedding_model_mismatch_warning(
+    setup: &Value,
+    health: &Value,
+    environment_model_is_set: bool,
+) -> Option<String> {
+    if environment_model_is_set {
+        return None;
+    }
+    let selected = match crate::setup::embedding_model_from_setup(setup.as_object()?) {
+        Ok(model) => model.model_id(),
+        Err(_) => return None,
+    };
+    let running = health.get("embedding_model").and_then(Value::as_str)?;
+    (selected != running).then(|| {
+        format!(
+            "warn: saved embedding model {selected} differs from daemon {running}; run memento daemon down then any memento command, or restart the daemon"
+        )
+    })
+}
+
+#[cfg(test)]
+mod embedding_model_tests {
+    use super::embedding_model_mismatch_warning;
+    use serde_json::json;
+
+    #[test]
+    fn warns_when_saved_and_running_models_differ_without_environment_override() {
+        let setup = json!({"embedding_model":"memento-embed-s"});
+        let health = json!({"embedding_model":"Snowflake/snowflake-arctic-embed-s"});
+        assert!(
+            embedding_model_mismatch_warning(&setup, &health, false)
+                .unwrap()
+                .contains("memento daemon down")
+        );
+        assert_eq!(
+            embedding_model_mismatch_warning(&setup, &health, true),
+            None
+        );
+    }
+}
+
 fn plugin_directory(setup: &Value) -> Result<Option<PathBuf>, CliError> {
     if let Some(path) = setup.get("opencode_plugin").and_then(Value::as_str) {
         return Ok(Some(PathBuf::from(path)));
@@ -793,6 +834,16 @@ pub(super) fn run(cli: &Cli, args: &DoctorArgs) -> Result<(), CliError> {
                 daemon_version.unwrap_or("-")
             );
             for line in embedding_health_lines(&health) {
+                println!("{line}");
+            }
+            if mode == crate::daemon::DaemonMode::Native
+                && let Some(setup) = setup
+                && let Some(line) = embedding_model_mismatch_warning(
+                    &Value::Object(setup.clone()),
+                    &health,
+                    std::env::var_os("MEMENTO_EMBEDDING_MODEL").is_some(),
+                )
+            {
                 println!("{line}");
             }
             if daemon_version.is_some_and(|version| version != env!("CARGO_PKG_VERSION")) {

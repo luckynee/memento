@@ -105,6 +105,7 @@ pub(super) struct Context {
     pub(super) embedded_plugin: bool,
     pub(super) url: String,
     pub(super) daemon_mode: crate::daemon::DaemonMode,
+    pub(super) embedding_model: EmbeddingModel,
     pub(super) resume: Option<Toggle>,
     pub(super) primer: Option<Toggle>,
     pub(super) compaction: Option<Compaction>,

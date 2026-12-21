@@ -42,6 +42,8 @@ memento setup
 memento doctor
 ```
 
+Native setup uses Arctic Embed S by default. To opt in to the coding-agent fine-tuned model, use `memento setup --embedding-model memento-embed-s`; see the [embedding model guide](docs/GUIDE.md#choosing-the-embedding-model).
+
 To enable OpenCode idle-resume compaction and zero-token local compaction (both opt-in by default):
 
 ```sh

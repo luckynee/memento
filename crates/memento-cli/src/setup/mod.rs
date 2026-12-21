@@ -45,6 +45,42 @@ use crate::cross_harness::{
 use crate::{Cli, CliError, endpoint};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "kebab_case")]
+pub(super) enum EmbeddingModel {
+    Arctic,
+    MementoEmbedS,
+}
+
+impl EmbeddingModel {
+    pub(super) fn alias(self) -> &'static str {
+        match self {
+            Self::Arctic => "arctic",
+            Self::MementoEmbedS => "memento-embed-s",
+        }
+    }
+
+    pub(super) fn model_id(self) -> &'static str {
+        match self {
+            Self::Arctic => "Snowflake/snowflake-arctic-embed-s",
+            Self::MementoEmbedS => "luckynee/memento-embed-s",
+        }
+    }
+}
+
+pub(super) fn embedding_model_from_setup(
+    setup: &serde_json::Map<String, Value>,
+) -> Result<EmbeddingModel, CliError> {
+    match setup.get("embedding_model").and_then(Value::as_str) {
+        None => Ok(EmbeddingModel::Arctic),
+        Some("arctic") => Ok(EmbeddingModel::Arctic),
+        Some("memento-embed-s") => Ok(EmbeddingModel::MementoEmbedS),
+        Some(value) => Err(CliError::other(format!(
+            "invalid saved embedding model: {value}"
+        ))),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Scope {
     Project,
     User,
@@ -100,6 +136,8 @@ pub struct SetupArgs {
     start_daemon: bool,
     #[arg(long, value_enum, help = "Daemon mode")]
     daemon: Option<crate::daemon::DaemonMode>,
+    #[arg(long, value_enum, help = "Native embedding model")]
+    embedding_model: Option<EmbeddingModel>,
     #[arg(long, help = "Preview without writing")]
     dry_run: bool,
 }

@@ -143,6 +143,7 @@ fn build_removal_context(
         embedded_plugin: false,
         url: String::new(),
         daemon_mode: crate::daemon::DaemonMode::External,
+        embedding_model: EmbeddingModel::Arctic,
         resume: None,
         primer: None,
         compaction: None,

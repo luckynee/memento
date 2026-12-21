@@ -44,6 +44,7 @@ pub(crate) fn reapply_saved_setup(cli: &Cli) -> Result<(), CliError> {
         .and_then(Value::as_str)
         .map(PathBuf::from);
     let (resume, primer, compaction) = saved_opencode_options(&Value::Object(setup.clone()));
+    let embedding_model = embedding_model_from_setup(setup)?;
     let args = SetupArgs {
         harness: harnesses,
         scope: Some(scope),
@@ -62,6 +63,7 @@ pub(crate) fn reapply_saved_setup(cli: &Cli) -> Result<(), CliError> {
         yes: true,
         start_daemon: false,
         daemon: Some(crate::daemon::saved_mode(Some(setup))?),
+        embedding_model: Some(embedding_model),
         dry_run: false,
     };
     run(cli, &args)
@@ -103,6 +105,7 @@ pub(crate) fn reapply_native_opencode(
         .and_then(Value::as_str)
         .map(PathBuf::from)
         .unwrap_or(crate::assets::data_dir()?.join("opencode-plugin"));
+    let embedding_model = embedding_model_from_setup(setup)?;
     let context = Context {
         scope,
         project,
@@ -116,6 +119,7 @@ pub(crate) fn reapply_native_opencode(
         embedded_plugin: false,
         url: cli.url.clone(),
         daemon_mode: crate::daemon::DaemonMode::Native,
+        embedding_model,
         resume: None,
         primer: None,
         compaction: None,

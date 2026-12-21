@@ -253,17 +253,30 @@ pub(super) fn require_configured_native_url(
     Ok(())
 }
 
-pub(super) fn warmup() -> Result<(), CliError> {
+fn resolved_embedding_model_env(
+    model: crate::setup::EmbeddingModel,
+    current: Option<&std::ffi::OsStr>,
+) -> bool {
+    model != crate::setup::EmbeddingModel::Arctic && current.is_none()
+}
+
+pub(super) fn warmup(model: crate::setup::EmbeddingModel) -> Result<(), CliError> {
     let binary = native_binary()?;
     eprintln!("Preparing the native embedding model (about 133 MB on first download)...");
-    let status = Command::new(&binary)
+    let mut command = Command::new(&binary);
+    command
         .arg("warmup")
         .env("MEMENTO_STORE", "sqlite")
-        .env("MEMENTO_EMBEDDER", "candle")
-        .status()
-        .map_err(|error| {
-            CliError::other(format!("cannot run {} warmup: {error}", binary.display()))
-        })?;
+        .env("MEMENTO_EMBEDDER", "candle");
+    if resolved_embedding_model_env(
+        model,
+        std::env::var_os("MEMENTO_EMBEDDING_MODEL").as_deref(),
+    ) {
+        command.env("MEMENTO_EMBEDDING_MODEL", model.model_id());
+    }
+    let status = command.status().map_err(|error| {
+        CliError::other(format!("cannot run {} warmup: {error}", binary.display()))
+    })?;
     if !status.success() {
         return Err(CliError::other(format!(
             "{} warmup failed: {status}",
@@ -280,6 +293,7 @@ fn native_start(
     timeout: Duration,
 ) -> Result<(), CliError> {
     require_configured_native_url(cli, setup)?;
+    let model = crate::setup::embedding_model_from_setup(setup)?;
     let lock = state_dir()?.join("mementod.lock");
     if health(cli)?.is_some() {
         return if running_pid(&lock)?.is_some() {
@@ -314,6 +328,12 @@ fn native_start(
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(stderr));
+    if resolved_embedding_model_env(
+        model,
+        std::env::var_os("MEMENTO_EMBEDDING_MODEL").as_deref(),
+    ) {
+        command.env("MEMENTO_EMBEDDING_MODEL", model.model_id());
+    }
     if let Some(token) = &cli.token {
         command.env("MEMENTO_TOKEN", token);
     }
@@ -381,12 +401,28 @@ pub(super) fn ensure(cli: &Cli, timeout: Duration) -> Result<(), CliError> {
     }
 }
 
-pub(super) fn start_native(cli: &Cli, idle: u64) -> Result<(), CliError> {
-    let setup = serde_json::json!({"native_idle_exit_secs": idle, "daemon_url": cli.url});
-    let Some(setup) = setup.as_object() else {
-        return Err(CliError::other("native daemon setup is not an object"));
-    };
-    native_start(cli, setup, false, Duration::from_secs(120))
+fn native_start_setup(
+    idle: u64,
+    url: &str,
+    embedding_model: crate::setup::EmbeddingModel,
+) -> Map<String, Value> {
+    serde_json::json!({
+        "native_idle_exit_secs": idle,
+        "daemon_url": url,
+        "embedding_model": embedding_model.alias()
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default()
+}
+
+pub(super) fn start_native(
+    cli: &Cli,
+    idle: u64,
+    embedding_model: crate::setup::EmbeddingModel,
+) -> Result<(), CliError> {
+    let setup = native_start_setup(idle, &cli.url, embedding_model);
+    native_start(cli, &setup, false, Duration::from_secs(120))
 }
 
 pub(super) fn restart_native(cli: &Cli, setup: &Map<String, Value>) -> Result<(), CliError> {
@@ -428,7 +464,7 @@ pub(super) fn running_pid(path: &Path) -> Result<Option<u32>, CliError> {
     }
 }
 
-fn native_down(cli: &Cli) -> Result<(), CliError> {
+pub(super) fn native_down(cli: &Cli) -> Result<(), CliError> {
     native_bind(cli)?;
     let lock = state_dir()?.join("mementod.lock");
     if running_pid(&lock)?.is_none() {
@@ -473,6 +509,38 @@ fn native_down(cli: &Cli) -> Result<(), CliError> {
 #[derive(Debug, Deserialize)]
 struct Health {
     ok: bool,
+}
+
+#[cfg(test)]
+mod embedding_model_tests {
+    use super::{native_start_setup, resolved_embedding_model_env};
+
+    #[test]
+    fn saved_model_env_obeys_alias_and_explicit_environment_precedence() {
+        assert!(!resolved_embedding_model_env(
+            crate::setup::EmbeddingModel::MementoEmbedS,
+            Some(std::ffi::OsStr::new("custom/model"))
+        ));
+        assert!(resolved_embedding_model_env(
+            crate::setup::EmbeddingModel::MementoEmbedS,
+            None
+        ));
+        assert!(!resolved_embedding_model_env(
+            crate::setup::EmbeddingModel::Arctic,
+            None
+        ));
+    }
+
+    #[test]
+    fn native_start_setup_preserves_the_selected_embedding_alias() {
+        let setup = native_start_setup(
+            1800,
+            "http://127.0.0.1:7377",
+            crate::setup::EmbeddingModel::MementoEmbedS,
+        );
+        assert_eq!(setup["embedding_model"], "memento-embed-s");
+        assert_eq!(setup["daemon_url"], "http://127.0.0.1:7377");
+    }
 }
 
 fn legacy_compose_path() -> Result<PathBuf, CliError> {

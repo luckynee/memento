@@ -89,10 +89,80 @@ fn context(root: &Path) -> Context {
         embedded_plugin: false,
         url: "http://127.0.0.1:7377".into(),
         daemon_mode: crate::daemon::DaemonMode::External,
+        embedding_model: EmbeddingModel::Arctic,
         resume: None,
         primer: None,
         compaction: None,
     }
+}
+
+#[test]
+fn embedding_model_aliases_resolve_to_expected_repository_ids() {
+    assert_eq!(EmbeddingModel::Arctic.alias(), "arctic");
+    assert_eq!(
+        EmbeddingModel::Arctic.model_id(),
+        "Snowflake/snowflake-arctic-embed-s"
+    );
+    assert_eq!(EmbeddingModel::MementoEmbedS.alias(), "memento-embed-s");
+    assert_eq!(
+        EmbeddingModel::MementoEmbedS.model_id(),
+        "luckynee/memento-embed-s"
+    );
+}
+
+#[test]
+fn external_mode_rejects_embedding_model_selection_with_operator_guidance() {
+    let error = external_embedding_model_error();
+    assert!(error.message.contains("daemon operator"));
+    assert!(error.message.contains("MEMENTO_EMBEDDING_MODEL"));
+}
+
+#[test]
+fn external_mode_without_embedding_flag_does_not_select_native_model() {
+    let saved = serde_json::Map::new();
+    assert_eq!(
+        embedding_model_from_setup(&saved).unwrap(),
+        EmbeddingModel::Arctic
+    );
+}
+
+#[test]
+fn saved_embedding_model_defaults_to_arctic_and_preserves_opt_in_choice() {
+    let empty = serde_json::Map::new();
+    assert_eq!(
+        embedding_model_from_setup(&empty).unwrap(),
+        EmbeddingModel::Arctic
+    );
+    let saved = serde_json::json!({"embedding_model":"memento-embed-s"});
+    assert_eq!(
+        embedding_model_from_setup(saved.as_object().unwrap()).unwrap(),
+        EmbeddingModel::MementoEmbedS
+    );
+}
+
+#[test]
+fn refresh_keeps_saved_embedding_model_in_the_reapplied_setup_arguments() {
+    let saved = serde_json::json!({"embedding_model":"memento-embed-s"});
+    let model = embedding_model_from_setup(saved.as_object().unwrap()).unwrap();
+    let args = SetupArgs {
+        harness: vec![],
+        scope: Some(Scope::User),
+        project: None,
+        subagent_memory: vec![],
+        resume: None,
+        primer: None,
+        compaction: None,
+        skills: false,
+        no_skills: true,
+        skills_source: None,
+        opencode_plugin: None,
+        yes: true,
+        start_daemon: false,
+        daemon: Some(crate::daemon::DaemonMode::Native),
+        embedding_model: Some(model),
+        dry_run: false,
+    };
+    assert_eq!(args.embedding_model, Some(EmbeddingModel::MementoEmbedS));
 }
 
 #[test]

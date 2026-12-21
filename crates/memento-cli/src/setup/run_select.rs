@@ -52,6 +52,35 @@ pub(super) fn select_daemon_mode(
     }
 }
 
+pub(super) fn select_embedding_model(
+    previous_setup: &serde_json::Map<String, Value>,
+) -> Result<EmbeddingModel, CliError> {
+    let saved = embedding_model_from_setup(previous_setup)?;
+    let choices = [
+        "Arctic - general-purpose default",
+        "memento-embed-s - fine-tuned on coding-agent sessions, opt-in",
+    ];
+    let selected = Select::new()
+        .with_prompt("Embedding model")
+        .items(choices)
+        .default(match saved {
+            EmbeddingModel::Arctic => 0,
+            EmbeddingModel::MementoEmbedS => 1,
+        })
+        .interact()
+        .map_err(prompt_error)?;
+    Ok(match selected {
+        0 => EmbeddingModel::Arctic,
+        _ => EmbeddingModel::MementoEmbedS,
+    })
+}
+
+pub(super) fn external_embedding_model_error() -> CliError {
+    CliError::other(
+        "--embedding-model requires native mode; the daemon operator must set MEMENTO_EMBEDDING_MODEL in external mode",
+    )
+}
+
 pub(super) fn select_scope(args: &SetupArgs, interactive: bool) -> Result<Scope, CliError> {
     match args.scope {
         Some(scope) => Ok(scope),
