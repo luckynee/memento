@@ -32,7 +32,7 @@ https://github.com/user-attachments/assets/db553aa3-a786-4887-8c0c-f3c0387be2dc
 
 Short single-model sessions without switches, breaks, or compaction see parity (~7 tokens first-request overhead in plain runs), and digests omit verbatim file contents so agents may re-read files after a switch or compaction. Native long-session totals include OpenCode's compaction summary calls. See [benchmarks and caveats](docs/BENCHMARKS.md) for setups, cost estimates, and limits.
 
-**Search accuracy** (measured with a privately fine-tuned embedder, not the bundled default Snowflake Arctic Embed S): replaying 30 real `memory_search` calls from one developer's history against memory as it was at the time, memento returned a full or partial answer in the top 8 for 23 of the 26 that had one stored. On a replay of 53 real OpenCode sessions, agent-written queries found the fact in the top 8 for 78-82% of 546 targets (judged, partial answers excluded), with command output the weakest area. See [real agent queries](docs/BENCHMARKS.md#real-agent-queries-2026-12-21).
+**Search accuracy** (default Snowflake Arctic Embed S): replaying 30 real `memory_search` calls from one developer's history against memory as it was at the time, memento returned a full or partial answer in the top 8 for 23 of the 27 that had one stored. On a replay of 53 real OpenCode sessions, agent-written queries found the exact fact in the top 8 for 66-72% of 546 targets, with command output the weakest area. A privately fine-tuned embedder scored about 6 points higher on the replay; it is not distributed. See [real agent queries](docs/BENCHMARKS.md#real-agent-queries-2026-12-21).
 
 ## Install
 

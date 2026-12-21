@@ -21,7 +21,7 @@
 - **Refactor and heuristic ablation:** On 60 new targets over a 3,577-segment memory copy, retrieval after the December 2026 refactors was identical per question to the build before them. Disabling the identifier bonus lowered MRR on both splits and dropped one target from the top six; disabling the question factor was mixed; the absence factor had no effect on this sample. No heuristic was removed. See [refactor identity and heuristic ablation](#refactor-identity-and-heuristic-ablation).
 - **Tool output kept:** On a replay of 53 real OpenCode sessions with the private V6b embedder, keeping up to 8,000 chars of command output and storing shell background results raised top-8 retrieval of facts from the formerly cut output from 32.9% to 68.3% and of background results from 5.9% to 47.1%, while prose fell from 92.7% to 89.9%, which missed the pre-set 2-point bound. See [tool output kept for retrieval](#tool-output-kept-for-retrieval).
 - **Search ranking:** On the same replay (V6b) at the default k=8, lexical phrases without stopwords and the best sibling chunk inside each hit raised top-8 retrieval on specific questions from 75.5% to 86.4% on holdout and from 78.7% to 88.2% on a fresh question set, with prose up from 89.7% to 94.1%. See [search ranking on the same replay](#search-ranking-on-the-same-replay-33).
-- **Real agent queries:** With the private V6b embedder, not the default Arctic Embed S, the 30 real `memory_search` calls from this developer's history, run as typed against the store as it was then, found a judged full or partial answer in the top 8 for 23 of the 26 that had one stored. On the 53-session replay, agent-written queries scored 71.7-78.8% top 8 against 87.9% for questions written from the excerpt, about the same as the developer message itself (78.4%), because agents mostly passed that message through. Judging the misses for reworded answers adds 2-7 points, and with partials counted they reach 84.6-87.7%; tool output stays about 13 points behind. See [real agent queries](#real-agent-queries-2026-12-21).
+- **Real agent queries:** With the private V6b embedder, not the default Arctic Embed S, the 30 real `memory_search` calls from this developer's history, run as typed against the store as it was then, found a judged full or partial answer in the top 8 for 23 of the 26 that had one stored. On the 53-session replay, agent-written queries scored 71.7-78.8% top 8 against 87.9% for questions written from the excerpt, about the same as the developer message itself (78.4%), because agents mostly passed that message through. Judging the misses for reworded answers adds 2-7 points, and with partials counted they reach 84.6-87.7%; tool output stays about 13 points behind. With the default Arctic Embed S on the same tests, agent-written queries scored 66.4-72.4% top 8 (5-6 points below V6b, prose 9-12 points below) and the real calls found a full or partial answer for 23 of 27. See [real agent queries](#real-agent-queries-2026-12-21) and [default embedder on the same tests](#default-embedder-on-the-same-tests-2026-12-22).
 - **Agents may not search:** In a single-run-per-model test, models skipped memory search on 29 of 60 memory-dependent prompts even with the revised tool description. See [spontaneous memory_search use](#spontaneous-memory_search-use).
 
 The sections below are a detailed experiment log, grouped by topic rather than strictly by date. Each entry records its setup and caveats; comparisons and token totals should not be treated as guarantees or as cost estimates by themselves.
@@ -870,3 +870,24 @@ Substring scoring misses hits that state the fact in other words. Haiku judged t
 Reworded answers add 2-7 points to each row, so 7-11 points overall and about 13 on tool output remain between agent queries and excerpt questions. With partial answers counted, agent queries reach 84.6-87.7%, close to A's 88%, which also counted partials. A hand check of 5 rescued items found 4 sound and 1 where the hit did not state the value, so the judged columns are slightly generous.
 
 - **Caveats:** one developer's memory and two projects. A has n=30. Both judges are Haiku with no human labels. In B the developer messages were written with the excerpt in view, so they name the topic more precisely than a vague user.
+
+### Default embedder on the same tests (2026-12-22)
+
+The numbers above used the private V6b embedder. Releases ship Snowflake Arctic Embed S. Both stores were copied and fully re-embedded with Arctic (`mementod reembed`, model from a local directory, no pending vectors), then scored with the same queries, judgments and `mementod` build (`b417eb22cf0b`) as a fresh V6b run, which reproduced every V6b number above exactly.
+
+B, substring top 8, Arctic (V6b in brackets):
+
+| Query | n | Overall | Prose | Reasoning | Tool output | Background |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Excerpt question | 546 | 81.0 (87.9) | 84.2 (95.5) | 86.3 (94.7) | 77.0 (80.7) | 52.9 (52.9) |
+| Developer message as is | 546 | 72.3 (78.4) | 79.7 (89.3) | 85.3 (93.7) | 63.1 (66.1) | 23.5 (29.4) |
+| Luna, primer | 543 | 72.4 (78.8) | 79.9 (89.1) | 85.3 (94.7) | 63.1 (66.8) | 23.5 (29.4) |
+| Luna, compaction | 456 | 71.3 (77.6) | 76.9 (88.9) | 84.8 (93.5) | 64.1 (67.2) | 23.5 (29.4) |
+| Haiku, primer | 543 | 72.2 (77.5) | 78.2 (87.9) | 84.2 (90.5) | 64.2 (66.4) | 29.4 (29.4) |
+| Haiku, compaction | 456 | 66.4 (71.7) | 76.9 (84.3) | 72.8 (75.0) | 59.8 (65.2) | 23.5 (29.4) |
+
+Paired on the same targets, V6b found 167 agent-query rows that Arctic missed and Arctic 50 that V6b missed: +5.9 points (95% interval +3.5 to +8.3, bootstrap over targets, 2,000 resamples). Excerpt questions: +7.0 (+4.6 to +9.3), 45 against 7. The gap is largest on prose (9-12 points) and smallest on command output (2-5 points).
+
+A, Arctic: the pool was re-run on the Arctic copy; candidates already judged for V6b kept their verdicts and Haiku judged the 529 new ones. Full answers were found in the top 8 for 7 of 10 (V6b 8 of 10), and a full or partial answer for 23 of 27 (V6b 23 of 26). With 30 queries this does not separate the two models.
+
+V6b is a private research model and is not distributed, so these rows describe what a fine-tuned embedder can add, not a shipped option.
