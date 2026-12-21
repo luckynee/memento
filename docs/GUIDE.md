@@ -21,9 +21,9 @@
 Alternatively, install the packages with Rust and Cargo:
 
 ```sh
-cargo install --locked --git https://github.com/luckynee/memento --tag v0.7.1 memento-cli
-cargo install --locked --git https://github.com/luckynee/memento --tag v0.7.1 memento-mcp
-cargo install --locked --git https://github.com/luckynee/memento --tag v0.7.1 mementod
+cargo install --locked --git https://github.com/luckynee/memento --tag v0.8.0 memento-cli
+cargo install --locked --git https://github.com/luckynee/memento --tag v0.8.0 memento-mcp
+cargo install --locked --git https://github.com/luckynee/memento --tag v0.8.0 mementod
 ```
 
 A Git-based Cargo install does not build the OpenCode plugin bundle. For OpenCode, use the release installer or configure a [development checkout](../adapters/opencode/README.md).
