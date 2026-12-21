@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-
 import argparse
 import contextlib
 import datetime
@@ -95,6 +93,12 @@ def open_read_only(path):
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path, value):
+    with path.open("w", encoding="utf-8") as destination:
+        json.dump(value, destination, ensure_ascii=False, indent=2)
+        destination.write("\n")
 
 
 def utc_timestamp(milliseconds):
@@ -208,11 +212,11 @@ def parse_opencode_calls(path):
 
 def timestamp_components(value):
     if isinstance(value, str):
-        parsed = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.datetime.fromisoformat(value)
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=datetime.timezone.utc)
-        utc = parsed.astimezone(datetime.timezone.utc)
-        epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+            parsed = parsed.replace(tzinfo=datetime.UTC)
+        utc = parsed.astimezone(datetime.UTC)
+        epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
         delta = utc - epoch
         return delta.days * 86_400 + delta.seconds, utc.microsecond * 1000
     seconds = int(value)
@@ -221,11 +225,11 @@ def timestamp_components(value):
 
 
 def parse_timestamp(value):
-    parsed = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    parsed = datetime.datetime.fromisoformat(value)
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
-    utc = parsed.astimezone(datetime.timezone.utc)
-    epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+        parsed = parsed.replace(tzinfo=datetime.UTC)
+    utc = parsed.astimezone(datetime.UTC)
+    epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
     delta = utc - epoch
     return delta.days * 86_400 + delta.seconds + utc.microsecond / 1_000_000
 
@@ -378,9 +382,11 @@ def copy_store(source, destination):
     descriptor = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     os.close(descriptor)
     try:
-        with contextlib.closing(open_read_only(source)) as original:
-            with sqlite3.connect(destination) as copy:
-                original.backup(copy)
+        with (
+            contextlib.closing(open_read_only(source)) as original,
+            sqlite3.connect(destination) as copy,
+        ):
+            original.backup(copy)
         os.chmod(destination, 0o600)
     except Exception:
         destination.unlink(missing_ok=True)
@@ -568,7 +574,7 @@ def search_hits(bench, port, body, query_id):
         raise RuntimeError(f"search failed for {query_id}: {error}") from error
     hits = response.get("hits")
     if not isinstance(hits, list):
-        raise RuntimeError(f"search response for {query_id} has no hits list")
+        raise TypeError(f"search response for {query_id} has no hits list")
     return hits
 
 
@@ -654,7 +660,7 @@ def judge_prompt(query, candidates, reminder=False):
 
 def validate_judgment(value, candidate_count):
     if not isinstance(value, list):
-        raise ValueError("judgment response is not an array")
+        raise TypeError("judgment response is not an array")
     numbers = []
     for row in value:
         if (
@@ -662,7 +668,7 @@ def validate_judgment(value, candidate_count):
             or not isinstance(row.get("n"), int)
             or isinstance(row.get("n"), bool)
         ):
-            raise ValueError("judgment item has invalid n")
+            raise TypeError("judgment item has invalid n")
         if row.get("verdict") not in VERDICTS:
             raise ValueError("judgment item has invalid verdict")
         numbers.append(row["n"])
@@ -684,7 +690,7 @@ def judge(args):
     judgment_path = output / "judgments.json"
     judgments = read_json(judgment_path) if judgment_path.exists() else {}
     if not isinstance(judgments, dict):
-        raise ValueError("judgments.json must contain an object")
+        raise TypeError("judgments.json must contain an object")
     selected_ids = (
         {item.strip() for item in args.only.split(",") if item.strip()}
         if args.only
@@ -791,7 +797,7 @@ def score(args):
     }
     judgments = read_json(output / "judgments.json")
     if not isinstance(judgments, dict):
-        raise ValueError("judgments.json must contain an object")
+        raise TypeError("judgments.json must contain an object")
     rows = []
     errors = {}
     for query in queries:
@@ -825,9 +831,7 @@ def score(args):
     write_atomic_json(output / "scores.json", summary)
     print("id       first-answer query")
     for row in rows:
-        print(
-            f"{row['id']} {str(row['first_answering_rank']):>13} {row['query'][:100]}"
-        )
+        print(f"{row['id']} {row['first_answering_rank']!s:>13} {row['query'][:100]}")
     print(
         f"included={len(rows)} answerable={len(answerable)} "
         f"found@8={found}/{len(answerable)} ({summary['found_at_8_percent']}%) "

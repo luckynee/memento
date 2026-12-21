@@ -145,7 +145,7 @@ def load_targets(sets):
             raise ValueError(f"unknown target set: {set_name}")
         split = read_json(set_path / "split.json")["split"]
         if not isinstance(split, dict):
-            raise ValueError(f"{set_name}/split.json must contain an object")
+            raise TypeError(f"{set_name}/split.json must contain an object")
         if any(not isinstance(value, str) or not value for value in split.values()):
             raise ValueError(f"{set_name}/split.json has invalid split names")
         question_rows = [
@@ -164,7 +164,7 @@ def load_targets(sets):
         selected = []
         for target in read_jsonl(set_path / "targets.jsonl"):
             if not isinstance(target, dict) or not isinstance(target.get("id"), str):
-                raise ValueError(f"{set_name} contains a malformed target")
+                raise TypeError(f"{set_name} contains a malformed target")
             identifier = target["id"]
             if identifier not in split:
                 continue
@@ -351,7 +351,7 @@ def frame_project_primer(primer):
         raise ValueError("project primer has no segments")
     digest = primer.get("text")
     if not isinstance(digest, str):
-        raise ValueError("project primer text must be a string")
+        raise TypeError("project primer text must be a string")
     if "<memento-" in digest:
         raise ValueError("project primer contains a reserved memento tag")
     if not all(
@@ -640,7 +640,6 @@ def daemon_with_model(retrieval, binary, database, port, model):
                 os.environ["MEMENTO_EMBEDDING_MODEL"] = previous
 
     return configured_daemon(binary.expanduser().resolve(), database, port)
-    return retrieval.daemon(binary.expanduser().resolve(), database, port)
 
 
 def run_contexts(args):
@@ -696,7 +695,7 @@ def print_context_rates(metadata):
 def load_conditions(output, targets):
     contexts = read_json(output / "contexts.json")
     if not isinstance(contexts, list):
-        raise ValueError("contexts.json must contain a list")
+        raise TypeError("contexts.json must contain a list")
     visibility = {}
     for row in contexts:
         if (
@@ -732,7 +731,7 @@ def load_conditions(output, targets):
     for path in query_files:
         for row in read_json(path):
             if not isinstance(row, dict):
-                raise ValueError(f"query file contains malformed row: {path}")
+                raise TypeError(f"query file contains malformed row: {path}")
             if row.get("condition") not in ("primer", "compaction"):
                 continue
             if row.get("id") not in target_keys:

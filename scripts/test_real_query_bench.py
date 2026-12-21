@@ -260,11 +260,11 @@ class JudgmentAndScoreTests(unittest.TestCase):
             ],
         )
         for value in invalid:
-            with self.subTest(value=value), self.assertRaises(ValueError):
+            with self.subTest(value=value), self.assertRaises((TypeError, ValueError)):
                 BENCH.validate_judgment(value, 2)
 
     def test_judgment_validation_rejects_boolean_number(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(TypeError):
             BENCH.validate_judgment([{"n": True, "verdict": "answers"}], 1)
 
     def test_scoring_math(self):
