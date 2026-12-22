@@ -730,6 +730,87 @@ test("foreign sessions cannot ingest, rewrite, compact, use commands, or search"
     }
 });
 
+test("command summaries start only after a finished turn has been ingested", async () => {
+    const order: string[] = [];
+    let generated: any;
+    let stored!: (body: any) => void;
+    const summaries = new Promise<any>((resolve) => { stored = resolve; });
+    let nextEvent!: () => void;
+    const firstEventHandled = new Promise<void>((resolve) => { nextEvent = resolve; });
+    const values = new Map<string, unknown>();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (url, init) => {
+        const path = new URL(String(url)).pathname;
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        if (path === "/v1/ingest") {
+            order.push("ingest");
+            setTimeout(nextEvent, 10);
+            return Response.json({ segments: 1, skipped: 0 });
+        }
+        if (path === "/v1/commands/pending") {
+            order.push("pending");
+            const commands = order.includes("summaries") ? [] : [{ session: "root", source_id: "c", text: "make" }];
+            return Response.json({ commands, remaining: 0 });
+        }
+        if (path === "/v1/commands/summaries") {
+            order.push("summaries");
+            stored(body);
+            return Response.json({ stored: 1 });
+        }
+        return Response.json({});
+    }) as typeof fetch;
+    const registration = () => ({ async dispose() {} });
+    let turn = 0;
+    const ctx = {
+        options: { reconcile: false, commandSummaries: { model: "provider/model#low" } },
+        location: { project: { id: "p" }, directory: "/project" },
+        storage: {
+            async get(key: string) { return values.get(key); },
+            async set(key: string, value: unknown) { values.set(key, value); },
+        },
+        experimental: {
+            generate: {
+                async text(input: unknown) {
+                    generated = input;
+                    return { text: '[{"id":"c1","summary":"Built the project"}]' };
+                },
+            },
+        },
+        session: {
+            async get() { return { projectID: "p" }; },
+            async context() {
+                turn += 1;
+                return [{ id: `user-${turn}`, type: "user", text: `request ${turn}`, time: { created: turn } }];
+            },
+            async hook() { return registration(); },
+            instructions: { entry: { async put() {} } },
+        },
+        tool: { async transform() { return registration(); } },
+        command: { async transform() { return registration(); } },
+        event: {
+            async *subscribe(input: { signal: AbortSignal }) {
+                yield { type: "session.step.ended", data: { sessionID: "root" } };
+                await firstEventHandled;
+                order.push("turn finished");
+                yield { type: "session.execution.succeeded", data: { sessionID: "root" } };
+                if (!input.signal.aborted) {
+                    await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true }));
+                }
+            },
+        },
+    } as unknown as Plugin.Context;
+    let cleanup: void | (() => void | Promise<void>) = undefined;
+    try {
+        cleanup = await plugin.setup(ctx);
+        expect((await summaries).summaries).toEqual([{ session: "root", source_id: "c", summary: "Built the project" }]);
+        expect(generated.model).toEqual({ providerID: "provider", id: "model", variant: "low" });
+        expect(order.slice(0, 5)).toEqual(["ingest", "turn finished", "ingest", "pending", "summaries"]);
+    } finally {
+        await cleanup?.();
+        globalThis.fetch = originalFetch;
+    }
+});
+
 test("deletion waits for ingest, releases without ownership lookup, and clears session state", async () => {
     const values = new Map<string, unknown>();
     const keys = ["ingest", "registered", "fork", "claimed", "parent", "switch", "subagent", "resume"];

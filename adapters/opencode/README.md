@@ -43,6 +43,7 @@ Alternatively, add the checkout plugin to `opencode.jsonc` manually:
 | `subagentMemory` | `"digest"` | Default subagent mode: `"off"`, `"digest"`, or `"filtered"`; enabled modes inject frozen root memory, and `"filtered"` omits the parent's newest user request and acknowledgement notes shorter than 40 characters |
 | `subagentMemoryAgents` | `{}` | Map agent IDs to `"off"`, `"digest"`, or `"filtered"` to override the default mode; invalid entries are ignored |
 | `subagentDigestBudget` | `12000` | Positive integer character budget for the subagent digest |
+| `commandSummaries` | off | `{ "model": "provider/model#variant", "backfill": false }` asks that model for a short summary of each stored command, used only to find the command again; see [Command summaries](#command-summaries) |
 | `enabled` | `true` | Enable the plugin |
 | `harness` | `opencode` | Harness identifier |
 
@@ -87,3 +88,27 @@ bun install
 bun test
 bunx tsc --noEmit
 ```
+
+## Command summaries
+
+Command output is the hardest memory to find, because agents ask for it in words
+the output does not contain. With `commandSummaries` set, the plugin asks a model of
+your choice for one or two sentences about each stored command and the daemon adds
+them to its keyword index:
+
+```jsonc
+"commandSummaries": { "model": "openai/gpt-6-luna#medium" }
+```
+
+- **What is sent:** the stored command and its output, at most about 4,500 characters
+  each, twelve per request, to the provider of that model through your OpenCode login.
+  Choose a provider you already trust with your command output.
+- **When:** in the background after a turn ends. A failed request pauses the work for
+  five minutes; prompts never wait for it.
+- **Older commands:** only commands stored after you turned the option on, unless
+  `"backfill": true`. Backfill handles at most 240 commands after each turn, newest first.
+- **What agents see:** nothing new. Summaries never appear in search results or digests.
+- **Turning it off:** remove the option. Existing summaries keep helping search.
+
+The activity log records batches and counts, never text. The daemon itself makes no
+model calls. Costs and measured gains are in `docs/BENCHMARKS.md`.

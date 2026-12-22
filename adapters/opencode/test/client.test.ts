@@ -40,6 +40,29 @@ describe("daemon client", () => {
         });
     });
 
+    test("posts pending commands and their summaries", async () => {
+        const requests: { url: string; body: unknown }[] = [];
+        const client = new MementoClient({
+            fetch: (async (url, init) => {
+                requests.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+                return Response.json(requests.length === 1
+                    ? { commands: [{ session: "s", source_id: "cmd", text: "output" }], remaining: 0 }
+                    : { stored: 1 });
+            }) as typeof fetch,
+        });
+        const pending = await client.pendingCommands({ harness: "opencode", project: "p", since: "2026-01-01T00:00:00Z", limit: 12 });
+        expect(pending.commands[0].source_id).toBe("cmd");
+        await client.storeCommandSummaries({
+            harness: "opencode",
+            project: "p",
+            summaries: [{ session: "s", source_id: "cmd", summary: "checked" }],
+        });
+        expect(new URL(requests[0].url).pathname).toBe("/v1/commands/pending");
+        expect(requests[0].body).toEqual({ harness: "opencode", project: "p", since: "2026-01-01T00:00:00Z", limit: 12 });
+        expect(new URL(requests[1].url).pathname).toBe("/v1/commands/summaries");
+        expect(requests[1].body).toMatchObject({ summaries: [{ source_id: "cmd", summary: "checked" }] });
+    });
+
     test("lists sessions with encoded harness and project", async () => {
         let request = "";
         const client = new MementoClient({

@@ -2751,3 +2751,80 @@ async fn a_later_edit_of_written_text_defers_the_earlier_turn() {
     drop(statement);
     drop(db);
 }
+
+#[tokio::test]
+async fn command_summary_routes_validate_and_help_search_without_being_shown() {
+    let store = Arc::new(
+        Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    let config = key_test_config("127.0.0.1:0".parse().unwrap());
+    let (address, server) = start_http_server(config, store).await;
+    let post = async |path: &str, body: Value| {
+        request(&address, "POST", path, None, &body.to_string()).await
+    };
+    let ingest = json!({"harness":"h","project":"p","session":"notes","items":[
+        {"source_id":"c1","ts":"2026-01-01T00:00:00Z","role":"tool","tool":{"name":"bash","input":{"command":"python bench.py"},"output":"81.4","ok":true}}
+    ]});
+    let (status, _) = post("/v1/ingest", ingest).await;
+    assert_eq!(status, 200);
+
+    let entry = json!({"session":"notes","source_id":"c1","summary":"Marmoset latency 81.4 ms"});
+    for (path, body) in [
+        ("/v1/commands/pending", json!({"harness":"","project":"p"})),
+        ("/v1/commands/pending", json!({"harness":"h","project":" "})),
+        (
+            "/v1/commands/pending",
+            json!({"harness":"h","project":"p","limit":0}),
+        ),
+        (
+            "/v1/commands/pending",
+            json!({"harness":"h","project":"p","limit":51}),
+        ),
+        (
+            "/v1/commands/pending",
+            json!({"harness":"h","project":"p","since":"soon"}),
+        ),
+        (
+            "/v1/commands/summaries",
+            json!({"harness":"h","project":"p","summaries":[]}),
+        ),
+        (
+            "/v1/commands/summaries",
+            json!({"harness":"h","project":"p","summaries":vec![entry.clone(); 51]}),
+        ),
+        (
+            "/v1/commands/summaries",
+            json!({"harness":"h","project":"p","summaries":[{"session":"","source_id":"c1","summary":"x"}]}),
+        ),
+    ] {
+        let (status, error) = post(path, body.clone()).await;
+        assert_eq!(status, 400, "{path} {body}");
+        assert_eq!(error["error"]["code"], "invalid_request");
+    }
+
+    let (status, pending) =
+        post("/v1/commands/pending", json!({"harness":"h","project":"p"})).await;
+    assert_eq!(status, 200);
+    assert_eq!(pending["remaining"], 0);
+    assert_eq!(pending["commands"][0]["source_id"], "c1");
+    assert!(
+        pending["commands"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("81.4")
+    );
+    let (status, stored) = post(
+        "/v1/commands/summaries",
+        json!({"harness":"h","project":"p","summaries":[entry]}),
+    )
+    .await;
+    assert_eq!((status, &stored["stored"]), (200, &json!(1)));
+    let hits = search(&address, "marmoset", 3, None).await;
+    assert_eq!(hits[0]["kind"], "command");
+    assert!(hits[0]["text"].as_str().unwrap().contains("81.4"));
+    assert!(!json!(hits).to_string().to_lowercase().contains("marmoset"));
+    server.abort();
+}

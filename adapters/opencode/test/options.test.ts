@@ -36,6 +36,18 @@ test("validates adapter options", () => {
     expect(resolveOptions({ digestBudget: 42, subagentDigestBudget: 43 })).toMatchObject({ digestBudget: 42, subagentDigestBudget: 43 });
 });
 
+test("command summaries are opt-in and validate model references", () => {
+    const resolved = (value: unknown) => resolveOptions({ commandSummaries: value }).commandSummaries;
+    expect(resolveOptions({}).commandSummaries).toBeUndefined();
+    expect(resolved({ model: "openai/gpt-6#fast", backfill: true }))
+        .toEqual({ model: { providerID: "openai", id: "gpt-6", variant: "fast" }, backfill: true });
+    expect(resolved({ model: "provider/model/with/slashes", backfill: "yes" }))
+        .toEqual({ model: { providerID: "provider", id: "model/with/slashes" }, backfill: false });
+    for (const value of [null, true, "openai/gpt-6", {}, [], { model: "" }, { model: "provider/" }, { model: "/model" }, { model: "provider/model#" }, { model: "provider/model#one#two" }]) {
+        expect(resolved(value)).toBeUndefined();
+    }
+});
+
 test("validates the positive integer hook flush timeout", () => {
     for (const value of [0, -1, 1.5, "1000", Infinity, Number.MAX_SAFE_INTEGER + 1]) {
         expect(resolveOptions({ hookFlushTimeoutMs: value }).hookFlushTimeoutMs).toBe(DEFAULT_HOOK_FLUSH_TIMEOUT_MS);

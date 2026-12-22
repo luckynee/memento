@@ -243,7 +243,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     let version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     let model: String = db
         .query_row("SELECT vector_model FROM segments", [], |row| row.get(0))
         .unwrap();
@@ -692,7 +692,7 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        8
+        9
     );
     assert_eq!(
         db.query_row("SELECT sum(recalled) FROM segments", [], |row| row
@@ -903,7 +903,7 @@ async fn schema_v3_upgrades_to_v4_with_backup_and_keeps_existing_rows() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        8
+        9
     );
     assert_eq!(
         db.query_row(
@@ -1521,7 +1521,7 @@ async fn schema_v5_upgrades_to_v7_with_backup_and_keeps_reply_vectors() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        8
+        9
     );
     assert_eq!(
         db.query_row(
@@ -1559,7 +1559,7 @@ async fn schema_v4_upgrade_keeps_both_backups() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     drop(store);
 }
 
@@ -1609,7 +1609,7 @@ async fn schema_v4_upgrades_to_v7_with_backup_and_keeps_existing_rows() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        8
+        9
     );
     assert_eq!(
         db.query_row("SELECT text,edit_superseded FROM segments", [], |row| Ok((
@@ -1692,7 +1692,7 @@ async fn schema_v6_moves_tool_record_vectors_and_preserves_other_rows() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        8
+        9
     );
     for segment in [&command, &file_change] {
         let (vector, plain, context): (Vec<u8>, Option<Vec<u8>>, Option<String>) = db
@@ -1808,5 +1808,78 @@ async fn schema_v7_upgrade_backfills_command_openings_and_rebuilds_fts() {
     .unwrap();
     let mut backup = path.as_os_str().to_os_string();
     backup.push(".v7-backup");
+    assert!(std::path::PathBuf::from(backup).is_file());
+}
+
+#[tokio::test]
+async fn schema_v8_upgrade_adds_summaries_and_keeps_openings_and_vectors() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("v8.db");
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let command = |chunk_index, text| Segment {
+        kind: Kind::Command,
+        ..assistant_chunk("command", chunk_index, text)
+    };
+    store
+        .upsert_segments(&[command(0, "openingword run"), command(1, "later output")])
+        .await
+        .unwrap();
+    drop(store);
+    let rows = |db: &rusqlite::Connection| {
+        db.prepare("SELECT text,opening,vector FROM segments ORDER BY id")
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP TRIGGER segments_insert; DROP TRIGGER segments_delete; DROP TRIGGER segments_update;
+         DROP TABLE segments_fts;
+         ALTER TABLE segments DROP COLUMN summary;
+         PRAGMA user_version=8;",
+    )
+    .unwrap();
+    let before = rows(&db);
+    drop(db);
+    let reopened = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    reopened.ensure_schema().await.unwrap();
+    reopened.ensure_schema().await.unwrap();
+    drop(reopened);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(rows(&db), before);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        9
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT COUNT(*) FROM segments_fts WHERE segments_fts MATCH 'opening:openingword'",
+            [],
+            |row| row.get::<_, u32>(0),
+        )
+        .unwrap(),
+        1
+    );
+    db.execute(
+        "INSERT INTO segments_fts(segments_fts, rank) VALUES('integrity-check', 1)",
+        [],
+    )
+    .unwrap();
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".v8-backup");
     assert!(std::path::PathBuf::from(backup).is_file());
 }
