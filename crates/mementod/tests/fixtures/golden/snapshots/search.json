@@ -88,16 +88,25 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 2,
-      "score": 0.6071,
+      "score": 0.6821,
       "source_id": "request-decision#decision-0",
+      "superseded": false
+    },
+    {
+      "id": "fa4566d8-0b2f-56ef-9432-b6b88993f840",
+      "key": null,
+      "kind": "task",
+      "rank": 3,
+      "score": 0.483,
+      "source_id": "task-list",
       "superseded": false
     },
     {
       "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
       "key": null,
       "kind": "user_request",
-      "rank": 3,
-      "score": 0.4576,
+      "rank": 4,
+      "score": 0.4613,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -105,8 +114,8 @@
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 4,
-      "score": 0.3552,
+      "rank": 5,
+      "score": 0.3641,
       "source_id": "key-current",
       "superseded": false
     },
@@ -114,36 +123,27 @@
       "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 5,
-      "score": 0.4212,
+      "rank": 6,
+      "score": 0.4331,
       "source_id": "key-old",
       "superseded": true
-    },
-    {
-      "id": "fa4566d8-0b2f-56ef-9432-b6b88993f840",
-      "key": null,
-      "kind": "task",
-      "rank": 6,
-      "score": 0.3996,
-      "source_id": "task-list",
-      "superseded": false
     },
     {
       "id": "e5fd5452-1784-502a-a92b-ea18f00c55b8",
       "key": null,
       "kind": "file_ref",
       "rank": 7,
-      "score": 0.3495,
+      "score": 0.3995,
       "source_id": "read-file",
       "superseded": false
     },
     {
-      "id": "62214392-1d75-5f9c-9c62-e4e27c4c04da",
+      "id": "40d007a8-e80e-58a7-9418-120bf9864c28",
       "key": null,
-      "kind": "command",
+      "kind": "assistant_note",
       "rank": 8,
-      "score": 0.3494,
-      "source_id": "command-success",
+      "score": 0.3159,
+      "source_id": "assistant-long",
       "superseded": false
     }
   ],
@@ -158,12 +158,12 @@
       "superseded": false
     },
     {
-      "id": "bd848688-ac40-5e41-81a7-8098033aae87",
+      "id": "40d007a8-e80e-58a7-9418-120bf9864c28",
       "key": null,
-      "kind": "user_request",
+      "kind": "assistant_note",
       "rank": 2,
-      "score": 0.5091,
-      "source_id": "request-question",
+      "score": 0.6391,
+      "source_id": "assistant-long",
       "superseded": false
     },
     {
@@ -171,17 +171,17 @@
       "key": null,
       "kind": "constraint",
       "rank": 3,
-      "score": 0.506,
+      "score": 0.5935,
       "source_id": "request-constraint",
       "superseded": false
     },
     {
-      "id": "40d007a8-e80e-58a7-9418-120bf9864c28",
+      "id": "bd848688-ac40-5e41-81a7-8098033aae87",
       "key": null,
-      "kind": "assistant_note",
+      "kind": "user_request",
       "rank": 4,
-      "score": 0.4493,
-      "source_id": "assistant-long",
+      "score": 0.59,
+      "source_id": "request-question",
       "superseded": false
     },
     {
@@ -189,7 +189,7 @@
       "key": null,
       "kind": "command",
       "rank": 5,
-      "score": 0.4448,
+      "score": 0.5568,
       "source_id": "command-failure",
       "superseded": false
     },
@@ -198,7 +198,7 @@
       "key": null,
       "kind": "task",
       "rank": 6,
-      "score": 0.3896,
+      "score": 0.517,
       "source_id": "task-list",
       "superseded": false
     },
@@ -207,7 +207,7 @@
       "key": null,
       "kind": "file_ref",
       "rank": 7,
-      "score": 0.3495,
+      "score": 0.4434,
       "source_id": "read-file",
       "superseded": false
     },
@@ -216,7 +216,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 8,
-      "score": 0.2499,
+      "score": 0.2834,
       "source_id": "key-current",
       "superseded": false
     }
@@ -236,7 +236,7 @@
       "key": null,
       "kind": "command",
       "rank": 2,
-      "score": 0.4351,
+      "score": 0.4851,
       "source_id": "command-success",
       "superseded": false
     },
@@ -245,7 +245,7 @@
       "key": null,
       "kind": "command",
       "rank": 3,
-      "score": 0.3994,
+      "score": 0.4369,
       "source_id": "command-failure",
       "superseded": false
     },
@@ -411,7 +411,7 @@
       "key": null,
       "kind": "user_request",
       "rank": 5,
-      "score": 0.3866,
+      "score": 0.392,
       "source_id": "request-question",
       "superseded": false
     },
@@ -467,7 +467,7 @@
       "key": null,
       "kind": "constraint",
       "rank": 3,
-      "score": 0.6488,
+      "score": 0.5933,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -476,7 +476,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 4,
-      "score": 0.3493,
+      "score": 0.3271,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -485,7 +485,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 5,
-      "score": 0.2321,
+      "score": 0.2229,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -494,7 +494,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 6,
-      "score": 0.2165,
+      "score": 0.2091,
       "source_id": "key-current",
       "superseded": false
     },
@@ -503,7 +503,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 7,
-      "score": 0.2267,
+      "score": 0.2182,
       "source_id": "key-old",
       "superseded": true
     },
@@ -512,7 +512,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 8,
-      "score": 0.2214,
+      "score": 0.2135,
       "source_id": "fork-note",
       "superseded": false
     }
@@ -532,7 +532,7 @@
       "key": null,
       "kind": "user_request",
       "rank": 2,
-      "score": 0.733,
+      "score": 0.6682,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -541,7 +541,7 @@
       "key": null,
       "kind": "file_ref",
       "rank": 3,
-      "score": 0.7328,
+      "score": 0.668,
       "source_id": "read-file",
       "superseded": false
     },
@@ -550,7 +550,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 4,
-      "score": 0.4921,
+      "score": 0.454,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -559,7 +559,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 5,
-      "score": 0.2749,
+      "score": 0.261,
       "source_id": "key-current",
       "superseded": false
     },
@@ -568,7 +568,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 6,
-      "score": 0.3498,
+      "score": 0.3276,
       "source_id": "key-old",
       "superseded": true
     },
@@ -577,7 +577,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 7,
-      "score": 0.2397,
+      "score": 0.2296,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -586,7 +586,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 8,
-      "score": 0.2269,
+      "score": 0.2184,
       "source_id": "fork-note",
       "superseded": false
     }
@@ -606,7 +606,7 @@
       "key": null,
       "kind": "file_change",
       "rank": 2,
-      "score": 0.8162,
+      "score": 0.8996,
       "source_id": "file-edit",
       "superseded": false
     },
@@ -615,7 +615,7 @@
       "key": null,
       "kind": "command",
       "rank": 3,
-      "score": 0.6494,
+      "score": 0.7119,
       "source_id": "command-success",
       "superseded": false
     },
@@ -804,12 +804,12 @@
       "superseded": false
     },
     {
-      "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
-      "key": null,
-      "kind": "file_change",
+      "id": "0dd67f53-40bd-5cc5-8861-21c476b36b40",
+      "key": "storage.backend",
+      "kind": "decision",
       "rank": 8,
-      "score": 0.2378,
-      "source_id": "file-edit",
+      "score": 0.2488,
+      "source_id": "request-decision#decision-0",
       "superseded": false
     }
   ],
@@ -853,21 +853,21 @@
       "superseded": false
     },
     {
-      "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
-      "key": null,
-      "kind": "file_change",
-      "rank": 4,
-      "score": 0.4496,
-      "source_id": "file-edit",
-      "superseded": false
-    },
-    {
       "id": "9909578b-19f8-5481-bd53-04f9f58028c9",
       "key": null,
       "kind": "constraint",
-      "rank": 5,
-      "score": 0.4216,
+      "rank": 4,
+      "score": 0.4488,
       "source_id": "request-constraint",
+      "superseded": false
+    },
+    {
+      "id": "40d007a8-e80e-58a7-9418-120bf9864c28",
+      "key": null,
+      "kind": "assistant_note",
+      "rank": 5,
+      "score": 0.422,
+      "source_id": "assistant-long",
       "superseded": false
     },
     {
@@ -880,12 +880,12 @@
       "superseded": false
     },
     {
-      "id": "40d007a8-e80e-58a7-9418-120bf9864c28",
+      "id": "fa4566d8-0b2f-56ef-9432-b6b88993f840",
       "key": null,
-      "kind": "assistant_note",
+      "kind": "task",
       "rank": 7,
-      "score": 0.3993,
-      "source_id": "assistant-long",
+      "score": 0.3996,
+      "source_id": "task-list",
       "superseded": false
     },
     {
@@ -954,21 +954,21 @@
       "superseded": false
     },
     {
-      "id": "62214392-1d75-5f9c-9c62-e4e27c4c04da",
+      "id": "40d007a8-e80e-58a7-9418-120bf9864c28",
       "key": null,
-      "kind": "command",
+      "kind": "assistant_note",
       "rank": 7,
-      "score": 0.2744,
-      "source_id": "command-success",
+      "score": 0.2604,
+      "source_id": "assistant-long",
       "superseded": false
     },
     {
-      "id": "e391acaa-a462-5a04-99eb-bd9420d3fbce",
+      "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
       "key": null,
-      "kind": "command",
+      "kind": "assistant_note",
       "rank": 8,
-      "score": 0.2605,
-      "source_id": "command-failure",
+      "score": 0.2214,
+      "source_id": "fork-note",
       "superseded": false
     }
   ],

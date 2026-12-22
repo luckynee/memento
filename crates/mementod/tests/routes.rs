@@ -2599,7 +2599,9 @@ async fn replies_are_embedded_with_the_latest_user_question() {
             ]}),
             json!({"harness":"h","project":"p","session":"s","items":[
                 {"source_id":"injected","ts":"2026-01-01T00:00:02Z","role":"user","injected":true,"text":"Memory notes injected by the adapter for this turn."},
-                {"source_id":"reply-follow-up","ts":"2026-01-01T00:00:03Z","role":"assistant","text":"The Redis connection pool now allows sixteen clients per worker."}
+                {"source_id":"reply-follow-up","ts":"2026-01-01T00:00:03Z","role":"assistant","text":"The Redis connection pool now allows sixteen clients per worker."},
+                {"source_id":"shell-follow-up","ts":"2026-01-01T00:00:04Z","role":"tool","tool":{"name":"bash","input":{"command":"cargo test"},"output":"test result: ok","ok":true}},
+                {"source_id":"edit-follow-up","ts":"2026-01-01T00:00:05Z","role":"tool","tool":{"name":"edit","input":{"filePath":"src/cache.rs","oldString":"old cache","newString":"new cache"},"output":"","ok":true}}
             ]}),
         ] {
             assert_eq!(
@@ -2634,8 +2636,10 @@ async fn replies_are_embedded_with_the_latest_user_question() {
         rows,
         vec![
             ("ask-cache".to_owned(), None, false),
+            ("edit-follow-up".to_owned(), None, false),
             ("reply-cache".to_owned(), Some(question.clone()), true),
             ("reply-follow-up".to_owned(), Some(question), true),
+            ("shell-follow-up".to_owned(), None, false),
         ]
     );
     drop(db);

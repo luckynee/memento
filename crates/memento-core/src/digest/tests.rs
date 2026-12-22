@@ -64,6 +64,23 @@ fn reasoning_segments_do_not_change_digest_text_or_count() {
 }
 
 #[test]
+fn command_headers_are_removed_before_digest_chunk_merge() {
+    let mut command = segment(Kind::Command, "command", 0, "cargo test\n");
+    command.tool = Some("bash".into());
+    let mut later = segment(
+        Kind::Command,
+        "command",
+        1,
+        "[command: cargo test]\noutput from the second chunk",
+    );
+    later.chunk_index = 1;
+    let digest = render_digest(&input(vec![command, later]), 4000);
+    assert!(!digest.text.contains("[command: "));
+    assert!(digest.text.contains("cargo test"));
+    assert!(digest.text.contains("output from the second chunk"));
+}
+
+#[test]
 fn subagent_profile_filters_latest_request_and_short_notes() {
     let data = input(vec![
         segment(Kind::UserRequest, "old", 0, "old request"),

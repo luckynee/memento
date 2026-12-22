@@ -243,7 +243,7 @@ async fn sqlite_model_upgrade_and_backfill_preserve_lexical_search() {
     let version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     let model: String = db
         .query_row("SELECT vector_model FROM segments", [], |row| row.get(0))
         .unwrap();
@@ -692,7 +692,7 @@ async fn schema_v2_upgrades_to_v3_with_backup_and_keeps_recalled_flag() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        6
+        7
     );
     assert_eq!(
         db.query_row("SELECT sum(recalled) FROM segments", [], |row| row
@@ -903,7 +903,7 @@ async fn schema_v3_upgrades_to_v4_with_backup_and_keeps_existing_rows() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        6
+        7
     );
     assert_eq!(
         db.query_row(
@@ -1474,7 +1474,7 @@ async fn sqlite_latest_user_question_ignores_later_turns_and_other_sessions() {
 }
 
 #[tokio::test]
-async fn schema_v5_upgrades_to_v6_with_backup_and_keeps_reply_vectors() {
+async fn schema_v5_upgrades_to_v7_with_backup_and_keeps_reply_vectors() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("memento.db");
     let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
@@ -1521,7 +1521,7 @@ async fn schema_v5_upgrades_to_v6_with_backup_and_keeps_reply_vectors() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        6
+        7
     );
     assert_eq!(
         db.query_row(
@@ -1559,12 +1559,12 @@ async fn schema_v4_upgrade_keeps_both_backups() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     drop(store);
 }
 
 #[tokio::test]
-async fn schema_v4_upgrades_to_v6_with_backup_and_keeps_existing_rows() {
+async fn schema_v4_upgrades_to_v7_with_backup_and_keeps_existing_rows() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("memento.db");
     let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
@@ -1609,7 +1609,7 @@ async fn schema_v4_upgrades_to_v6_with_backup_and_keeps_existing_rows() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        6
+        7
     );
     assert_eq!(
         db.query_row("SELECT text,edit_superseded FROM segments", [], |row| Ok((
@@ -1624,4 +1624,110 @@ async fn schema_v4_upgrades_to_v6_with_backup_and_keeps_existing_rows() {
         stored_vector(&path, segment.id).0,
         fake_vector(&segment.text).await
     );
+}
+
+#[tokio::test]
+async fn schema_v6_moves_tool_record_vectors_and_preserves_other_rows() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("v6.db");
+    let store = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    store.ensure_schema().await.unwrap();
+    let command = Segment {
+        kind: Kind::Command,
+        ..assistant_chunk("command", 0, "cargo test output")
+    };
+    let file_change = Segment {
+        kind: Kind::FileChange,
+        ..assistant_chunk("file-change", 0, "write src/lib.rs")
+    };
+    let prose = assistant_chunk("prose", 0, "the assistant reply");
+    store
+        .upsert_segments(&[command.clone(), file_change.clone(), prose.clone()])
+        .await
+        .unwrap();
+    drop(store);
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let command_plain = fake_vector("plain command")
+        .await
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>();
+    let file_plain = fake_vector("plain edit")
+        .await
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>();
+    let prose_plain = fake_vector(&prose.text)
+        .await
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>();
+    for (segment, context, plain) in [
+        (&command, "question command", command_plain),
+        (&file_change, "question edit", file_plain),
+        (&prose, "question prose", prose_plain),
+    ] {
+        db.execute(
+            "UPDATE segments SET embed_context=?1,plain_vector=?2 WHERE id=?3",
+            rusqlite::params![context, plain, segment.id.to_string()],
+        )
+        .unwrap();
+    }
+    db.pragma_update(None, "user_version", 6).unwrap();
+    drop(db);
+
+    let migrated = Store::sqlite(path.clone(), Arc::new(FakeEmbedder))
+        .await
+        .unwrap();
+    migrated.ensure_schema().await.unwrap();
+    drop(migrated);
+    let mut backup_path = path.as_os_str().to_os_string();
+    backup_path.push(".v6-backup");
+    assert!(std::path::PathBuf::from(&backup_path).is_file());
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        7
+    );
+    for segment in [&command, &file_change] {
+        let (vector, plain, context): (Vec<u8>, Option<Vec<u8>>, Option<String>) = db
+            .query_row(
+                "SELECT vector,plain_vector,embed_context FROM segments WHERE id=?1",
+                [segment.id.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert!(plain.is_none());
+        assert!(context.is_none());
+        assert_eq!(
+            vector,
+            if segment.kind == Kind::Command {
+                fake_vector("plain command").await
+            } else {
+                fake_vector("plain edit").await
+            }
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>()
+        );
+    }
+    let (prose_vector, prose_plain, prose_context): (Vec<u8>, Option<Vec<u8>>, Option<String>) = db
+        .query_row(
+            "SELECT vector,plain_vector,embed_context FROM segments WHERE id=?1",
+            [prose.id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(prose_vector, prose_plain.unwrap());
+    assert_eq!(prose_context.as_deref(), Some("question prose"));
+    drop(db);
+
+    let store = Store::sqlite(path, Arc::new(FakeEmbedder)).await.unwrap();
+    store.ensure_schema().await.unwrap();
+    drop(store);
 }

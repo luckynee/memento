@@ -241,15 +241,20 @@ fn merge_hit_text(segment: &Segment, sibling: Option<&Segment>, policy: &MemoryP
         (sibling, segment)
     };
     if earlier.chunk_index.abs_diff(later.chunk_index) == 1 {
+        let later_text =
+            crate::segment::strip_command_header(later.kind, later.chunk_index, &later.text);
         return crate::digest::merge_chunks(
-            &[&earlier.text, &later.text],
+            &[&earlier.text, later_text],
             policy.digest.chunk_merge_overlap_chars,
         );
     }
-    format!(
-        "{}{}{}",
-        earlier.text, NON_ADJACENT_CHUNK_SEPARATOR, later.text
-    )
+    let earlier_text = &earlier.text;
+    let later_text = if earlier.chunk_index == 0 {
+        crate::segment::strip_command_header(later.kind, later.chunk_index, &later.text)
+    } else {
+        &later.text
+    };
+    format!("{earlier_text}{NON_ADJACENT_CHUNK_SEPARATOR}{later_text}")
 }
 
 fn arrange_versions(

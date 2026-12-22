@@ -9,7 +9,7 @@ use memento_core::{
 use crate::{
     service::{ServiceError, recalled_question_ids},
     sqlite_store::edits::FileEdit,
-    store::{ScopeFilter, Store},
+    store::{ScopeFilter, Store, is_tool_record},
 };
 
 pub(crate) struct IngestOutcome {
@@ -143,6 +143,7 @@ async fn reply_questions(
     }
     Ok(segments
         .iter()
+        .filter(|segment| !is_tool_record(segment.kind))
         .filter_map(|segment| {
             questions_by_source
                 .get(base_source_id(&segment.source_id))

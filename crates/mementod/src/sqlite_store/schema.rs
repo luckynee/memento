@@ -1,4 +1,6 @@
 use super::*;
+use crate::store::kind_name;
+use memento_core::protocol::Kind;
 
 impl SqliteStore {
     pub async fn ensure_schema(&self) -> Result<()> {
@@ -10,8 +12,8 @@ impl SqliteStore {
 
 fn ensure_schema(connection: &mut SqliteConnection, path: &std::path::Path) -> Result<()> {
     let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    ensure!(version <= 6, "unsupported SQLite schema version {version}");
-    if version == 6 {
+    ensure!(version <= 7, "unsupported SQLite schema version {version}");
+    if version == 7 {
         ensure_edit_indexes(connection)?;
         return Ok(());
     }
@@ -20,6 +22,7 @@ fn ensure_schema(connection: &mut SqliteConnection, path: &std::path::Path) -> R
     upgrade_v3(connection, path, version)?;
     upgrade_v4(connection, path, version)?;
     upgrade_v5(connection, path, version)?;
+    upgrade_v6(connection, path, version)?;
     create_schema(connection)
 }
 
@@ -145,6 +148,37 @@ fn upgrade_v5(
     ensure_edit_indexes(connection)
 }
 
+fn upgrade_v6(
+    connection: &mut SqliteConnection,
+    path: &std::path::Path,
+    version: u32,
+) -> Result<()> {
+    if !(1..=6).contains(&version) {
+        return Ok(());
+    }
+    if version == 6 && path != std::path::Path::new(":memory:") {
+        write_backup(connection, path, ".v6-backup")?;
+    }
+    let command_kind = kind_name(&Kind::Command)?;
+    let file_change_kind = kind_name(&Kind::FileChange)?;
+    let transaction = connection
+        .transaction()
+        .context("starting SQLite v7 upgrade")?;
+    transaction
+        .execute(
+            "UPDATE segments SET vector = plain_vector, plain_vector = NULL, embed_context = NULL WHERE kind IN (?1, ?2) AND plain_vector IS NOT NULL",
+            [&command_kind, &file_change_kind],
+        )
+        .context("moving tool-record vectors to the search vector")?;
+    transaction
+        .pragma_update(None, "user_version", 7)
+        .context("updating SQLite schema version to v7")?;
+    transaction
+        .commit()
+        .context("committing SQLite v7 upgrade")?;
+    ensure_edit_indexes(connection)
+}
+
 fn ensure_edit_indexes(connection: &Connection) -> Result<()> {
     connection.execute_batch(
         "CREATE INDEX IF NOT EXISTS segments_edit_path_ts ON segments(harness, session, kind, path, ts_seconds, ts_nanos);
@@ -227,7 +261,7 @@ fn create_schema(connection: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS sessions_key ON sessions(harness, session);
         CREATE TABLE IF NOT EXISTS continuations (id TEXT PRIMARY KEY, project TEXT NOT NULL, payload TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS continuations_project ON continuations(project);
-        PRAGMA user_version = 6;
+        PRAGMA user_version = 7;
         COMMIT;",
     )
     .context("creating SQLite schema")

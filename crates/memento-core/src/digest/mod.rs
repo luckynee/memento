@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::absence::is_absence_statement;
 use crate::policy::{DigestPolicy, MemoryPolicy};
 use crate::protocol::Kind;
-use crate::segment::{Segment, SegmentPolicy, strip_scaffolding};
+use crate::segment::{Segment, SegmentPolicy, strip_command_header, strip_scaffolding};
 
 mod sections;
 mod select;
@@ -110,7 +110,7 @@ pub(super) fn entries(segments: &[Segment], policy: &DigestPolicy) -> Vec<Entry>
             &merge_chunks(
                 &chunks
                     .iter()
-                    .map(|chunk| chunk.text.as_str())
+                    .map(|chunk| strip_command_header(chunk.kind, chunk.chunk_index, &chunk.text))
                     .collect::<Vec<_>>(),
                 policy.chunk_merge_overlap_chars,
             ),
