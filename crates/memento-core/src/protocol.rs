@@ -17,6 +17,48 @@ pub const DEFAULT_DIGEST_BUDGET: usize = 12_000;
 pub const MIN_DIGEST_BUDGET: usize = 1_000;
 pub const MAX_DIGEST_BUDGET: usize = 100_000;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingCommandsRequest {
+    pub harness: String,
+    pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingCommand {
+    pub session: String,
+    pub source_id: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingCommandsResponse {
+    pub commands: Vec<PendingCommand>,
+    pub remaining: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandSummaryItem {
+    pub session: String,
+    pub source_id: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreCommandSummariesRequest {
+    pub harness: String,
+    pub project: String,
+    pub summaries: Vec<CommandSummaryItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreCommandSummariesResponse {
+    pub stored: usize,
+}
+
 pub fn resolve_digest_budget(budget: Option<usize>) -> usize {
     budget
         .unwrap_or(DEFAULT_DIGEST_BUDGET)
@@ -669,5 +711,20 @@ mod tests {
         assert!(!fallback.items[0].recalled);
         assert!(!fallback.items[4].recalled);
         assert!(!fallback.items[5].recalled);
+    }
+
+    #[test]
+    fn command_summary_requests_round_trip_with_optional_fields() {
+        let minimal = json!({"harness": "h", "project": "p"});
+        let parsed: PendingCommandsRequest = serde_json::from_value(minimal.clone()).unwrap();
+        assert_eq!((parsed.since, parsed.limit), (None, None));
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), minimal);
+        let summaries = json!({
+            "harness": "h", "project": "p",
+            "summaries": [{"session": "s", "source_id": "c", "summary": "text"}]
+        });
+        let parsed: StoreCommandSummariesRequest =
+            serde_json::from_value(summaries.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), summaries);
     }
 }

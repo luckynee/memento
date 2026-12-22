@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     net::SocketAddr,
     sync::{Arc, Weak},
 };
@@ -49,6 +49,7 @@ pub struct RouterState {
     operation_lock: Arc<RwLock<()>>,
     ingest_lock: Arc<RwLock<()>>,
     session_locks: Arc<std::sync::Mutex<HashMap<SessionKey, Weak<Mutex<()>>>>>,
+    command_leases: Arc<Mutex<commands::CommandLeases>>,
     shutdown: Arc<tokio::sync::Notify>,
 }
 
@@ -60,6 +61,7 @@ impl RouterState {
             operation_lock: Arc::new(RwLock::new(())),
             ingest_lock: Arc::new(RwLock::new(())),
             session_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            command_leases: Arc::default(),
             shutdown: Arc::new(tokio::sync::Notify::new()),
         }
     }
@@ -219,6 +221,8 @@ pub fn router_with_state(state: RouterState) -> Router {
             "/v1/ingest",
             post(ingest::ingest).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
         )
+        .route("/v1/commands/pending", post(commands::pending))
+        .route("/v1/commands/summaries", post(commands::store_summaries))
         .route("/v1/search", post(search::search))
         .route("/v1/digest", get(digest::digest))
         .route("/v1/project-primer", get(project_primer::project_primer))
@@ -428,6 +432,7 @@ async fn health(State(state): State<RouterState>) -> Json<DaemonHealth> {
 use crate::service::SessionUpdate;
 
 mod admin;
+mod commands;
 mod digest;
 mod ingest;
 mod project_primer;

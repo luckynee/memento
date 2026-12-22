@@ -253,9 +253,19 @@ impl SqliteConnection {
             .map(|(candidate, mut signals)| {
                 signals.plain_similarity =
                     plain_similarity(candidate, vector, query_norm, model_id);
+                let keyword_context = [candidate.opening.as_deref(), candidate.summary.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|text| !text.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 (
                     candidate,
-                    query.relevance(&candidate.segment, candidate.opening.as_deref(), &signals),
+                    query.relevance(
+                        &candidate.segment,
+                        (!keyword_context.is_empty()).then_some(keyword_context.as_str()),
+                        &signals,
+                    ),
                 )
             })
             .collect::<Vec<_>>();
