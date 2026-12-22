@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Plugin } from "@opencode/plugin";
 import { createActivityLog, recordActivity } from "./activity-log";
+import { createCommandSummariesController } from "./command-summaries";
 import { MementoClient } from "./client";
 import { createContinueCommand, createHandoffCommand } from "./commands";
 import { createCompactionTrigger } from "./compaction-trigger";
@@ -159,6 +160,12 @@ export default Plugin.define({
             log("Jev was removed; jev options are ignored");
         }
         const options = initialOptions;
+        const generateText = ctx.experimental?.generate?.text;
+        if (ctx.options.commandSummaries && !options.commandSummaries) {
+            log("Ignoring commandSummaries: set it to { \"model\": \"provider/model\" }, optionally with #variant and \"backfill\": true");
+        } else if (options.commandSummaries && !generateText) {
+            log("Command summaries need a newer OpenCode version");
+        }
         const client = new MementoClient({ url: options.url, token: options.token, autostart: options.autostart, mementoBin: options.mementoBin, activity, project });
         const ownsSession = createSessionOwnership({
             getSession: (sessionID) => ctx.session.get({ sessionID }),
@@ -241,6 +248,17 @@ export default Plugin.define({
             loadContext: (sessionID) => ctx.session.context({ sessionID }),
             activity,
             log,
+        });
+        const commandSummaries = createCommandSummariesController({
+            model: options.commandSummaries?.model,
+            backfill: options.commandSummaries?.backfill === true,
+            client,
+            generate: generateText && ((input) => generateText(input as Parameters<typeof generateText>[0])),
+            storage: ctx.storage,
+            activity,
+            log,
+            harness: options.harness,
+            project,
         });
         const currentUserSource = async (sessionID: string) => {
             const context = await ctx.session.context({ sessionID });
@@ -450,7 +468,10 @@ export default Plugin.define({
                             continue;
                         }
                         if (event.type === "session.execution.succeeded" || event.type === "session.step.ended") {
-                            void ingestor.handleExecutionSucceeded(event.data.sessionID);
+                            const ingested = ingestor.handleExecutionSucceeded(event.data.sessionID);
+                            if (event.type === "session.execution.succeeded") {
+                                void ingested.then(() => commandSummaries.trigger(controller.signal));
+                            }
                         } else if (event.type === "session.model.selected") {
                             await ensureRegistered(event.data.sessionID);
                             await switchController.onModelSelected(event.data.sessionID, event.data.model, event.data.previous);

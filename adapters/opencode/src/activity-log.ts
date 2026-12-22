@@ -2,7 +2,7 @@ import { appendFile, mkdir, rename, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-export type ActivityEvent = "register" | "ingest" | "compaction" | "switch" | "subagent_digest" | "resume" | "continuation" | "primer" | "autostart" | "ownership" | "error";
+export type ActivityEvent = "register" | "ingest" | "compaction" | "switch" | "subagent_digest" | "resume" | "continuation" | "primer" | "autostart" | "ownership" | "command_summaries" | "error";
 export type ActivityLevel = "info" | "warn" | "error";
 export type ActivityDetail = Record<string, number | string | boolean>;
 export type ActivityEntry = {
@@ -32,6 +32,7 @@ const detailFields = new Set([
     "count", "items", "segments", "skipped", "bytes", "chars", "durationMs",
     "idleMinutes", "estimatedTokens", "model", "fromModel", "toModel", "mode",
     "source", "trigger", "reason", "outcome", "errorClass", "success", "claimed", "reused", "forkNotice",
+    "batches", "stored", "empty",
 ]);
 const stringDetailFields = new Set(["model", "fromModel", "toModel", "mode", "source", "trigger", "reason", "outcome", "errorClass", "forkNotice"]);
 const safeIdentifier = /^[\w./:@+-]{1,200}$/;
