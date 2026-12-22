@@ -18,23 +18,17 @@ pub(super) struct ScoreParts {
     pub normalized: f32,
     pub question_factor: f32,
     pub absence_factor: f32,
-    pub prose_command_factor: f32,
     pub recency: f32,
-    pub identifier_bonus: f32,
     pub score: f32,
 }
 
-struct QueryScale<'a> {
-    identifiers: Vec<&'a str>,
-    bonus_identifiers: Vec<&'a str>,
-    has_flag: bool,
+struct CandidateScale {
     max_fused: f32,
     newest: DateTime<Utc>,
     half_life_secs: f64,
 }
 
 pub(super) fn score_candidates(
-    query: &str,
     candidates: Vec<Candidate>,
     config: &RerankConfig,
 ) -> Option<Vec<(ScoreParts, Segment)>> {
@@ -42,26 +36,7 @@ pub(super) fn score_candidates(
         .iter()
         .map(|candidate| candidate.segment.ts)
         .max()?;
-    let identifiers: Vec<&str> = query
-        .split_whitespace()
-        .map(|token| token.trim_matches(|ch: char| !ch.is_alphanumeric()))
-        .filter(|token| is_identifier(token))
-        .collect();
-    let bonus_identifiers = discriminative_identifiers(
-        &identifiers,
-        &candidates,
-        config.identifier_max_candidate_matches,
-    );
-    let scale = QueryScale {
-        identifiers,
-        bonus_identifiers,
-        has_flag: query.split_whitespace().any(|token| {
-            token
-                .strip_prefix("--")
-                .or_else(|| token.strip_prefix('-'))
-                .and_then(|rest| rest.chars().next())
-                .is_some_and(char::is_alphanumeric)
-        }),
+    let scale = CandidateScale {
         max_fused: candidates
             .iter()
             .map(|candidate| candidate.fused_score)
@@ -83,7 +58,7 @@ pub(super) fn score_candidates(
 
 fn score_candidate(
     candidate: &Candidate,
-    scale: &QueryScale<'_>,
+    scale: &CandidateScale,
     config: &RerankConfig,
 ) -> ScoreParts {
     let segment = &candidate.segment;
@@ -102,25 +77,15 @@ fn score_candidate(
     } else {
         1.0
     };
-    let prose_command_factor =
-        if scale.identifiers.is_empty() && !scale.has_flag && segment.kind == Kind::Command {
-            config.prose_command_factor
-        } else {
-            1.0
-        };
-    let factored = normalized * question_factor * absence_factor * prose_command_factor;
     let age = scale.newest.signed_duration_since(segment.ts);
     let recency = config.recency_weight * recency_decay(age, scale.half_life_secs);
-    let identifier_bonus = identifier_bonus(segment, &scale.bonus_identifiers, config);
     ScoreParts {
         fused: candidate.fused_score,
         normalized,
         question_factor,
         absence_factor,
-        prose_command_factor,
         recency,
-        identifier_bonus,
-        score: factored + recency + identifier_bonus,
+        score: normalized * question_factor * absence_factor * recency.exp(),
     }
 }
 
@@ -138,48 +103,6 @@ fn recency_decay(age: chrono::TimeDelta, half_life_secs: f64) -> f32 {
         1.0
     } else {
         0.0
-    }
-}
-
-fn discriminative_identifiers<'a>(
-    identifiers: &[&'a str],
-    candidates: &[Candidate],
-    max_candidate_matches: Option<usize>,
-) -> Vec<&'a str> {
-    let Some(max_candidate_matches) = max_candidate_matches else {
-        return identifiers.to_vec();
-    };
-    identifiers
-        .iter()
-        .copied()
-        .filter(|identifier| {
-            candidates
-                .iter()
-                .filter(|candidate| segment_mentions(&candidate.segment, identifier))
-                .take(max_candidate_matches.saturating_add(1))
-                .count()
-                <= max_candidate_matches
-        })
-        .collect()
-}
-
-fn segment_mentions(segment: &Segment, identifier: &str) -> bool {
-    contains_identifier(&segment.text, identifier)
-        || segment
-            .path
-            .as_deref()
-            .is_some_and(|path| contains_identifier(path, identifier))
-}
-
-fn identifier_bonus(segment: &Segment, identifiers: &[&str], config: &RerankConfig) -> f32 {
-    let matched_identifiers = identifiers
-        .iter()
-        .filter(|identifier| segment_mentions(segment, identifier))
-        .count();
-    if identifiers.is_empty() {
-        0.0
-    } else {
-        config.exact_match_bonus * matched_identifiers as f32 / identifiers.len() as f32
     }
 }
 

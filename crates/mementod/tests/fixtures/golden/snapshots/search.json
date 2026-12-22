@@ -5,7 +5,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 1,
-      "score": 0.549,
+      "score": 0.4643,
       "source_id": "assistant-absence",
       "superseded": false
     },
@@ -14,16 +14,25 @@
       "key": null,
       "kind": "task",
       "rank": 2,
-      "score": 0.483,
+      "score": 0.002,
       "source_id": "task-list",
+      "superseded": false
+    },
+    {
+      "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
+      "key": null,
+      "kind": "user_request",
+      "rank": 3,
+      "score": 0.0018,
+      "source_id": "scaffold-tag",
       "superseded": false
     },
     {
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 3,
-      "score": 0.3165,
+      "rank": 4,
+      "score": 0.0013,
       "source_id": "key-current",
       "superseded": false
     },
@@ -31,36 +40,27 @@
       "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 4,
-      "score": 0.3998,
+      "rank": 5,
+      "score": 0.0018,
       "source_id": "key-old",
       "superseded": true
     },
     {
-      "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
+      "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
       "key": null,
       "kind": "user_request",
-      "rank": 5,
-      "score": 0.3497,
-      "source_id": "scaffold-tag",
+      "rank": 6,
+      "score": 0.0012,
+      "source_id": "request-decision",
       "superseded": false
     },
     {
       "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
       "key": null,
       "kind": "assistant_note",
-      "rank": 6,
-      "score": 0.2929,
-      "source_id": "fork-note",
-      "superseded": false
-    },
-    {
-      "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
-      "key": null,
-      "kind": "user_request",
       "rank": 7,
-      "score": 0.2599,
-      "source_id": "request-decision",
+      "score": 0.0011,
+      "source_id": "fork-note",
       "superseded": false
     },
     {
@@ -68,7 +68,7 @@
       "key": null,
       "kind": "constraint",
       "rank": 8,
-      "score": 0.2258,
+      "score": 0.0007,
       "source_id": "request-constraint",
       "superseded": false
     }
@@ -79,7 +79,7 @@
       "key": null,
       "kind": "user_request",
       "rank": 1,
-      "score": 0.7491,
+      "score": 0.6965,
       "source_id": "request-question",
       "superseded": false
     },
@@ -88,25 +88,16 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 2,
-      "score": 0.6821,
+      "score": 0.0241,
       "source_id": "request-decision#decision-0",
-      "superseded": false
-    },
-    {
-      "id": "fa4566d8-0b2f-56ef-9432-b6b88993f840",
-      "key": null,
-      "kind": "task",
-      "rank": 3,
-      "score": 0.483,
-      "source_id": "task-list",
       "superseded": false
     },
     {
       "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
       "key": null,
       "kind": "user_request",
-      "rank": 4,
-      "score": 0.4613,
+      "rank": 3,
+      "score": 0.0017,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -114,8 +105,8 @@
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 5,
-      "score": 0.3641,
+      "rank": 4,
+      "score": 0.0009,
       "source_id": "key-current",
       "superseded": false
     },
@@ -123,8 +114,8 @@
       "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 6,
-      "score": 0.4331,
+      "rank": 5,
+      "score": 0.0014,
       "source_id": "key-old",
       "superseded": true
     },
@@ -132,18 +123,27 @@
       "id": "e5fd5452-1784-502a-a92b-ea18f00c55b8",
       "key": null,
       "kind": "file_ref",
-      "rank": 7,
-      "score": 0.3995,
+      "rank": 6,
+      "score": 0.0005,
       "source_id": "read-file",
       "superseded": false
     },
     {
-      "id": "40d007a8-e80e-58a7-9418-120bf9864c28",
+      "id": "fa4566d8-0b2f-56ef-9432-b6b88993f840",
       "key": null,
-      "kind": "assistant_note",
+      "kind": "task",
+      "rank": 7,
+      "score": 0.0004,
+      "source_id": "task-list",
+      "superseded": false
+    },
+    {
+      "id": "62214392-1d75-5f9c-9c62-e4e27c4c04da",
+      "key": null,
+      "kind": "command",
       "rank": 8,
-      "score": 0.3159,
-      "source_id": "assistant-long",
+      "score": 0.0003,
+      "source_id": "command-success",
       "superseded": false
     }
   ],
@@ -153,17 +153,17 @@
       "key": null,
       "kind": "command",
       "rank": 1,
-      "score": 0.7494,
+      "score": 1.1611,
       "source_id": "command-success",
       "superseded": false
     },
     {
-      "id": "40d007a8-e80e-58a7-9418-120bf9864c28",
+      "id": "e391acaa-a462-5a04-99eb-bd9420d3fbce",
       "key": null,
-      "kind": "assistant_note",
+      "kind": "command",
       "rank": 2,
-      "score": 0.6391,
-      "source_id": "assistant-long",
+      "score": 0.165,
+      "source_id": "command-failure",
       "superseded": false
     },
     {
@@ -171,7 +171,7 @@
       "key": null,
       "kind": "constraint",
       "rank": 3,
-      "score": 0.5935,
+      "score": 0.1567,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -180,34 +180,16 @@
       "key": null,
       "kind": "user_request",
       "rank": 4,
-      "score": 0.59,
+      "score": 0.0391,
       "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "id": "e391acaa-a462-5a04-99eb-bd9420d3fbce",
-      "key": null,
-      "kind": "command",
-      "rank": 5,
-      "score": 0.5568,
-      "source_id": "command-failure",
-      "superseded": false
-    },
-    {
-      "id": "fa4566d8-0b2f-56ef-9432-b6b88993f840",
-      "key": null,
-      "kind": "task",
-      "rank": 6,
-      "score": 0.517,
-      "source_id": "task-list",
       "superseded": false
     },
     {
       "id": "e5fd5452-1784-502a-a92b-ea18f00c55b8",
       "key": null,
       "kind": "file_ref",
-      "rank": 7,
-      "score": 0.4434,
+      "rank": 5,
+      "score": 0.0303,
       "source_id": "read-file",
       "superseded": false
     },
@@ -215,9 +197,27 @@
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 8,
-      "score": 0.2834,
+      "rank": 6,
+      "score": 0.0164,
       "source_id": "key-current",
+      "superseded": false
+    },
+    {
+      "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
+      "key": "database.engine",
+      "kind": "decision",
+      "rank": 7,
+      "score": 0.0261,
+      "source_id": "key-old",
+      "superseded": true
+    },
+    {
+      "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
+      "key": null,
+      "kind": "user_request",
+      "rank": 8,
+      "score": 0.023,
+      "source_id": "scaffold-tag",
       "superseded": false
     }
   ],
@@ -227,7 +227,7 @@
       "key": null,
       "kind": "constraint",
       "rank": 1,
-      "score": 1.1488,
+      "score": 1.1605,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -236,7 +236,7 @@
       "key": null,
       "kind": "command",
       "rank": 2,
-      "score": 0.4851,
+      "score": 0.0055,
       "source_id": "command-success",
       "superseded": false
     },
@@ -245,53 +245,53 @@
       "key": null,
       "kind": "command",
       "rank": 3,
-      "score": 0.4369,
+      "score": 0.0052,
       "source_id": "command-failure",
-      "superseded": false
-    },
-    {
-      "id": "17a29d3b-2a8e-53ad-86f6-2f3f00b55fe8",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 4,
-      "score": 0.2743,
-      "source_id": "assistant-long",
-      "superseded": false
-    },
-    {
-      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 5,
-      "score": 0.249,
-      "source_id": "assistant-absence",
       "superseded": false
     },
     {
       "id": "e5fd5452-1784-502a-a92b-ea18f00c55b8",
       "key": null,
       "kind": "file_ref",
-      "rank": 6,
-      "score": 0.2328,
+      "rank": 4,
+      "score": 0.0002,
       "source_id": "read-file",
-      "superseded": false
-    },
-    {
-      "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
-      "key": null,
-      "kind": "file_change",
-      "rank": 7,
-      "score": 0.2265,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "id": "0dd67f53-40bd-5cc5-8861-21c476b36b40",
       "key": "storage.backend",
       "kind": "decision",
-      "rank": 8,
-      "score": 0.2202,
+      "rank": 5,
+      "score": 0.0002,
       "source_id": "request-decision#decision-0",
+      "superseded": false
+    },
+    {
+      "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
+      "key": "database.engine",
+      "kind": "decision",
+      "rank": 6,
+      "score": 0.0002,
+      "source_id": "key-current",
+      "superseded": false
+    },
+    {
+      "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
+      "key": "database.engine",
+      "kind": "decision",
+      "rank": 7,
+      "score": 0.0002,
+      "source_id": "key-old",
+      "superseded": true
+    },
+    {
+      "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
+      "key": null,
+      "kind": "user_request",
+      "rank": 8,
+      "score": 0.0002,
+      "source_id": "scaffold-tag",
       "superseded": false
     }
   ],
@@ -301,7 +301,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 1,
-      "score": 1.1499,
+      "score": 1.1617,
       "source_id": "key-current",
       "superseded": false
     },
@@ -310,7 +310,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 2,
-      "score": 0.8165,
+      "score": 0.185,
       "source_id": "key-old",
       "superseded": true
     },
@@ -319,25 +319,16 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 3,
-      "score": 0.6488,
+      "score": 0.0063,
       "source_id": "request-decision#decision-0",
-      "superseded": false
-    },
-    {
-      "id": "17a29d3b-2a8e-53ad-86f6-2f3f00b55fe8",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 4,
-      "score": 0.3159,
-      "source_id": "assistant-long",
       "superseded": false
     },
     {
       "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
       "key": null,
       "kind": "assistant_note",
-      "rank": 5,
-      "score": 0.275,
+      "rank": 4,
+      "score": 0.0002,
       "source_id": "fork-note",
       "superseded": false
     },
@@ -345,27 +336,36 @@
       "id": "62214392-1d75-5f9c-9c62-e4e27c4c04da",
       "key": null,
       "kind": "command",
-      "rank": 6,
-      "score": 0.2494,
+      "rank": 5,
+      "score": 0.0001,
       "source_id": "command-success",
-      "superseded": false
-    },
-    {
-      "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
-      "key": null,
-      "kind": "file_change",
-      "rank": 7,
-      "score": 0.2405,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
       "key": null,
       "kind": "user_request",
-      "rank": 8,
-      "score": 0.2321,
+      "rank": 6,
+      "score": 0.0001,
       "source_id": "request-decision",
+      "superseded": false
+    },
+    {
+      "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
+      "key": null,
+      "kind": "user_request",
+      "rank": 7,
+      "score": 0.0001,
+      "source_id": "scaffold-tag",
+      "superseded": false
+    },
+    {
+      "id": "9909578b-19f8-5481-bd53-04f9f58028c9",
+      "key": null,
+      "kind": "constraint",
+      "rank": 8,
+      "score": 0.0001,
+      "source_id": "request-constraint",
       "superseded": false
     }
   ],
@@ -375,7 +375,7 @@
       "key": null,
       "kind": "user_request",
       "rank": 1,
-      "score": 1.1488,
+      "score": 1.1604,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -384,16 +384,25 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 2,
-      "score": 0.5667,
+      "score": 0.0021,
       "source_id": "fork-note",
+      "superseded": false
+    },
+    {
+      "id": "bd848688-ac40-5e41-81a7-8098033aae87",
+      "key": null,
+      "kind": "user_request",
+      "rank": 3,
+      "score": 0.0012,
+      "source_id": "request-question",
       "superseded": false
     },
     {
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 3,
-      "score": 0.3499,
+      "rank": 4,
+      "score": 0.0003,
       "source_id": "key-current",
       "superseded": false
     },
@@ -401,27 +410,18 @@
       "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 4,
-      "score": 0.3998,
+      "rank": 5,
+      "score": 0.0003,
       "source_id": "key-old",
       "superseded": true
     },
     {
-      "id": "bd848688-ac40-5e41-81a7-8098033aae87",
+      "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
       "key": null,
       "kind": "user_request",
-      "rank": 5,
-      "score": 0.392,
-      "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "id": "fa4566d8-0b2f-56ef-9432-b6b88993f840",
-      "key": null,
-      "kind": "task",
       "rank": 6,
-      "score": 0.2608,
-      "source_id": "task-list",
+      "score": 0.0002,
+      "source_id": "scaffold-tag",
       "superseded": false
     },
     {
@@ -429,7 +429,7 @@
       "key": null,
       "kind": "file_ref",
       "rank": 7,
-      "score": 0.2495,
+      "score": 0.0002,
       "source_id": "read-file",
       "superseded": false
     },
@@ -438,7 +438,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 8,
-      "score": 0.2397,
+      "score": 0.0002,
       "source_id": "request-decision#decision-0",
       "superseded": false
     }
@@ -449,7 +449,7 @@
       "key": null,
       "kind": "command",
       "rank": 1,
-      "score": 1.1494,
+      "score": 1.1612,
       "source_id": "command-failure",
       "superseded": false
     },
@@ -458,7 +458,7 @@
       "key": null,
       "kind": "command",
       "rank": 2,
-      "score": 0.816,
+      "score": 0.086,
       "source_id": "command-success",
       "superseded": false
     },
@@ -467,25 +467,16 @@
       "key": null,
       "kind": "constraint",
       "rank": 3,
-      "score": 0.5933,
+      "score": 0.0093,
       "source_id": "request-constraint",
-      "superseded": false
-    },
-    {
-      "id": "17a29d3b-2a8e-53ad-86f6-2f3f00b55fe8",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 4,
-      "score": 0.3271,
-      "source_id": "assistant-long",
       "superseded": false
     },
     {
       "id": "0dd67f53-40bd-5cc5-8861-21c476b36b40",
       "key": "storage.backend",
       "kind": "decision",
-      "rank": 5,
-      "score": 0.2229,
+      "rank": 4,
+      "score": 0.0002,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -493,8 +484,8 @@
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 6,
-      "score": 0.2091,
+      "rank": 5,
+      "score": 0.0002,
       "source_id": "key-current",
       "superseded": false
     },
@@ -502,18 +493,27 @@
       "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 7,
-      "score": 0.2182,
+      "rank": 6,
+      "score": 0.0002,
       "source_id": "key-old",
       "superseded": true
     },
     {
-      "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
+      "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
       "key": null,
-      "kind": "assistant_note",
+      "kind": "user_request",
+      "rank": 7,
+      "score": 0.0002,
+      "source_id": "scaffold-tag",
+      "superseded": false
+    },
+    {
+      "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
+      "key": null,
+      "kind": "user_request",
       "rank": 8,
-      "score": 0.2135,
-      "source_id": "fork-note",
+      "score": 0.0002,
+      "source_id": "request-decision",
       "superseded": false
     }
   ],
@@ -523,34 +523,34 @@
       "key": null,
       "kind": "file_change",
       "rank": 1,
-      "score": 1.3996,
+      "score": 1.1613,
       "source_id": "file-edit",
-      "superseded": false
-    },
-    {
-      "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
-      "key": null,
-      "kind": "user_request",
-      "rank": 2,
-      "score": 0.6682,
-      "source_id": "scaffold-tag",
       "superseded": false
     },
     {
       "id": "e5fd5452-1784-502a-a92b-ea18f00c55b8",
       "key": null,
       "kind": "file_ref",
-      "rank": 3,
-      "score": 0.668,
+      "rank": 2,
+      "score": 0.0047,
       "source_id": "read-file",
       "superseded": false
     },
     {
-      "id": "17a29d3b-2a8e-53ad-86f6-2f3f00b55fe8",
+      "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
+      "key": null,
+      "kind": "user_request",
+      "rank": 3,
+      "score": 0.0036,
+      "source_id": "scaffold-tag",
+      "superseded": false
+    },
+    {
+      "id": "eda5fdac-a9d3-5658-b6c0-d8db7c5a9d7a",
       "key": null,
       "kind": "assistant_note",
       "rank": 4,
-      "score": 0.454,
+      "score": 0.0005,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -559,7 +559,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 5,
-      "score": 0.261,
+      "score": 0.0001,
       "source_id": "key-current",
       "superseded": false
     },
@@ -568,7 +568,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 6,
-      "score": 0.3276,
+      "score": 0.0001,
       "source_id": "key-old",
       "superseded": true
     },
@@ -577,17 +577,17 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 7,
-      "score": 0.2296,
+      "score": 0.0001,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
     {
-      "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
+      "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
       "key": null,
-      "kind": "assistant_note",
+      "kind": "user_request",
       "rank": 8,
-      "score": 0.2184,
-      "source_id": "fork-note",
+      "score": 0.0001,
+      "source_id": "request-decision",
       "superseded": false
     }
   ],
@@ -597,7 +597,7 @@
       "key": null,
       "kind": "file_ref",
       "rank": 1,
-      "score": 1.3995,
+      "score": 1.1612,
       "source_id": "read-file",
       "superseded": false
     },
@@ -606,7 +606,7 @@
       "key": null,
       "kind": "file_change",
       "rank": 2,
-      "score": 0.8996,
+      "score": 0.0946,
       "source_id": "file-edit",
       "superseded": false
     },
@@ -615,16 +615,16 @@
       "key": null,
       "kind": "command",
       "rank": 3,
-      "score": 0.7119,
+      "score": 0.0053,
       "source_id": "command-success",
       "superseded": false
     },
     {
-      "id": "17a29d3b-2a8e-53ad-86f6-2f3f00b55fe8",
+      "id": "eda5fdac-a9d3-5658-b6c0-d8db7c5a9d7a",
       "key": null,
       "kind": "assistant_note",
       "rank": 4,
-      "score": 0.4921,
+      "score": 0.0004,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -633,7 +633,7 @@
       "key": null,
       "kind": "constraint",
       "rank": 5,
-      "score": 0.3488,
+      "score": 0.0001,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -642,7 +642,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 6,
-      "score": 0.2257,
+      "score": 0.0001,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -651,7 +651,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 7,
-      "score": 0.2124,
+      "score": 0.0001,
       "source_id": "key-current",
       "superseded": false
     },
@@ -660,7 +660,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 8,
-      "score": 0.2212,
+      "score": 0.0001,
       "source_id": "key-old",
       "superseded": true
     }
@@ -671,7 +671,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 1,
-      "score": 1.15,
+      "score": 1.1618,
       "source_id": "fork-note",
       "superseded": false
     },
@@ -680,7 +680,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 2,
-      "score": 0.8159,
+      "score": 0.0014,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -689,7 +689,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 3,
-      "score": 0.2916,
+      "score": 0.0002,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -698,7 +698,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 4,
-      "score": 0.2408,
+      "score": 0.0001,
       "source_id": "key-current",
       "superseded": false
     },
@@ -707,17 +707,17 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 5,
-      "score": 0.2609,
+      "score": 0.0001,
       "source_id": "key-old",
       "superseded": true
     },
     {
-      "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
+      "id": "62214392-1d75-5f9c-9c62-e4e27c4c04da",
       "key": null,
-      "kind": "file_change",
+      "kind": "command",
       "rank": 6,
-      "score": 0.2329,
-      "source_id": "file-edit",
+      "score": 0.0001,
+      "source_id": "command-success",
       "superseded": false
     },
     {
@@ -725,45 +725,54 @@
       "key": null,
       "kind": "user_request",
       "rank": 7,
-      "score": 0.2257,
+      "score": 0.0001,
       "source_id": "request-decision",
       "superseded": false
     },
     {
-      "id": "9909578b-19f8-5481-bd53-04f9f58028c9",
+      "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
       "key": null,
-      "kind": "constraint",
+      "kind": "user_request",
       "rank": 8,
-      "score": 0.2203,
-      "source_id": "request-constraint",
+      "score": 0.0001,
+      "source_id": "scaffold-tag",
       "superseded": false
     }
   ],
   "long retrieval fixture": [
     {
+      "id": "eda5fdac-a9d3-5658-b6c0-d8db7c5a9d7a",
+      "key": null,
+      "kind": "assistant_note",
+      "rank": 1,
+      "score": 1.161,
+      "source_id": "assistant-long",
+      "superseded": false
+    },
+    {
       "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
       "key": null,
       "kind": "user_request",
-      "rank": 1,
-      "score": 1.1497,
+      "rank": 2,
+      "score": 0.144,
       "source_id": "scaffold-tag",
       "superseded": false
     },
     {
-      "id": "eda5fdac-a9d3-5658-b6c0-d8db7c5a9d7a",
+      "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
       "key": null,
       "kind": "assistant_note",
-      "rank": 2,
-      "score": 1.1493,
-      "source_id": "assistant-long",
+      "rank": 3,
+      "score": 0.0663,
+      "source_id": "fork-note",
       "superseded": false
     },
     {
       "id": "6d7cb69a-6b3a-53e0-bf24-b4fc04fd7070",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 3,
-      "score": 0.5249,
+      "rank": 4,
+      "score": 0.002,
       "source_id": "key-current",
       "superseded": false
     },
@@ -771,36 +780,27 @@
       "id": "330f3cb9-d552-54aa-b214-e0b42295feb4",
       "key": "database.engine",
       "kind": "decision",
-      "rank": 4,
-      "score": 0.8998,
+      "rank": 5,
+      "score": 0.0029,
       "source_id": "key-old",
       "superseded": true
     },
     {
-      "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
+      "id": "e5fd5452-1784-502a-a92b-ea18f00c55b8",
       "key": null,
-      "kind": "assistant_note",
-      "rank": 5,
-      "score": 0.825,
-      "source_id": "fork-note",
+      "kind": "file_ref",
+      "rank": 6,
+      "score": 0.0017,
+      "source_id": "read-file",
       "superseded": false
     },
     {
       "id": "fa4566d8-0b2f-56ef-9432-b6b88993f840",
       "key": null,
       "kind": "task",
-      "rank": 6,
-      "score": 0.3639,
-      "source_id": "task-list",
-      "superseded": false
-    },
-    {
-      "id": "e5fd5452-1784-502a-a92b-ea18f00c55b8",
-      "key": null,
-      "kind": "file_ref",
       "rank": 7,
-      "score": 0.2995,
-      "source_id": "read-file",
+      "score": 0.0016,
+      "source_id": "task-list",
       "superseded": false
     },
     {
@@ -808,7 +808,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 8,
-      "score": 0.2488,
+      "score": 0.0011,
       "source_id": "request-decision#decision-0",
       "superseded": false
     }
@@ -819,7 +819,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 1,
-      "score": 1.15,
+      "score": 1.1618,
       "source_id": "other-project-note",
       "superseded": false
     }
@@ -830,7 +830,7 @@
       "key": null,
       "kind": "user_request",
       "rank": 1,
-      "score": 1.1497,
+      "score": 1.1615,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -839,7 +839,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 2,
-      "score": 0.9,
+      "score": 0.7595,
       "source_id": "fork-note",
       "superseded": false
     },
@@ -848,53 +848,53 @@
       "key": null,
       "kind": "user_request",
       "rank": 3,
-      "score": 0.6488,
+      "score": 0.7399,
       "source_id": "request-decision",
-      "superseded": false
-    },
-    {
-      "id": "9909578b-19f8-5481-bd53-04f9f58028c9",
-      "key": null,
-      "kind": "constraint",
-      "rank": 4,
-      "score": 0.4488,
-      "source_id": "request-constraint",
-      "superseded": false
-    },
-    {
-      "id": "40d007a8-e80e-58a7-9418-120bf9864c28",
-      "key": null,
-      "kind": "assistant_note",
-      "rank": 5,
-      "score": 0.422,
-      "source_id": "assistant-long",
       "superseded": false
     },
     {
       "id": "b743581d-0175-50ef-b925-601f4394469d",
       "key": null,
       "kind": "user_request",
-      "rank": 6,
-      "score": 0.4071,
+      "rank": 4,
+      "score": 0.4306,
       "source_id": "fork-question",
+      "superseded": false
+    },
+    {
+      "id": "9909578b-19f8-5481-bd53-04f9f58028c9",
+      "key": null,
+      "kind": "constraint",
+      "rank": 5,
+      "score": 0.4268,
+      "source_id": "request-constraint",
+      "superseded": false
+    },
+    {
+      "id": "e5fd5452-1784-502a-a92b-ea18f00c55b8",
+      "key": null,
+      "kind": "file_ref",
+      "rank": 6,
+      "score": 0.3944,
+      "source_id": "read-file",
+      "superseded": false
+    },
+    {
+      "id": "bd848688-ac40-5e41-81a7-8098033aae87",
+      "key": null,
+      "kind": "user_request",
+      "rank": 7,
+      "score": 0.3656,
+      "source_id": "request-question",
       "superseded": false
     },
     {
       "id": "fa4566d8-0b2f-56ef-9432-b6b88993f840",
       "key": null,
       "kind": "task",
-      "rank": 7,
-      "score": 0.3996,
-      "source_id": "task-list",
-      "superseded": false
-    },
-    {
-      "id": "242e6320-4038-5e4a-b968-bf0f2927e1c3",
-      "key": null,
-      "kind": "assistant_note",
       "rank": 8,
-      "score": 0.389,
-      "source_id": "assistant-absence",
+      "score": 0.3345,
+      "source_id": "task-list",
       "superseded": false
     }
   ],
@@ -904,7 +904,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 1,
-      "score": 1.3988,
+      "score": 1.1604,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -913,7 +913,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 2,
-      "score": 0.8165,
+      "score": 0.0444,
       "source_id": "key-current",
       "superseded": false
     },
@@ -922,7 +922,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 3,
-      "score": 0.4926,
+      "score": 0.0047,
       "source_id": "key-old",
       "superseded": true
     },
@@ -931,44 +931,44 @@
       "key": null,
       "kind": "user_request",
       "rank": 4,
-      "score": 0.4491,
+      "score": 0.006,
       "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "id": "fa4566d8-0b2f-56ef-9432-b6b88993f840",
-      "key": null,
-      "kind": "task",
-      "rank": 5,
-      "score": 0.3496,
-      "source_id": "task-list",
       "superseded": false
     },
     {
       "id": "e5fd5452-1784-502a-a92b-ea18f00c55b8",
       "key": null,
       "kind": "file_ref",
-      "rank": 6,
-      "score": 0.3162,
+      "rank": 5,
+      "score": 0.0003,
       "source_id": "read-file",
       "superseded": false
     },
     {
-      "id": "40d007a8-e80e-58a7-9418-120bf9864c28",
+      "id": "fa4566d8-0b2f-56ef-9432-b6b88993f840",
       "key": null,
-      "kind": "assistant_note",
-      "rank": 7,
-      "score": 0.2604,
-      "source_id": "assistant-long",
+      "kind": "task",
+      "rank": 6,
+      "score": 0.0003,
+      "source_id": "task-list",
       "superseded": false
     },
     {
-      "id": "3fa435af-556d-5ff3-add7-60cddc943cc5",
+      "id": "9e5e4c66-33b3-5308-a2cc-5ba94f10dc8a",
       "key": null,
-      "kind": "assistant_note",
+      "kind": "user_request",
+      "rank": 7,
+      "score": 0.0002,
+      "source_id": "scaffold-tag",
+      "superseded": false
+    },
+    {
+      "id": "8b02e232-65da-58c4-9f41-3b96f968804c",
+      "key": null,
+      "kind": "user_request",
       "rank": 8,
-      "score": 0.2214,
-      "source_id": "fork-note",
+      "score": 0.0002,
+      "source_id": "request-decision",
       "superseded": false
     }
   ],
@@ -978,7 +978,7 @@
       "key": null,
       "kind": "task",
       "rank": 1,
-      "score": 1.1496,
+      "score": 1.1614,
       "source_id": "task-list",
       "superseded": false
     },
@@ -987,7 +987,7 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 2,
-      "score": 0.8159,
+      "score": 0.0013,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -996,7 +996,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "rank": 3,
-      "score": 0.2916,
+      "score": 0.0001,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -1005,7 +1005,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 4,
-      "score": 0.2332,
+      "score": 0.0001,
       "source_id": "key-current",
       "superseded": false
     },
@@ -1014,7 +1014,7 @@
       "key": "database.engine",
       "kind": "decision",
       "rank": 5,
-      "score": 0.2609,
+      "score": 0.0001,
       "source_id": "key-old",
       "superseded": true
     },
@@ -1023,17 +1023,17 @@
       "key": null,
       "kind": "assistant_note",
       "rank": 6,
-      "score": 0.25,
+      "score": 0.0001,
       "source_id": "fork-note",
       "superseded": false
     },
     {
-      "id": "8135c267-5597-5c4f-b2b6-1a14eb6b76d1",
+      "id": "62214392-1d75-5f9c-9c62-e4e27c4c04da",
       "key": null,
-      "kind": "file_change",
+      "kind": "command",
       "rank": 7,
-      "score": 0.2265,
-      "source_id": "file-edit",
+      "score": 0.0001,
+      "source_id": "command-success",
       "superseded": false
     },
     {
@@ -1041,7 +1041,7 @@
       "key": null,
       "kind": "user_request",
       "rank": 8,
-      "score": 0.2202,
+      "score": 0.0001,
       "source_id": "request-decision",
       "superseded": false
     }

@@ -1,15 +1,7 @@
     use super::*;
     use crate::embed::{Embedder, FakeEmbedder};
-    use crate::sqlite_store::search::lexical_score;
     use memento_core::protocol::Kind;
     use rusqlite::Connection;
-
-    #[test]
-    fn tool_records_receive_a_quarter_more_lexical_score() {
-        let prose_score = lexical_score(Kind::AssistantNote, 3);
-        assert_eq!(lexical_score(Kind::Command, 3), prose_score * 1.25);
-        assert_eq!(lexical_score(Kind::FileChange, 3), prose_score * 1.25);
-    }
 
     #[tokio::test]
     async fn fts_sanitizes_operators_and_empty_queries() {
@@ -800,7 +792,7 @@
         let original = segment("original", "shared interleaving token");
         store.upsert_segments(std::slice::from_ref(&original)).await.unwrap();
         let filter = ScopeFilter::default();
-        let lexical_query = fts_query("shared interleaving token");
+        let lexical_query = "shared interleaving token".to_owned();
         let lexical = store
             .run({
                 let filter = filter.clone();
@@ -1185,6 +1177,89 @@
         ]
     }
 
+    fn cosine(left: &[f32], right: &[f32]) -> f32 {
+        cosine_with_norms(left, right, vector_norm(left), vector_norm(right))
+    }
+
+    #[tokio::test]
+    async fn hybrid_scores_match_signals_computed_directly_from_the_tables() {
+        use memento_core::rerank::relevance::{CandidateSignals, QuerySignals, query_terms, term_weight};
+
+        const VOCABULARY: [&str; 6] = ["alpha", "beta", "gamma", "delta", "omega", "kappa"];
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let mut state = 23_u64;
+        let segments = (0..180)
+            .map(|index| lexical_fixture_segment(&mut state, index, &VOCABULARY))
+            .collect::<Vec<_>>();
+        store.upsert_segments(&segments).await.unwrap();
+        for query in ["alpha kappa", "the omega_value", "missing", "is it"] {
+            let vector = FakeEmbedder.embed_query(query.into()).await.unwrap();
+            let actual = store
+                .hybrid_candidates(query, &ScopeFilter::default(), 100)
+                .await
+                .unwrap();
+            let expected = store
+                .run(move |connection| {
+                    let matches = connection.full_lexical_ids(&fts_query(query), &ScopeFilter::default(), 50)?;
+                    let mut weights = Vec::new();
+                    for term in query_terms(query) {
+                        let count: i64 = connection.query_row(
+                            "SELECT count(*) FROM segments_fts WHERE segments_fts MATCH ?1",
+                            [format!("\"{term}\"")],
+                            |row| row.get(0),
+                        )?;
+                        weights.push((term, term_weight(180, usize::try_from(count).unwrap())));
+                    }
+                    let stored = connection.dense_cache.as_ref().unwrap();
+                    let mut dense = stored
+                        .iter()
+                        .map(|item| (item.segment.id, cosine(&vector, &item.vector)))
+                        .collect::<Vec<_>>();
+                    dense.sort_by(|left, right| right.1.total_cmp(&left.1).then(left.0.cmp(&right.0)));
+                    dense.truncate(50);
+                    let similarities = dense.iter().map(|(_, value)| *value).collect::<Vec<_>>();
+                    let strengths = matches.iter().map(|(_, score)| search::lexical_strength(*score)).collect::<Vec<_>>();
+                    let signals = QuerySignals::new(query, &similarities, &strengths, weights);
+                    let mut scored = stored
+                        .iter()
+                        .filter_map(|item| {
+                            let id = item.segment.id;
+                            let dense_rank = dense.iter().position(|(candidate, _)| *candidate == id);
+                            let lexical_rank = matches.iter().position(|(candidate, _)| *candidate == id);
+                            if dense_rank.is_none() && lexical_rank.is_none() {
+                                return None;
+                            }
+                            let plain = item.plain_vector.as_ref().unwrap_or(&item.vector);
+                            let candidate = CandidateSignals {
+                                plain_similarity: cosine(&vector, plain),
+                                dense_rank,
+                                lexical_strength: lexical_rank.map(|rank| strengths[rank]),
+                                lexical_rank,
+                            };
+                            Some((id, signals.relevance(&item.segment, &candidate)))
+                        })
+                        .collect::<Vec<_>>();
+                    scored.sort_by(|left, right| right.1.total_cmp(&left.1).then(left.0.cmp(&right.0)));
+                    Ok(scored)
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                actual.iter().map(|(segment, _, _)| segment.id).collect::<Vec<_>>(),
+                expected.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                "{query}"
+            );
+            assert_eq!(actual[0].1, 1.0);
+            for ((_, score, _), (_, relevance)) in actual.iter().zip(&expected) {
+                assert_eq!(*score, (relevance - expected[0].1).exp(), "{query}");
+                assert!(*score > 0.0 && *score <= 1.0);
+            }
+        }
+    }
+
     #[tokio::test]
     async fn ranked_lexical_prefix_matches_full_query_exactly() {
         const VOCABULARY: [&str; 9] = ["alpha", "beta", "gamma", "delta", "omega", "kappa", "sigma", "theta", "zeta"];
@@ -1287,10 +1362,11 @@
             })
             .await
             .unwrap();
-        assert_eq!(outcome.0, expected);
+        let matched_ids = |matches: &[(Uuid, f64)]| matches.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        assert_eq!(matched_ids(&outcome.0), expected);
         assert_eq!(outcome.1, None);
         assert_eq!(outcome.2, None);
-        assert_eq!(outcome.3, Some(expected));
+        assert_eq!(outcome.3, Some(outcome.0));
     }
 
     #[tokio::test]

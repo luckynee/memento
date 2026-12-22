@@ -3,7 +3,7 @@
     "key": null,
     "kind": "user_request",
     "recalled": false,
-    "score": 0.8997,
+    "score": 0.8711,
     "source_id": "request-decision",
     "superseded": false
   },
@@ -11,7 +11,7 @@
     "key": null,
     "kind": "assistant_note",
     "recalled": true,
-    "score": 1.15,
+    "score": 1.1618,
     "source_id": "assistant-recalled",
     "superseded": false
   }

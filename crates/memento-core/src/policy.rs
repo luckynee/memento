@@ -6,9 +6,6 @@ use crate::segment::SegmentPolicy;
 pub struct RerankConfig {
     pub recency_weight: f32,
     pub half_life: Duration,
-    pub exact_match_bonus: f32,
-    pub identifier_max_candidate_matches: Option<usize>,
-    pub prose_command_factor: f32,
     pub question_request_factor: f32,
     pub absence_factor: f32,
     pub candidate_pool_size: usize,
@@ -28,9 +25,6 @@ impl Default for RerankConfig {
         Self {
             recency_weight: Self::DEFAULT_RECENCY_WEIGHT,
             half_life: Duration::hours(Self::DEFAULT_HALF_LIFE_HOURS),
-            exact_match_bonus: Self::DEFAULT_EXACT_MATCH_BONUS,
-            identifier_max_candidate_matches: None,
-            prose_command_factor: Self::DEFAULT_PROSE_COMMAND_FACTOR,
             question_request_factor: Self::DEFAULT_QUESTION_REQUEST_FACTOR,
             absence_factor: Self::DEFAULT_ABSENCE_FACTOR,
             candidate_pool_size: Self::DEFAULT_CANDIDATE_POOL_SIZE,
@@ -49,8 +43,6 @@ impl RerankConfig {
     pub const DEFAULT_CANDIDATE_POOL_SIZE: usize = 100;
     pub const DEFAULT_HALF_LIFE_HOURS: i64 = 24;
     pub const DEFAULT_RECENCY_WEIGHT: f32 = 0.15;
-    pub const DEFAULT_EXACT_MATCH_BONUS: f32 = 0.25;
-    pub const DEFAULT_PROSE_COMMAND_FACTOR: f32 = 0.6;
     pub const DEFAULT_QUESTION_REQUEST_FACTOR: f32 = 0.6;
     pub const DEFAULT_ABSENCE_FACTOR: f32 = 0.4;
     pub const DEFAULT_VERSION_SIMILARITY: f32 = 0.8;
@@ -297,15 +289,6 @@ mod tests {
         assert_eq!(
             policy.rerank.half_life,
             Duration::hours(RerankConfig::DEFAULT_HALF_LIFE_HOURS)
-        );
-        assert_eq!(
-            policy.rerank.exact_match_bonus,
-            RerankConfig::DEFAULT_EXACT_MATCH_BONUS
-        );
-        assert_eq!(policy.rerank.identifier_max_candidate_matches, None);
-        assert_eq!(
-            policy.rerank.prose_command_factor,
-            RerankConfig::DEFAULT_PROSE_COMMAND_FACTOR
         );
         assert_eq!(
             policy.rerank.question_request_factor,

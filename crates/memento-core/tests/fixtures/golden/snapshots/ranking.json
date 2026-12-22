@@ -3,7 +3,7 @@
     "key": "database.engine",
     "kind": "decision",
     "recalled": false,
-    "score": 0.155,
+    "score": 0.0058,
     "source_id": "key-current",
     "superseded": false
   },
@@ -11,7 +11,7 @@
     "key": "database.engine",
     "kind": "decision",
     "recalled": false,
-    "score": 0.6499,
+    "score": 0.5809,
     "source_id": "key-old",
     "superseded": true
   },
@@ -19,7 +19,7 @@
     "key": null,
     "kind": "assistant_note",
     "recalled": true,
-    "score": 1.1492,
+    "score": 1.1609,
     "source_id": "assistant-recalled",
     "superseded": false
   }

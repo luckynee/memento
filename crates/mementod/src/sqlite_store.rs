@@ -12,6 +12,7 @@ use memento_core::{
     equivalence::shingle_jaccard,
     lineage::{Ancestor, SessionKey},
     protocol::{ContinuationRecord, Role, SessionRecord},
+    rerank::relevance::LEXICAL_STOPWORDS,
     segment::Segment,
 };
 use rusqlite::{Connection, params, params_from_iter, types::Value};
@@ -20,8 +21,7 @@ use uuid::Uuid;
 use crate::{
     embed::{Embedder, LEGACY_EMBEDDING_MODEL},
     store::{
-        CONTINUATION_NAMESPACE, SESSION_NAMESPACE, ScopeFilter, is_tool_record, kind_name,
-        prose_kind, role_name,
+        CONTINUATION_NAMESPACE, SESSION_NAMESPACE, ScopeFilter, kind_name, prose_kind, role_name,
     },
 };
 
@@ -770,19 +770,6 @@ pub(super) fn cosine_with_norms(
 }
 
 pub(super) fn fts_query(query: &str) -> String {
-    const LEXICAL_STOPWORDS: &[&str] = &[
-        "a", "an", "the", "is", "are", "was", "were", "be", "been", "being", "am", "do", "does",
-        "did", "done", "have", "has", "had", "having", "will", "would", "shall", "should", "can",
-        "could", "may", "might", "must", "of", "in", "on", "at", "to", "for", "from", "by", "with",
-        "about", "into", "over", "after", "before", "between", "through", "during", "without",
-        "within", "than", "then", "that", "this", "these", "those", "there", "here", "it", "its",
-        "they", "them", "their", "we", "our", "you", "your", "i", "me", "my", "he", "she", "his",
-        "her", "what", "which", "who", "whom", "whose", "when", "where", "why", "how", "whether",
-        "if", "or", "and", "but", "not", "no", "nor", "so", "as", "also", "any", "all", "each",
-        "every", "some", "such", "only", "just", "very", "more", "most", "other", "same", "both",
-        "few", "many", "much", "own",
-    ];
-
     let mut terms = Vec::new();
     let mut seen = HashSet::new();
     let mut fallback = Vec::new();
