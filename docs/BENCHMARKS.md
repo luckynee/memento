@@ -931,6 +931,32 @@ Fresh set, top 8, with the paired 95% interval of the change:
 - **Not adopted:** storing read-only commands without output (-1.3 on V6b, 27% less command text); the agent's preceding note as embedding context (+6.7 on V6b, -1.2 on Arctic); the note and command as extra FTS text (no gain); rank fusion constants 10 and 30, and recency 0 (all worse).
 - **Limits:** the fact is in the top 50 for 84.7% (Arctic) and 88.8% (V6b) of command questions, so ranking alone cannot reach 90%. One developer, two projects, and developer messages written with the excerpt in view. V6b is private and not released. This measures search, not final answers.
 
+## Relevance ranking (2026-12-22)
+
+On a real 23,832-segment store the needed fact was in the candidate list for 93.5% of agent-written queries but in the top 8 for 83.3% (V6b), so ordering was the bottleneck. The change replaces rank fusion with a fitted formula (`docs/DESIGN.md`, Search step 2), merges up to two sibling chunks into a hit, and makes the OpenCode tool ask for 12 hits. The rules were written before scoring; the record and rejected variants are in my-embedder `docs/relevance-ranking-bench-2026-12-22.md`.
+
+- **Corpus:** 68 real OpenCode sessions of one developer, 23,832 segments, 20,129 of them in the memento project.
+- **Queries:** Haiku 5.5 and GPT-6 Luna (both medium) wrote the `memory_search` query from a developer message, with the project primer and tool description and without the stored text.
+- **Scoring:** project scope, both writers pooled, exact: a returned text contains the fact. Baseline is main at `d1260e62ba17`.
+- **Process:** weights were fitted on 967 earlier questions with both embedders, plus the private v3 questions and half of Pilot-3. Shape choices used a second set of 1,061. The table is a third set of 790 questions (1,580 queries) scored once with the finished daemon.
+
+| Group (questions) | Arctic old, 8 | Arctic new, 8 | Arctic new, 12 | V6b old, 8 | V6b new, 8 | V6b new, 12 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Command output (195) | 63.3 | 70.0 | 73.8 | 73.6 | 77.7 | 81.0 |
+| Prose (352) | 81.4 | 84.9 | 88.8 | 89.2 | 93.5 | 94.3 |
+| Reasoning (171) | 80.4 | 87.1 | 89.2 | 82.7 | 90.9 | 93.0 |
+| Edits (72) | 75.7 | 84.7 | 86.8 | 80.6 | 86.1 | 88.2 |
+| All | 76.2 | 81.7 | 85.0 | 83.2 | 88.4 | 90.2 |
+
+- **Change at 8 hits, all groups:** Arctic +5.5 (95% interval +3.4 to +7.7), V6b +5.2 (+3.4 to +7.1).
+- **Larger store:** V6b with the memento project padded to 46,836 segments by unrelated sessions, memento questions only: 80.6 before, 86.7 at 8 hits, 89.1 at 12. The same questions on the unpadded store: 81.2, 87.6, 89.2.
+- **Guard sets at 8 hits, by source message:** v3 held-out Arctic 82.9 to 84.9, V6b 92.1 to 94.1; Pilot-3 at 25,000 Arctic 55.9 to 57.6, V6b 72.7 to 73.4. All intervals include zero; half of Pilot-3 was also used for fitting.
+- **Latency:** median 60 ms before and after at 23,832 segments, 67 to 70 ms for both at 50,539, V6b on CPU.
+- **Stronger query writers:** Opus and GPT-6 Astra (medium) on the same questions scored 88.5 at 8 hits against 88.4 for Haiku and Luna (V6b, +0.2, -0.3 to +0.7), and 82.0 against 81.7 on Arctic.
+- **Answers, V6b:** Haiku and Luna each answered from the returned text and the other model judged. On 240 questions: 73.8 before, 77.1 with the new ranking at 8 hits (+3.3, -0.6 to +7.7), 78.5 at 12 (+4.8, +0.8 to +9.2). The step from 8 to 12 was unclear there (+1.5, -1.5 to +4.6), so one deciding run on 550 other questions followed: 81.1 to 83.1 (+2.0, +0.3 to +3.7). 12 hits return about 45% more text.
+- **Not adopted:** merging two agents' phrasings (0.0), collapsing repeated command runs (-1.1), several vectors per segment (about +1 for 2.6 times the embedding work), a cross-encoder (no clear gain over the formula), relevance feedback from the first hits (0).
+- **Limits:** one developer and two projects. No unsampled prose was left, so the prose questions ask for a second, different fact from messages sampled before. Questions were written with the excerpt in view. V6b is private and not released. CLI and MCP search still default to 8 hits.
+
 ## Subagent pointer to memory_search (2026-12-22)
 
 The OpenCode adapter gives a subagent a digest of the parent session. The change adds one sentence to that frame: when the task depends on an earlier result that is in neither the summary nor the workspace, call `memory_search` before guessing.
