@@ -8,11 +8,13 @@ use crate::policy::MemoryPolicy;
 use crate::protocol::{IngestItem, IngestRequest, Kind, Role};
 
 mod classify;
+mod command_chunks;
 mod decision_lines;
 mod policy;
 mod scaffold;
 mod tool_render;
 
+pub use command_chunks::strip_command_header;
 pub use decision_lines::DECISION_SOURCE_MARKER;
 pub use policy::SegmentPolicy;
 pub use scaffold::strip_default_scaffolding;
@@ -144,11 +146,21 @@ fn push_chunks(
     rendered: &RenderedItem,
     key: Option<String>,
 ) -> bool {
-    let chunks = chunk_text(
-        &rendered.text,
-        policy.chunk_max_chars,
-        policy.chunk_overlap_chars,
-    );
+    let chunks = if rendered.kind == Kind::Command {
+        let command = item
+            .tool
+            .as_ref()
+            .and_then(|tool| tool.input.get("command"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        command_chunks::command_chunks(command, &rendered.text, policy)
+    } else {
+        chunk_text(
+            &rendered.text,
+            policy.chunk_max_chars,
+            policy.chunk_overlap_chars,
+        )
+    };
     if chunks.is_empty() {
         return false;
     }

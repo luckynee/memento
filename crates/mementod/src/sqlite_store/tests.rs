@@ -1,7 +1,15 @@
     use super::*;
     use crate::embed::{Embedder, FakeEmbedder};
+    use crate::sqlite_store::search::lexical_score;
     use memento_core::protocol::Kind;
     use rusqlite::Connection;
+
+    #[test]
+    fn tool_records_receive_a_quarter_more_lexical_score() {
+        let prose_score = lexical_score(Kind::AssistantNote, 3);
+        assert_eq!(lexical_score(Kind::Command, 3), prose_score * 1.25);
+        assert_eq!(lexical_score(Kind::FileChange, 3), prose_score * 1.25);
+    }
 
     #[tokio::test]
     async fn fts_sanitizes_operators_and_empty_queries() {

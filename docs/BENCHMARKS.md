@@ -905,3 +905,28 @@ V6b is a private research model and is not distributed, so these rows describe w
 | Invented projects, vague user words | 600 | 41.3 (42.2) | 32.0 (30.3) | 28.2 (25.7) | 22.0 (21.7) |
 
 V6b leads on the repository set, more so in larger stores, and is level with Arctic on invented projects. Questions that share few words with the stored text mostly fail with both.
+
+## Command output retrieval (2026-12-22)
+
+Goal: raise how often a fact stored in command output reaches the top 8. The rules were written before scoring; the full record, including rejected variants, is in my-embedder `docs/command-output-bench-2026-12-22.md`.
+
+- **Corpus:** 68 OpenCode sessions of one developer (memento and my-embedder), 22,753 segments on main (`1d7da0072378`, v0.8.0), 9,256 of them command chunks.
+- **Queries:** Claude Haiku 5.5 (medium) wrote one fact and one developer message per sampled record. Haiku 5.5 (medium) and GPT-6 Luna (medium) turned the message into a `memory_search` query with the project primer and tool description as context, without the excerpt.
+- **Scoring:** project scope, k=8, both writers pooled, exact: a returned text contains the fact. Facts occur in at most 5 stored segments.
+- **Change:** later chunks of a command start with `[command: ...]`; commands and edits are embedded without the last user message; their keyword rank weighs 1.25.
+- **Process:** a first choice (keyword weight 2, no header) gained 5.4-6.1 points on its holdout but lost 3.9 on V6b prose and 3.4 on Arctic reasoning, so it was dropped. The final variant was chosen on those 570 command questions and scored once on a fresh set of records not sampled before.
+
+Fresh set, top 8, with the paired 95% interval of the change:
+
+| Group (questions) | Arctic main | Arctic changed | V6b main | V6b changed |
+| --- | ---: | ---: | ---: | ---: |
+| Command output (455) | 64.1 | 69.6 (+2.4 to +8.6) | 66.9 | 75.3 (+5.2 to +11.6) |
+| Edits (74) | 77.7 | 81.8 (+0.7 to +8.8) | 85.8 | 88.5 (-0.7 to +7.4) |
+| Prose (205) | 82.7 | 81.7 (-3.9 to +2.0) | 90.7 | 90.2 (-2.7 to +1.7) |
+| Reasoning (327) | 85.6 | 84.4 (-2.8 to +0.0) | 89.3 | 88.8 (-1.7 to +0.6) |
+
+- **Cost:** 4.7% more segments and 3.4% more returned characters per search. New commands and edits are embedded once instead of twice.
+- **Existing stores:** the schema v7 upgrade moves the stored plain vectors into place without re-embedding. An upgraded copy of the 22,753-segment store was identical in text and vectors to one rebuilt without the message. Headers appear only on commands ingested after the update.
+- **Judged:** Haiku read the results of every miss. Counting facts stated in other words gives 74.4 (Arctic) and 79.3 (V6b); also forgiving questions that fit several runs of the same command gives 87.1 and 90.3. Only misses were judged and the judge was slightly lenient, so these are upper estimates.
+- **Not adopted:** storing read-only commands without output (-1.3 on V6b, 27% less command text); the agent's preceding note as embedding context (+6.7 on V6b, -1.2 on Arctic); the note and command as extra FTS text (no gain); rank fusion constants 10 and 30, and recency 0 (all worse).
+- **Limits:** the fact is in the top 50 for 84.7% (Arctic) and 88.8% (V6b) of command questions, so ranking alone cannot reach 90%. One developer, two projects, and developer messages written with the excerpt in view. V6b is private and not released. This measures search, not final answers.

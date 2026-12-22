@@ -250,6 +250,41 @@ fn rerank_merges_best_scored_sibling_chunk_without_changing_hits() {
 }
 
 #[test]
+fn rerank_strips_command_headers_when_chunks_join() {
+    let mut first = candidate("command", 0, 1.0);
+    first.segment.kind = Kind::Command;
+    first.segment.chunk_index = 0;
+    first.segment.text = "cargo test\nfirst output ".into();
+    let mut later = candidate("command", 0, 0.9);
+    later.segment.kind = Kind::Command;
+    later.segment.chunk_index = 1;
+    later.segment.text = "[command: cargo test]\nsecond output".into();
+    let adjacent = rerank(
+        "output",
+        vec![first.clone(), later.clone()],
+        &RerankConfig::default(),
+        1,
+    );
+    assert_eq!(adjacent[0].text, "cargo test\nfirst output second output");
+    assert!(!adjacent[0].text.contains("[command: "));
+
+    first.segment.text = "[command: cargo test]\nfirst output".into();
+    later.segment.chunk_index = 3;
+    let non_adjacent_later = rerank(
+        "output",
+        vec![first.clone(), later.clone()],
+        &RerankConfig::default(),
+        1,
+    );
+    assert!(non_adjacent_later[0].text.contains("[command: cargo test]"));
+
+    first.segment.chunk_index = 0;
+    first.segment.text = "cargo test\nfirst output".into();
+    let non_adjacent_first = rerank("output", vec![first, later], &RerankConfig::default(), 1);
+    assert!(!non_adjacent_first[0].text.contains("[command: "));
+}
+
+#[test]
 fn rerank_separates_non_adjacent_sibling_chunks() {
     let mut best = candidate("message", 0, 1.0);
     best.segment.chunk_index = 3;

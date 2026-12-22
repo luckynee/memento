@@ -36,6 +36,10 @@ pub(crate) fn prose_kind(kind: Kind) -> bool {
     )
 }
 
+pub(crate) fn is_tool_record(kind: Kind) -> bool {
+    matches!(kind, Kind::Command | Kind::FileChange)
+}
+
 pub(crate) fn role_name(role: Option<Role>) -> &'static str {
     match role {
         Some(Role::User) => "user",

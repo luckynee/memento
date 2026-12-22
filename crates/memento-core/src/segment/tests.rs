@@ -103,6 +103,81 @@ fn reasoning_assistant_is_segmented_separately_and_tool_flag_is_ignored() {
 }
 
 #[test]
+fn shell_command_headers_are_added_only_to_later_chunks() {
+    let policy = SegmentPolicy {
+        chunk_max_chars: 180,
+        chunk_overlap_chars: 20,
+        ..SegmentPolicy::default()
+    };
+    let command = "cd /workspace; set -e && # ignored\ncargo test";
+    let output = "output line with enough words ".repeat(30);
+    let outcome = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": command}),
+            Some(&output),
+            true,
+        )],
+        &policy,
+    );
+    assert!(outcome.segments.len() > 1);
+    assert!(!outcome.segments[0].text.starts_with("[command: "));
+    assert!(
+        outcome.segments[1]
+            .text
+            .starts_with("[command: cargo test]\n")
+    );
+    assert!(
+        outcome
+            .segments
+            .iter()
+            .all(|segment| segment.text.chars().count() <= policy.chunk_max_chars)
+    );
+}
+
+#[test]
+fn short_empty_and_non_command_tool_text_keep_their_existing_chunking() {
+    let short = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": "cargo test"}),
+            Some("short output"),
+            true,
+        )],
+        &SegmentPolicy::default(),
+    );
+    assert_eq!(short.segments[0].text, "cargo test\nshort output");
+
+    let empty_command = run(
+        vec![tool_item(
+            "bash",
+            json!({"command": ""}),
+            Some("output"),
+            true,
+        )],
+        &SegmentPolicy::default(),
+    );
+    assert_eq!(empty_command.segments[0].text, "output");
+    assert!(
+        empty_command
+            .segments
+            .iter()
+            .all(|segment| !segment.text.starts_with("[command: "))
+    );
+
+    let file_change = run(
+        vec![tool_item(
+            "edit",
+            json!({"filePath":"src/lib.rs","newString":"changed"}),
+            Some(""),
+            true,
+        )],
+        &SegmentPolicy::default(),
+    );
+    assert!(!file_change.segments[0].text.starts_with("[command: "));
+}
+
+#[test]
 fn skips_only_unkeyed_bare_assistant_acknowledgements() {
     let mut keyed_acknowledgement = item(Role::Assistant, "Got it.");
     keyed_acknowledgement.key = Some("task.status".into());

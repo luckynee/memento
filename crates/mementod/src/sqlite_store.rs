@@ -20,7 +20,8 @@ use uuid::Uuid;
 use crate::{
     embed::{Embedder, LEGACY_EMBEDDING_MODEL},
     store::{
-        CONTINUATION_NAMESPACE, SESSION_NAMESPACE, ScopeFilter, kind_name, prose_kind, role_name,
+        CONTINUATION_NAMESPACE, SESSION_NAMESPACE, ScopeFilter, is_tool_record, kind_name,
+        prose_kind, role_name,
     },
 };
 

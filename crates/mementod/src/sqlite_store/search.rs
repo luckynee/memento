@@ -1,10 +1,13 @@
 use std::cmp::Ordering;
 
+use memento_core::protocol::Kind;
+
 use super::*;
 
 pub(super) const LEXICAL_LIMIT: usize = 50;
 const LEXICAL_CANDIDATE_FLOOR: usize = 200;
 const LEXICAL_CANDIDATE_MULTIPLIER: usize = 4;
+const TOOL_RECORD_LEXICAL_WEIGHT: f32 = 1.25;
 
 pub(super) fn lexical_candidate_cap(limit: usize) -> usize {
     LEXICAL_CANDIDATE_FLOOR.max(limit.saturating_mul(LEXICAL_CANDIDATE_MULTIPLIER))
@@ -14,6 +17,15 @@ pub(super) fn in_scope_lexical_query(condition: &str) -> String {
     format!(
         "SELECT segments.rowid, segments.id FROM segments WHERE segments.rowid IN (SELECT value FROM json_each(?)) AND {condition}"
     )
+}
+
+pub(super) fn lexical_score(kind: Kind, rank: usize) -> f32 {
+    let weight = if is_tool_record(kind) {
+        TOOL_RECORD_LEXICAL_WEIGHT
+    } else {
+        1.0
+    };
+    weight / (rank + 2) as f32
 }
 
 impl SqliteConnection {
@@ -203,8 +215,8 @@ impl SqliteConnection {
             );
         }
         for (rank, id) in lexical_ids.into_iter().enumerate() {
-            if let Some((_, score, _)) = scores.get_mut(&id) {
-                *score += 1.0 / (rank + 2) as f32;
+            if let Some((segment, score, _)) = scores.get_mut(&id) {
+                *score += lexical_score(segment.kind, rank);
             } else {
                 let candidate_index = candidates
                     .binary_search_by_key(&id, |candidate| candidate.segment.id)
@@ -218,7 +230,7 @@ impl SqliteConnection {
                     id,
                     (
                         candidate.segment.clone(),
-                        1.0 / (rank + 2) as f32,
+                        lexical_score(candidate.segment.kind, rank),
                         candidate.vector.clone(),
                     ),
                 );
