@@ -18,10 +18,6 @@ import urllib.error
 import urllib.request
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-DEFAULT_DATA = pathlib.Path(
-    "/tmp/claude-1000/-home-luckynee-programming-tools-memento-pool/"
-    "e5a18c7a-6a0e-440d-96a4-0006cb31c8c8/scratchpad/retrieval-bench-data"
-)
 KINDS = (
     "command",
     "task",
@@ -39,7 +35,7 @@ def parse_args():
     parser = argparse.ArgumentParser(
         description="Benchmark isolated daemon retrieval without agent calls."
     )
-    parser.add_argument("--data", type=pathlib.Path, default=DEFAULT_DATA)
+    parser.add_argument("--data", type=pathlib.Path)
     parser.add_argument("--out", type=pathlib.Path)
     parser.add_argument("--mementod", type=pathlib.Path)
     parser.add_argument("--port", type=int, default=17421)
@@ -50,8 +46,8 @@ def parse_args():
         if args.out is not None or args.mementod is not None:
             parser.error("--compare cannot be combined with --out or --mementod")
         return args
-    if args.out is None:
-        parser.error("--out is required unless --compare is used")
+    if args.data is None or args.out is None:
+        parser.error("--data and --out are required unless --compare is used")
     if not 1 <= args.port <= 65535 or args.port == 7377:
         parser.error("--port must be 1-65535 and must not be 7377")
     if not 1 <= args.k <= 50:
