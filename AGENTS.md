@@ -37,6 +37,16 @@ cd adapters/opencode && bun test && bun run typecheck
 scripts/sync-adapter-skills.sh --check
 ```
 
+## Measuring search accuracy
+
+- Report top 8: `memory_search` returns 8 hits by default. Other cutoffs are secondary.
+- Agents do the searching, so headline agent-written queries. Name the model that wrote them and the context it had (project primer, compaction digest, or none).
+- Raw user wording almost never reaches `memory_search`. Label raw vague or reworded questions as a worst case, never headline them, and do not tune for them alone.
+- State the embedder, scope, segment count, question count, and whether scoring was exact or judged. The shipped default is Arctic Embed S; V6b is a private model and is not released.
+- Break results down by where the fact was stored. Command output is the weakest area and averages hide it.
+- Compare builds or models on the same stores and queries, with a paired interval. Do not present differences within noise as gains.
+- Search accuracy is not answer accuracy: it misses agents that never search, facts that were never stored, and wrong answers from correct hits. Say so when quoting it.
+
 ## Conventions
 
 - Four-space indentation, no tabs. No code comments; use descriptive names and put explanations in commit messages.
