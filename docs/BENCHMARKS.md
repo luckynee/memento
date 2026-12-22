@@ -977,8 +977,28 @@ Long commands are stored in chunks of 1,000 characters and only the first holds 
 - **Older guard sets:** v3 held-out and Pilot-3 did not move beyond one query, but under 1% of their segments are later command chunks, so they say little.
 - **Separate stores for commands and everything else (offline, V6b, top 12):** with fixed shares of 4, 6 or 8 of 12 places commands scored 77.0, 81.8 and 84.1 against 83.7 for one store, and other content fell to 94.1, 92.7 and 90.6 from 94.4. A perfect router would reach 87.8 and 95.2, but agents asked to label their own queries marked 45% of the other questions as command output.
 - **Not adopted (offline, V6b, top 12, change on commands):** script and output in separate segments (-7.2), 500-character chunks (-10.0), 1,500-character chunks (+2.5 with 14% more text), excerpts of 1,300 characters (-1.2), values of other runs (+0.5), the agent's note after the command (-2.7 to -0.4), other wordings (-0.6 to -0.1), more chunks for the first three hits (+0.7 on top of this change, about 4% more text).
-- **Model-written summaries (offline, not built):** one summary per command in the keyword index on top of this change reached 90.0 (written by Haiku) and 89.9 (Luna) on V6b, 85.8 and 86.8 on Arctic, with other content 0.4 to 0.8 lower. It needs a model call per stored command. Stored questions looked better with Haiku than with Luna (91.4 against 89.3 on V6b) because Haiku also wrote the test questions.
+- **Model-written summaries (offline; built later, see "Command summaries"):** one summary per command in the keyword index on top of this change reached 90.0 (written by Haiku) and 89.9 (Luna) on V6b, 85.8 and 86.8 on Arctic, with other content 0.4 to 0.8 lower. It needs a model call per stored command. Stored questions looked better with Haiku than with Luna (91.4 against 89.3 on V6b) because Haiku also wrote the test questions.
 - **Limits:** one developer, two projects, search accuracy only; answers were not measured again.
+
+## Command summaries (2026-12-22)
+
+The optional `commandSummaries` setting stores one or two model-written sentences per command as a third keyword column. Off by default; measured with the finished daemon and the shipped prompt.
+
+- **Setup:** the store, questions and scoring of "Command openings in the keyword index", with that build as the baseline. GPT-6 Luna (medium) summarized all 2,610 commands (10,335 segments) through `/v1/commands/pending` and `/v1/commands/summaries`, called with `opencode run` instead of the plugin. The same summaries were used for both embedders. Queries by Haiku 5.5 and Luna.
+- **Reserved set:** 726 questions, scored once with this build. They ask for a second fact from commands sampled before, so they are weaker evidence than new commands.
+
+| Command questions | Arctic before | Arctic after | V6b before | V6b after |
+| --- | ---: | ---: | ---: | ---: |
+| Reserved, top 8 | 79.3 | 84.2 (+3.1 to +6.8) | 82.9 | 86.9 (+2.4 to +5.8) |
+| Reserved, top 12 | 82.8 | 87.1 (+2.5 to +6.1) | 86.2 | 89.5 (+1.7 to +4.9) |
+| Tuning, top 8 | 78.2 | 80.8 (+1.3 to +4.1) | 83.0 | 85.7 (+1.4 to +4.1) |
+| Tuning, top 12 | 82.5 | 85.2 (+1.4 to +4.2) | 86.2 | 88.6 (+1.2 to +3.5) |
+
+- **Other content, top 12:** prose, reasoning and edits pooled 89.6 to 89.1 on Arctic (-1.0 to -0.1) and 94.1 to 93.8 on V6b (-0.7 to +0.1).
+- **Model cost:** 222 calls; about 610 input and 60 output tokens per command, after subtracting the 8,686 input tokens the `opencode run` agent prompt adds to each call. What the plugin's direct call adds itself was not measured.
+- **Search cost:** 3 to 5% more returned text at 8 hits; median latency 52 ms before and after (V6b on CPU). The store grew from 122 to 128 MB, including the schema v8 and v9 columns.
+- **Live check:** a private OpenCode 2.6.7 server with the plugin and Luna stored the summary of a command about 2 seconds after the turn; search found the command and the summary was not in the hit.
+- **Limits:** one developer, two projects, one summarizing model in the finished build, which also wrote half of the queries; search accuracy only, answers were not measured.
 
 ## Subagent pointer to memory_search (2026-12-22)
 
