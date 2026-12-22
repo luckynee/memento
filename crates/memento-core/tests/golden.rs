@@ -475,73 +475,6 @@ fn ranking_golden() {
         "question-demotion.json",
         &hits_snapshot(&segments, &question_hits),
     );
-    let command_candidates = vec![
-        candidate_for(&segments, "command-failure", 100.0),
-        candidate_for(&segments, "assistant-long", 80.0),
-    ];
-    let command_hits = rerank(
-        "How did work proceed?",
-        command_candidates,
-        &RerankConfig::default(),
-        50,
-    );
-    let command_sources = hit_sources(&segments, &command_hits);
-    assert!(
-        rank_position(&command_sources, "command-failure")
-            > rank_position(&command_sources, "assistant-long"),
-        "prose-command factor must demote the higher-fused command"
-    );
-    snapshot_json(
-        "prose-command-demotion.json",
-        &hits_snapshot(&segments, &command_hits),
-    );
-
-    let newest_ts = segments.iter().map(|segment| segment.ts).max().unwrap();
-    let mut identifier_match = candidate_for(&segments, "assistant-long", 80.0);
-    identifier_match.segment.recalled = false;
-    identifier_match.segment.source_id = "identifier-match".into();
-    identifier_match.segment.text =
-        "Reproduce the failure with render_digest_with_profile before changing budgets.".into();
-    identifier_match.segment.kind = Kind::AssistantNote;
-    identifier_match.segment.ts = newest_ts;
-    let mut identifier_plain = candidate_for(&segments, "assistant-long", 100.0);
-    identifier_plain.segment.recalled = false;
-    identifier_plain.segment.source_id = "identifier-plain".into();
-    identifier_plain.segment.text = "Unrelated maintenance note about budgets.".into();
-    identifier_plain.segment.kind = Kind::AssistantNote;
-    identifier_plain.segment.ts = newest_ts;
-    let identifier_hits = rerank(
-        "Where is render_digest_with_profile failing?",
-        vec![identifier_plain, identifier_match],
-        &RerankConfig::default(),
-        50,
-    );
-    let identifier_sources: Vec<String> = identifier_hits
-        .iter()
-        .map(|hit| {
-            if hit.text.contains("render_digest_with_profile") {
-                "identifier-match".to_string()
-            } else {
-                "identifier-plain".to_string()
-            }
-        })
-        .collect();
-    assert_eq!(
-        identifier_sources,
-        ["identifier-match", "identifier-plain"],
-        "identifier bonus must lift a lower-fused candidate that contains the query identifier"
-    );
-    snapshot_json(
-        "identifier-bonus.json",
-        &serde_json::to_value(
-            identifier_hits
-                .iter()
-                .zip(&identifier_sources)
-                .map(|(hit, source)| json!({"source_id": source, "score": round_score(hit.score)}))
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
-    );
 
     let keyed = current_keys(&segments);
     let current_segments = keyed
@@ -586,21 +519,6 @@ fn ranking_golden() {
     snapshot_json(
         "absence-demotion.json",
         &hits_snapshot(&segments, &absence_hits),
-    );
-    let prose_command_hits = rerank(
-        "How did work proceed?",
-        vec![
-            candidate_for(&segments, "command-failure", 100.0),
-            candidate_for(&segments, "assistant-long", 80.0),
-        ],
-        &RerankConfig::default(),
-        50,
-    );
-    let prose_command_sources = hit_sources(&segments, &prose_command_hits);
-    assert!(
-        rank_position(&prose_command_sources, "command-failure")
-            > rank_position(&prose_command_sources, "assistant-long"),
-        "prose-command snapshot should rank the assistant note above the higher-fused command"
     );
     let latest = current_keys(&segments);
     let currents = latest

@@ -1,14 +1,84 @@
     use super::*;
     use crate::embed::{Embedder, FakeEmbedder};
-    use crate::sqlite_store::search::lexical_score;
     use memento_core::protocol::Kind;
     use rusqlite::Connection;
 
-    #[test]
-    fn tool_records_receive_a_quarter_more_lexical_score() {
-        let prose_score = lexical_score(Kind::AssistantNote, 3);
-        assert_eq!(lexical_score(Kind::Command, 3), prose_score * 1.25);
-        assert_eq!(lexical_score(Kind::FileChange, 3), prose_score * 1.25);
+    #[tokio::test]
+    async fn command_openings_are_indexed_without_changing_segment_text() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let make_segment = |source: &str, kind: Kind, chunk_index, text: &str| Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("{source}:{chunk_index}").as_bytes()),
+            harness: "h".into(),
+            project: "p".into(),
+            session: "s".into(),
+            kind,
+            text: text.into(),
+            source_id: source.into(),
+            chunk_index,
+            ts: "2026-01-01T00:00:00Z".parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        };
+        let command_opening = make_segment("command", Kind::Command, 0, "openingneedle command");
+        let command_later = make_segment("command", Kind::Command, 1, "later output");
+        let note_opening = make_segment("note", Kind::AssistantNote, 0, "ordinary note");
+        let note_later = make_segment("note", Kind::AssistantNote, 1, "later note");
+        store
+            .upsert_segments(&[
+                command_opening.clone(),
+                command_later.clone(),
+                note_opening,
+                note_later.clone(),
+            ])
+            .await
+            .unwrap();
+        let command_later_id = command_later.id.to_string();
+        let note_later_id = note_later.id.to_string();
+        let found = store
+            .run(move |connection| {
+                let result = connection.query_lexical_ids(
+                    &fts_query("openingneedle"),
+                    &ScopeFilter::default(),
+                )?;
+                let opening: Option<String> = connection.query_row(
+                    "SELECT opening FROM segments WHERE id=?1",
+                    [command_later_id],
+                    |row| row.get(0),
+                )?;
+                let note_opening: Option<String> = connection.query_row(
+                    "SELECT opening FROM segments WHERE id=?1",
+                    [note_later_id],
+                    |row| row.get(0),
+                )?;
+                Ok((result, opening, note_opening))
+            })
+            .await
+            .unwrap();
+        assert!(found.0.iter().any(|(id, _)| *id == command_later.id));
+        assert_eq!(found.1.as_deref(), Some(command_opening.text.as_str()));
+        assert_eq!(found.2, None);
+        store
+            .upsert_segments(&[command_opening, command_later.clone()])
+            .await
+            .unwrap();
+        let opening: Option<String> = store
+            .run(move |connection| {
+                connection.query_row(
+                    "SELECT opening FROM segments WHERE id=?1",
+                    [command_later.id.to_string()],
+                    |row| row.get(0),
+                )
+                .map_err(anyhow::Error::from)
+            })
+            .await
+            .unwrap();
+        assert_eq!(opening.as_deref(), Some("openingneedle command"));
     }
 
     #[tokio::test]
@@ -730,6 +800,7 @@
                 assert_eq!(connection.cache_generation, generation + 1);
                 connection.upsert_dense_cache(StoredSegment {
                     segment: cached_segment,
+                    opening: None,
                     vector: vec![0.0; 384],
                     vector_norm: 0.0,
                     source_role: None,
@@ -800,7 +871,7 @@
         let original = segment("original", "shared interleaving token");
         store.upsert_segments(std::slice::from_ref(&original)).await.unwrap();
         let filter = ScopeFilter::default();
-        let lexical_query = fts_query("shared interleaving token");
+        let lexical_query = "shared interleaving token".to_owned();
         let lexical = store
             .run({
                 let filter = filter.clone();
@@ -818,7 +889,7 @@
                 connection.execute("DELETE FROM segments WHERE id=?1", [original.id.to_string()])?;
                 connection.remove_dense_cache(original.id);
                 let vector = vec![1.0; 384];
-                write_segment(
+                let opening = write_segment(
                     connection,
                     &inserted,
                     &vector,
@@ -828,6 +899,7 @@
                 )?;
                 connection.upsert_dense_cache(StoredSegment {
                     segment: inserted,
+                    opening,
                     vector_norm: vector_norm(&vector),
                     vector,
                     source_role: None,
@@ -1185,6 +1257,89 @@
         ]
     }
 
+    fn cosine(left: &[f32], right: &[f32]) -> f32 {
+        cosine_with_norms(left, right, vector_norm(left), vector_norm(right))
+    }
+
+    #[tokio::test]
+    async fn hybrid_scores_match_signals_computed_directly_from_the_tables() {
+        use memento_core::rerank::relevance::{CandidateSignals, QuerySignals, query_terms, term_weight};
+
+        const VOCABULARY: [&str; 6] = ["alpha", "beta", "gamma", "delta", "omega", "kappa"];
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let mut state = 23_u64;
+        let segments = (0..180)
+            .map(|index| lexical_fixture_segment(&mut state, index, &VOCABULARY))
+            .collect::<Vec<_>>();
+        store.upsert_segments(&segments).await.unwrap();
+        for query in ["alpha kappa", "the omega_value", "missing", "is it"] {
+            let vector = FakeEmbedder.embed_query(query.into()).await.unwrap();
+            let actual = store
+                .hybrid_candidates(query, &ScopeFilter::default(), 100)
+                .await
+                .unwrap();
+            let expected = store
+                .run(move |connection| {
+                    let matches = connection.full_lexical_ids(&fts_query(query), &ScopeFilter::default(), 50)?;
+                    let mut weights = Vec::new();
+                    for term in query_terms(query) {
+                        let count: i64 = connection.query_row(
+                            "SELECT count(*) FROM segments_fts WHERE segments_fts MATCH ?1",
+                            [format!("\"{term}\"")],
+                            |row| row.get(0),
+                        )?;
+                        weights.push((term, term_weight(180, usize::try_from(count).unwrap())));
+                    }
+                    let stored = connection.dense_cache.as_ref().unwrap();
+                    let mut dense = stored
+                        .iter()
+                        .map(|item| (item.segment.id, cosine(&vector, &item.vector)))
+                        .collect::<Vec<_>>();
+                    dense.sort_by(|left, right| right.1.total_cmp(&left.1).then(left.0.cmp(&right.0)));
+                    dense.truncate(50);
+                    let similarities = dense.iter().map(|(_, value)| *value).collect::<Vec<_>>();
+                    let strengths = matches.iter().map(|(_, score)| search::lexical_strength(*score)).collect::<Vec<_>>();
+                    let signals = QuerySignals::new(query, &similarities, &strengths, weights);
+                    let mut scored = stored
+                        .iter()
+                        .filter_map(|item| {
+                            let id = item.segment.id;
+                            let dense_rank = dense.iter().position(|(candidate, _)| *candidate == id);
+                            let lexical_rank = matches.iter().position(|(candidate, _)| *candidate == id);
+                            if dense_rank.is_none() && lexical_rank.is_none() {
+                                return None;
+                            }
+                            let plain = item.plain_vector.as_ref().unwrap_or(&item.vector);
+                            let candidate = CandidateSignals {
+                                plain_similarity: cosine(&vector, plain),
+                                dense_rank,
+                                lexical_strength: lexical_rank.map(|rank| strengths[rank]),
+                                lexical_rank,
+                            };
+                            Some((id, signals.relevance(&item.segment, item.opening.as_deref(), &candidate)))
+                        })
+                        .collect::<Vec<_>>();
+                    scored.sort_by(|left, right| right.1.total_cmp(&left.1).then(left.0.cmp(&right.0)));
+                    Ok(scored)
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                actual.iter().map(|(segment, _, _)| segment.id).collect::<Vec<_>>(),
+                expected.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                "{query}"
+            );
+            assert_eq!(actual[0].1, 1.0);
+            for ((_, score, _), (_, relevance)) in actual.iter().zip(&expected) {
+                assert_eq!(*score, (relevance - expected[0].1).exp(), "{query}");
+                assert!(*score > 0.0 && *score <= 1.0);
+            }
+        }
+    }
+
     #[tokio::test]
     async fn ranked_lexical_prefix_matches_full_query_exactly() {
         const VOCABULARY: [&str; 9] = ["alpha", "beta", "gamma", "delta", "omega", "kappa", "sigma", "theta", "zeta"];
@@ -1287,10 +1442,11 @@
             })
             .await
             .unwrap();
-        assert_eq!(outcome.0, expected);
+        let matched_ids = |matches: &[(Uuid, f64)]| matches.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        assert_eq!(matched_ids(&outcome.0), expected);
         assert_eq!(outcome.1, None);
         assert_eq!(outcome.2, None);
-        assert_eq!(outcome.3, Some(expected));
+        assert_eq!(outcome.3, Some(outcome.0));
     }
 
     #[tokio::test]

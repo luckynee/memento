@@ -4,7 +4,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -12,7 +12,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -20,7 +20,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -28,7 +28,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -36,7 +36,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -44,39 +44,15 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.4691,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_ref",
-      "recalled": false,
-      "score": 0.4496,
-      "source_id": "read-file",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_change",
-      "recalled": false,
-      "score": 0.3997,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3895,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -84,15 +60,39 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3596,
+      "score": 0.4065,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.3715,
+      "source_id": "assistant-absence",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_ref",
+      "recalled": false,
+      "score": 0.3484,
+      "source_id": "read-file",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_change",
+      "recalled": false,
+      "score": 0.2904,
+      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -100,7 +100,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -108,7 +108,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -116,7 +116,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -124,7 +124,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -134,7 +134,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -142,7 +142,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -150,7 +150,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -158,7 +158,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -166,7 +166,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -174,39 +174,15 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.4691,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_ref",
-      "recalled": false,
-      "score": 0.4496,
-      "source_id": "read-file",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_change",
-      "recalled": false,
-      "score": 0.3997,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3895,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -214,15 +190,39 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3596,
+      "score": 0.4065,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.3715,
+      "source_id": "assistant-absence",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_ref",
+      "recalled": false,
+      "score": 0.3484,
+      "source_id": "read-file",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_change",
+      "recalled": false,
+      "score": 0.2904,
+      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -230,7 +230,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -238,7 +238,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -246,7 +246,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -254,7 +254,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -264,7 +264,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -272,7 +272,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -280,7 +280,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -288,7 +288,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -296,7 +296,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -304,39 +304,15 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.4691,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_ref",
-      "recalled": false,
-      "score": 0.4496,
-      "source_id": "read-file",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_change",
-      "recalled": false,
-      "score": 0.3997,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3895,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -344,15 +320,39 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3596,
+      "score": 0.4065,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.3715,
+      "source_id": "assistant-absence",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_ref",
+      "recalled": false,
+      "score": 0.3484,
+      "source_id": "read-file",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_change",
+      "recalled": false,
+      "score": 0.2904,
+      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -360,7 +360,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -368,7 +368,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -376,7 +376,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -384,7 +384,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -394,7 +394,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -402,7 +402,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -410,7 +410,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -418,7 +418,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -426,7 +426,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -434,39 +434,15 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.4691,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_ref",
-      "recalled": false,
-      "score": 0.4496,
-      "source_id": "read-file",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_change",
-      "recalled": false,
-      "score": 0.3997,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3895,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -474,15 +450,39 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3596,
+      "score": 0.4065,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.3715,
+      "source_id": "assistant-absence",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_ref",
+      "recalled": false,
+      "score": 0.3484,
+      "source_id": "read-file",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_change",
+      "recalled": false,
+      "score": 0.2904,
+      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -490,7 +490,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -498,7 +498,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -506,7 +506,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -514,7 +514,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -524,7 +524,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -532,7 +532,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -540,7 +540,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -548,7 +548,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -556,7 +556,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -564,7 +564,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
       "superseded": false
     },
@@ -572,7 +572,7 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.5495,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -580,7 +580,7 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.4996,
+      "score": 0.4065,
       "source_id": "command-failure",
       "superseded": false
     },
@@ -588,7 +588,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.4691,
+      "score": 0.3715,
       "source_id": "assistant-absence",
       "superseded": false
     },
@@ -596,7 +596,7 @@
       "key": null,
       "kind": "file_ref",
       "recalled": false,
-      "score": 0.4496,
+      "score": 0.3484,
       "source_id": "read-file",
       "superseded": false
     },
@@ -604,7 +604,7 @@
       "key": null,
       "kind": "file_change",
       "recalled": false,
-      "score": 0.3997,
+      "score": 0.2904,
       "source_id": "file-edit",
       "superseded": false
     },
@@ -612,7 +612,7 @@
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -620,7 +620,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -628,7 +628,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -636,7 +636,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -644,7 +644,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -654,7 +654,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -662,7 +662,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -670,7 +670,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -678,7 +678,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -686,7 +686,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -694,39 +694,15 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.4691,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_ref",
-      "recalled": false,
-      "score": 0.4496,
-      "source_id": "read-file",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_change",
-      "recalled": false,
-      "score": 0.3997,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3895,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -734,15 +710,39 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3596,
+      "score": 0.4065,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.3715,
+      "source_id": "assistant-absence",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_ref",
+      "recalled": false,
+      "score": 0.3484,
+      "source_id": "read-file",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_change",
+      "recalled": false,
+      "score": 0.2904,
+      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -750,7 +750,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -758,7 +758,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -766,7 +766,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -774,7 +774,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -784,7 +784,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -792,7 +792,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -800,7 +800,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -808,7 +808,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -816,7 +816,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -824,7 +824,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
       "superseded": false
     },
@@ -832,7 +832,7 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.5495,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -840,7 +840,7 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.4996,
+      "score": 0.4065,
       "source_id": "command-failure",
       "superseded": false
     },
@@ -848,7 +848,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.4691,
+      "score": 0.3715,
       "source_id": "assistant-absence",
       "superseded": false
     },
@@ -856,7 +856,7 @@
       "key": null,
       "kind": "file_ref",
       "recalled": false,
-      "score": 0.4496,
+      "score": 0.3484,
       "source_id": "read-file",
       "superseded": false
     },
@@ -864,7 +864,7 @@
       "key": null,
       "kind": "file_change",
       "recalled": false,
-      "score": 0.3997,
+      "score": 0.2904,
       "source_id": "file-edit",
       "superseded": false
     },
@@ -872,7 +872,7 @@
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -880,7 +880,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -888,7 +888,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -896,7 +896,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -904,7 +904,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -914,7 +914,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -922,7 +922,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -930,7 +930,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -938,7 +938,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -946,23 +946,15 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_change",
-      "recalled": false,
-      "score": 0.6497,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
       "superseded": false
     },
@@ -970,7 +962,7 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.5495,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -978,7 +970,7 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.4996,
+      "score": 0.4065,
       "source_id": "command-failure",
       "superseded": false
     },
@@ -986,7 +978,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.4691,
+      "score": 0.3715,
       "source_id": "assistant-absence",
       "superseded": false
     },
@@ -994,15 +986,23 @@
       "key": null,
       "kind": "file_ref",
       "recalled": false,
-      "score": 0.4496,
+      "score": 0.3484,
       "source_id": "read-file",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_change",
+      "recalled": false,
+      "score": 0.2904,
+      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -1010,7 +1010,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -1018,7 +1018,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -1026,7 +1026,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -1034,7 +1034,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -1044,7 +1044,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -1052,7 +1052,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -1060,7 +1060,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -1068,7 +1068,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -1076,23 +1076,15 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_ref",
-      "recalled": false,
-      "score": 0.6996,
-      "source_id": "read-file",
       "superseded": false
     },
     {
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
       "superseded": false
     },
@@ -1100,7 +1092,7 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.5495,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -1108,7 +1100,7 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.4996,
+      "score": 0.4065,
       "source_id": "command-failure",
       "superseded": false
     },
@@ -1116,15 +1108,23 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.4691,
+      "score": 0.3715,
       "source_id": "assistant-absence",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_ref",
+      "recalled": false,
+      "score": 0.3484,
+      "source_id": "read-file",
       "superseded": false
     },
     {
       "key": null,
       "kind": "file_change",
       "recalled": false,
-      "score": 0.3997,
+      "score": 0.2904,
       "source_id": "file-edit",
       "superseded": false
     },
@@ -1132,7 +1132,7 @@
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -1140,7 +1140,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -1148,7 +1148,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -1156,7 +1156,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -1164,7 +1164,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -1174,7 +1174,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -1182,7 +1182,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -1190,7 +1190,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -1198,7 +1198,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -1206,7 +1206,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -1214,39 +1214,15 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.4691,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_ref",
-      "recalled": false,
-      "score": 0.4496,
-      "source_id": "read-file",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_change",
-      "recalled": false,
-      "score": 0.3997,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3895,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -1254,15 +1230,39 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3596,
+      "score": 0.4065,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.3715,
+      "source_id": "assistant-absence",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_ref",
+      "recalled": false,
+      "score": 0.3484,
+      "source_id": "read-file",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_change",
+      "recalled": false,
+      "score": 0.2904,
+      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -1270,7 +1270,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -1278,7 +1278,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -1286,7 +1286,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -1294,7 +1294,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -1304,7 +1304,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -1312,7 +1312,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -1320,7 +1320,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -1328,7 +1328,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -1336,7 +1336,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -1344,39 +1344,15 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.4691,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_ref",
-      "recalled": false,
-      "score": 0.4496,
-      "source_id": "read-file",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_change",
-      "recalled": false,
-      "score": 0.3997,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3895,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -1384,15 +1360,39 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3596,
+      "score": 0.4065,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.3715,
+      "source_id": "assistant-absence",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_ref",
+      "recalled": false,
+      "score": 0.3484,
+      "source_id": "read-file",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_change",
+      "recalled": false,
+      "score": 0.2904,
+      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -1400,7 +1400,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -1408,7 +1408,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -1416,7 +1416,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -1424,7 +1424,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -1434,7 +1434,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -1442,7 +1442,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -1450,7 +1450,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -1458,7 +1458,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -1466,7 +1466,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -1474,39 +1474,15 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.4691,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_ref",
-      "recalled": false,
-      "score": 0.4496,
-      "source_id": "read-file",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_change",
-      "recalled": false,
-      "score": 0.3997,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3895,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -1514,15 +1490,39 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3596,
+      "score": 0.4065,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.3715,
+      "source_id": "assistant-absence",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_ref",
+      "recalled": false,
+      "score": 0.3484,
+      "source_id": "read-file",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_change",
+      "recalled": false,
+      "score": 0.2904,
+      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -1530,7 +1530,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -1538,7 +1538,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -1546,7 +1546,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -1554,7 +1554,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -1564,7 +1564,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -1572,7 +1572,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -1580,7 +1580,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -1588,7 +1588,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -1596,7 +1596,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -1604,39 +1604,15 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.4691,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_ref",
-      "recalled": false,
-      "score": 0.4496,
-      "source_id": "read-file",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_change",
-      "recalled": false,
-      "score": 0.3997,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3895,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -1644,15 +1620,39 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3596,
+      "score": 0.4065,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.3715,
+      "source_id": "assistant-absence",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_ref",
+      "recalled": false,
+      "score": 0.3484,
+      "source_id": "read-file",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_change",
+      "recalled": false,
+      "score": 0.2904,
+      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -1660,7 +1660,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -1668,7 +1668,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -1676,7 +1676,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -1684,7 +1684,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -1694,7 +1694,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.3989,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -1702,7 +1702,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -1710,7 +1710,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -1718,7 +1718,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -1726,7 +1726,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -1734,7 +1734,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
       "superseded": false
     },
@@ -1742,7 +1742,7 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.5495,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -1750,7 +1750,7 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.4996,
+      "score": 0.4065,
       "source_id": "command-failure",
       "superseded": false
     },
@@ -1758,7 +1758,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.4691,
+      "score": 0.3715,
       "source_id": "assistant-absence",
       "superseded": false
     },
@@ -1766,7 +1766,7 @@
       "key": null,
       "kind": "file_ref",
       "recalled": false,
-      "score": 0.4496,
+      "score": 0.3484,
       "source_id": "read-file",
       "superseded": false
     },
@@ -1774,7 +1774,7 @@
       "key": null,
       "kind": "file_change",
       "recalled": false,
-      "score": 0.3997,
+      "score": 0.2904,
       "source_id": "file-edit",
       "superseded": false
     },
@@ -1782,7 +1782,7 @@
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -1790,7 +1790,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -1798,7 +1798,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -1806,7 +1806,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -1814,7 +1814,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }
@@ -1824,7 +1824,7 @@
       "key": "storage.backend",
       "kind": "decision",
       "recalled": false,
-      "score": 1.1489,
+      "score": 1.1606,
       "source_id": "request-decision#decision-0",
       "superseded": false
     },
@@ -1832,7 +1832,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 1.0989,
+      "score": 1.1026,
       "source_id": "request-decision",
       "superseded": false
     },
@@ -1840,7 +1840,7 @@
       "key": null,
       "kind": "constraint",
       "recalled": false,
-      "score": 1.049,
+      "score": 1.0446,
       "source_id": "request-constraint",
       "superseded": false
     },
@@ -1848,7 +1848,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.7994,
+      "score": 0.7547,
       "source_id": "user-scaffold",
       "superseded": false
     },
@@ -1856,7 +1856,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": false,
-      "score": 0.7494,
+      "score": 0.6967,
       "source_id": "assistant-long",
       "superseded": false
     },
@@ -1864,39 +1864,15 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.5693,
+      "score": 0.4876,
       "source_id": "request-question",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "assistant_note",
-      "recalled": false,
-      "score": 0.4691,
-      "source_id": "assistant-absence",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_ref",
-      "recalled": false,
-      "score": 0.4496,
-      "source_id": "read-file",
-      "superseded": false
-    },
-    {
-      "key": null,
-      "kind": "file_change",
-      "recalled": false,
-      "score": 0.3997,
-      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3895,
+      "score": 0.4645,
       "source_id": "command-success",
       "superseded": false
     },
@@ -1904,15 +1880,39 @@
       "key": null,
       "kind": "command",
       "recalled": false,
-      "score": 0.3596,
+      "score": 0.4065,
       "source_id": "command-failure",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "assistant_note",
+      "recalled": false,
+      "score": 0.3715,
+      "source_id": "assistant-absence",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_ref",
+      "recalled": false,
+      "score": 0.3484,
+      "source_id": "read-file",
+      "superseded": false
+    },
+    {
+      "key": null,
+      "kind": "file_change",
+      "recalled": false,
+      "score": 0.2904,
+      "source_id": "file-edit",
       "superseded": false
     },
     {
       "key": null,
       "kind": "task",
       "recalled": false,
-      "score": 0.3498,
+      "score": 0.2323,
       "source_id": "task-list",
       "superseded": false
     },
@@ -1920,7 +1920,7 @@
       "key": null,
       "kind": "user_request",
       "recalled": false,
-      "score": 0.2999,
+      "score": 0.1742,
       "source_id": "scaffold-tag",
       "superseded": false
     },
@@ -1928,7 +1928,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2499,
+      "score": 0.1162,
       "source_id": "key-old",
       "superseded": false
     },
@@ -1936,7 +1936,7 @@
       "key": "database.engine",
       "kind": "decision",
       "recalled": false,
-      "score": 0.2,
+      "score": 0.0581,
       "source_id": "key-current",
       "superseded": false
     },
@@ -1944,7 +1944,7 @@
       "key": null,
       "kind": "assistant_note",
       "recalled": true,
-      "score": 0.8992,
+      "score": 0.8707,
       "source_id": "assistant-recalled",
       "superseded": false
     }

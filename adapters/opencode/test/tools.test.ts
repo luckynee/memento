@@ -95,8 +95,8 @@ describe("memory search", () => {
         await tool.execute({ query: "q" }, context);
         await tool.execute({ query: "q" }, context, async () => undefined);
         expect(calls).toEqual([
-            { harness: "h", project: "p", session: "s", query: "q", scope: "project" },
-            { harness: "h", project: "p", session: "s", query: "q", scope: "project" },
+            { harness: "h", project: "p", session: "s", query: "q", scope: "project", k: 12 },
+            { harness: "h", project: "p", session: "s", query: "q", scope: "project", k: 12 },
         ]);
     });
 
@@ -125,8 +125,7 @@ describe("memory search", () => {
         expect(result.content).toContain("\nkeep2");
         expect(result.content).toContain("\nkeep3");
         expect(result.content).toContain("| a");
-        expect(fake.calls[0]).toMatchObject({ payload: { query: "q", scope: "project" } });
-        expect((fake.calls[0] as { payload: Record<string, unknown> }).payload).not.toHaveProperty("k");
+        expect(fake.calls[0]).toMatchObject({ payload: { query: "q", scope: "project", k: 12 } });
     });
 
     test("labels current and superseded keyed hits in daemon order", async () => {

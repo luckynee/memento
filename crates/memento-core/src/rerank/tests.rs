@@ -6,6 +6,10 @@ use super::*;
 use crate::protocol::Kind;
 use uuid::Uuid;
 
+fn with_recency(factored: f32, decay: f32) -> f32 {
+    factored * (RerankConfig::DEFAULT_RECENCY_WEIGHT * decay).exp()
+}
+
 fn candidate(source: &str, hours: i64, score: f32) -> Candidate {
     Candidate {
         segment: Segment {
@@ -71,8 +75,10 @@ fn progress_narration_is_filtered_before_normalization_and_recency() {
     }));
     assert!(hits.iter().any(|hit| hit.kind == Kind::UserRequest));
     assert!(hits.iter().any(|hit| hit.text == "The logs are clean."));
-    assert!(hits.iter().all(|hit| (hit.score - 1.15).abs() < 0.00001
-        || hit.kind == Kind::Command && (hit.score - 0.75).abs() < 0.00001));
+    assert!(
+        hits.iter()
+            .all(|hit| (hit.score - with_recency(1.0, 1.0)).abs() < 0.00001)
+    );
     let mut reversed = candidates.clone();
     reversed.reverse();
     assert_eq!(hits, rerank("logs", reversed, &RerankConfig::default(), 20));
@@ -153,8 +159,8 @@ fn normalization_and_recency_use_newest_candidate() {
     );
     assert_eq!(hits[0].text, "old");
     assert_eq!(hits[0].harness, "h");
-    assert!((hits[0].score - 1.075).abs() < 0.00001);
-    assert!((hits[1].score - 0.65).abs() < 0.00001);
+    assert!((hits[0].score - with_recency(1.0, 0.5)).abs() < 0.00001);
+    assert!((hits[1].score - with_recency(0.5, 1.0)).abs() < 0.00001);
 }
 
 #[test]
@@ -282,6 +288,63 @@ fn rerank_strips_command_headers_when_chunks_join() {
     first.segment.text = "cargo test\nfirst output".into();
     let non_adjacent_first = rerank("output", vec![first, later], &RerankConfig::default(), 1);
     assert!(!non_adjacent_first[0].text.contains("[command: "));
+}
+
+fn command_chunk(index: u32, text: &str, score: f32) -> Candidate {
+    let mut item = candidate("run", 0, score);
+    item.segment.id = Uuid::from_u128(u128::from(index) + 1);
+    item.segment.kind = Kind::Command;
+    item.segment.chunk_index = index;
+    item.segment.text = text.into();
+    item
+}
+
+#[test]
+fn hits_merge_the_two_best_sibling_chunks_in_order() {
+    let chunks = vec![
+        command_chunk(2, "[command: cargo test]\nthird", 1.0),
+        command_chunk(0, "cargo test\nfirst ", 0.9),
+        command_chunk(1, "[command: cargo test]\nsecond ", 0.8),
+        command_chunk(6, "[command: cargo test]\nseventh", 0.7),
+    ];
+    let merged = |chunks: Vec<Candidate>| {
+        let hits = rerank("output", chunks, &RerankConfig::default(), 8);
+        assert_eq!(hits.len(), 1);
+        hits[0].text.clone()
+    };
+    assert_eq!(merged(chunks.clone()), "cargo test\nfirst second third");
+    let mut reversed = chunks.clone();
+    reversed.reverse();
+    assert_eq!(merged(reversed), "cargo test\nfirst second third");
+    assert_eq!(
+        merged(vec![
+            chunks[0].clone(),
+            chunks[1].clone(),
+            chunks[3].clone()
+        ]),
+        "cargo test\nfirst \n[...]\nthird\n[...]\nseventh"
+    );
+}
+
+#[test]
+fn longer_result_lists_keep_the_shorter_ones_as_prefix() {
+    let candidates = (0..90_u32)
+        .map(|index| {
+            let source = format!("source-{}", index % 60);
+            let mut item = candidate(&source, i64::from(index % 7), 1.0 / (index + 1) as f32);
+            item.segment.id = Uuid::from_u128(u128::from(index) + 1);
+            item.segment.kind = Kind::Command;
+            item.segment.chunk_index = index / 60;
+            item.segment.text = format!("result {index} of run {}", index * 31);
+            item
+        })
+        .collect::<Vec<_>>();
+    let all = rerank("result", candidates.clone(), &RerankConfig::default(), 50);
+    assert_eq!(all.len(), 50);
+    for k in [1, 8, 12] {
+        let shorter = rerank("result", candidates.clone(), &RerankConfig::default(), k);
+        assert_eq!(shorter, all[..k]);
+    }
 }
 
 #[test]
@@ -651,16 +714,27 @@ fn equal_scored_chunks_select_deterministically() {
 }
 
 #[test]
-fn zero_scores_only_get_recency() {
+fn equal_relevance_is_ordered_by_recency() {
     let hits = rerank(
         "search",
-        vec![candidate("old", 0, 0.0), candidate("new", 24, 0.0)],
+        vec![candidate("old", 0, 0.5), candidate("new", 24, 0.5)],
         &RerankConfig::default(),
         2,
     );
     assert_eq!(hits[0].text, "new");
-    assert!((hits[0].score - 0.15).abs() < 0.00001);
-    assert!((hits[1].score - 0.075).abs() < 0.00001);
+    assert!((hits[0].score - with_recency(1.0, 1.0)).abs() < 0.00001);
+    assert!((hits[1].score - with_recency(1.0, 0.5)).abs() < 0.00001);
+}
+
+#[test]
+fn recency_cannot_lift_a_clearly_weaker_candidate() {
+    let hits = rerank(
+        "search",
+        vec![candidate("old", 0, 0.05), candidate("older", -500, 0.1)],
+        &RerankConfig::default(),
+        2,
+    );
+    assert_eq!(hits[0].text, "older");
 }
 
 #[test]
@@ -687,7 +761,7 @@ fn non_question_user_requests_are_not_penalized() {
         &RerankConfig::default(),
         1,
     );
-    assert!((hits[0].score - 1.15).abs() < 0.00001);
+    assert!((hits[0].score - with_recency(1.0, 1.0)).abs() < 0.00001);
     assert!(is_question("  WHO owns this  "));
     assert!(is_question("Tell me the owner?  "));
     assert!(!is_question("Record the owner."));
@@ -708,166 +782,7 @@ fn absence_only_hits_rank_below_facts() {
         2,
     );
     assert_eq!(hits[0].text, "Deploy window: Friday.");
-    assert!((hits[1].score - 0.55).abs() < 0.00001);
-}
-
-#[test]
-fn prose_query_demotes_only_commands() {
-    let mut command = candidate("a command", 0, 1.0);
-    command.segment.kind = Kind::Command;
-    let mut note = candidate("z note", 0, 1.0);
-    note.segment.kind = Kind::AssistantNote;
-    let config = RerankConfig {
-        prose_command_factor: 0.6,
-        ..RerankConfig::default()
-    };
-    let hits = rerank("what was decided", vec![command, note], &config, 2);
-    assert_eq!(hits[0].kind, Kind::AssistantNote);
-    assert_eq!(hits[1].kind, Kind::Command);
-    assert!((hits[0].score - 1.15).abs() < 0.00001);
-    assert!((hits[1].score - 0.75).abs() < 0.00001);
-}
-
-#[test]
-fn identifier_query_keeps_command_at_full_weight() {
-    let mut command = candidate("command", 0, 1.0);
-    command.segment.kind = Kind::Command;
-    let config = RerankConfig {
-        prose_command_factor: 0.4,
-        ..RerankConfig::default()
-    };
-    for query in ["src/main.rs", "module::name", "item2", "camelCase"] {
-        let hits = rerank(query, vec![command.clone()], &config, 1);
-        assert!((hits[0].score - 1.15).abs() < 0.00001);
-    }
-}
-
-#[test]
-fn flag_query_keeps_command_at_full_weight_without_identifier_bonus() {
-    let mut command = candidate("command", 0, 1.0);
-    command.segment.kind = Kind::Command;
-    command.segment.text = "--verbose --dry-run -k".into();
-    let config = RerankConfig {
-        prose_command_factor: 0.4,
-        ..RerankConfig::default()
-    };
-    for query in ["--verbose", "use --dry-run", "-k"] {
-        let hits = rerank(query, vec![command.clone()], &config, 1);
-        assert!((hits[0].score - 1.15).abs() < 0.00001, "{query}");
-    }
-    for query in ["-", "--", "---verbose", "-?"] {
-        let hits = rerank(query, vec![command.clone()], &config, 1);
-        assert!((hits[0].score - 0.55).abs() < 0.00001, "{query}");
-    }
-}
-
-#[test]
-fn command_factor_one_is_a_no_op() {
-    let mut command = candidate("command", 0, 1.0);
-    command.segment.kind = Kind::Command;
-    let config = RerankConfig {
-        prose_command_factor: 1.0,
-        ..RerankConfig::default()
-    };
-    let hits = rerank("what was decided", vec![command], &config, 1);
-    assert!((hits[0].score - 1.15).abs() < 0.00001);
-}
-
-#[test]
-fn exact_identifier_beats_newer_semantic_neighbour() {
-    let mut task = candidate("task", 24, 1.0);
-    task.segment.kind = Kind::Task;
-    task.segment.text = "fix retry deadline".into();
-    let mut command = candidate("command", 0, 1.0);
-    command.segment.kind = Kind::Command;
-    command.segment.text = "deadline_exceeded_in_retry_loop".into();
-    let hits = rerank(
-        "deadline_exceeded_in_retry_loop",
-        vec![task, command],
-        &RerankConfig::default(),
-        2,
-    );
-    assert_eq!(hits[0].kind, Kind::Command);
-    assert!((hits[0].score - (1.075 + RerankConfig::DEFAULT_EXACT_MATCH_BONUS)).abs() < 0.00001);
-    assert_eq!(hits[1].kind, Kind::Task);
-    assert!((hits[1].score - 1.15).abs() < 0.00001);
-}
-
-const BOUNDARY_TEST_EXACT_MATCH_BONUS: f32 = 0.5;
-
-fn boundary_candidates() -> Vec<Candidate> {
-    let mut false_match = candidate("false", 0, 1.0);
-    false_match.segment.kind = Kind::AssistantNote;
-    false_match.segment.text = "sha1_v100_legacy and my_route_handler_old".into();
-    let mut true_match = candidate("true", 0, 0.8);
-    true_match.segment.kind = Kind::AssistantNote;
-    true_match.segment.text = "Implemented route_handler for payment ledger.".into();
-    vec![false_match, true_match]
-}
-
-#[test]
-fn identifier_boundary_match_ranks_above_substrings() {
-    let config = RerankConfig {
-        exact_match_bonus: BOUNDARY_TEST_EXACT_MATCH_BONUS,
-        ..RerankConfig::default()
-    };
-    let hits = rerank("v1 route_handler", boundary_candidates(), &config, 2);
-    assert_eq!(
-        hits[0].text,
-        "Implemented route_handler for payment ledger."
-    );
-    assert!((hits[0].score - 1.2).abs() < 0.00001);
-    assert!((hits[1].score - 1.15).abs() < 0.00001);
-}
-
-#[test]
-fn default_bonus_does_not_lift_a_weaker_partial_boundary_match_above_a_substring_match() {
-    let hits = rerank(
-        "v1 route_handler",
-        boundary_candidates(),
-        &RerankConfig::default(),
-        2,
-    );
-    assert_eq!(hits[0].text, "sha1_v100_legacy and my_route_handler_old");
-    assert!((hits[0].score - 1.15).abs() < 0.00001);
-    assert_eq!(
-        hits[1].text,
-        "Implemented route_handler for payment ledger."
-    );
-    let half_bonus = RerankConfig::DEFAULT_EXACT_MATCH_BONUS / 2.0;
-    assert!((hits[1].score - (0.95 + half_bonus)).abs() < 0.00001);
-}
-
-#[test]
-fn partial_identifier_matches_receive_proportional_bonus() {
-    let hits = rerank(
-        "v1 route_handler",
-        vec![candidate("route_handler", 0, 1.0)],
-        &RerankConfig::default(),
-        1,
-    );
-    let half_bonus = RerankConfig::DEFAULT_EXACT_MATCH_BONUS / 2.0;
-    assert!(
-        (hits[0].score - (1.15 + half_bonus)).abs() < 0.00001,
-        "{}",
-        hits[0].score
-    );
-}
-
-#[test]
-fn identifiers_score_proportional_case_sensitive_matches_in_text_or_path() {
-    let mut matched = candidate("match", 0, 1.0);
-    matched.segment.text = "run camelCase with item2 and mod::name".into();
-    matched.segment.path = Some("src/invoice-worker.rs".into());
-    let mut partial = matched.clone();
-    partial.segment.source_id = "partial".into();
-    partial.segment.text = "run camelcase with item2 and mod::name".into();
-    let query = r#""camelCase", (src/invoice-worker.rs) item2 mod::name"#;
-    let hits = rerank(query, vec![partial, matched], &RerankConfig::default(), 2);
-    let full_bonus = RerankConfig::DEFAULT_EXACT_MATCH_BONUS;
-    assert!((hits[0].score - (1.15 + full_bonus)).abs() < 0.00001);
-    assert!((hits[1].score - (1.15 + 0.75 * full_bonus)).abs() < 0.00001);
-    assert!(hits[0].text.contains("camelCase"));
+    assert!((hits[1].score - with_recency(0.4, 1.0)).abs() < 0.00001);
 }
 
 #[test]
@@ -926,14 +841,14 @@ fn identifier_boundaries_cover_all_identifier_characters() {
 }
 
 #[test]
-fn plain_queries_do_not_get_identifier_bonus() {
+fn plain_words_are_not_identifiers() {
     let hits = rerank(
         "fix retry deadline 123",
         vec![candidate("fix retry deadline 123", 0, 1.0)],
         &RerankConfig::default(),
         1,
     );
-    assert!((hits[0].score - 1.15).abs() < 0.00001);
+    assert!((hits[0].score - with_recency(1.0, 1.0)).abs() < 0.00001);
     for token in ["hello", "123", "foo-", "-foo", "FOO", "foo:bar"] {
         assert!(!is_identifier(token), "{token}");
     }
@@ -1263,7 +1178,7 @@ fn explanation_factors_reconstruct_each_final_score() {
             * explanation.question_factor
             * explanation.absence_factor
             * explanation.prose_command_factor;
-        let rebuilt = factored + explanation.recency + explanation.identifier_bonus;
+        let rebuilt = factored * explanation.recency.exp() + explanation.identifier_bonus;
         assert!((rebuilt - hit.score).abs() < 1e-6);
         assert_eq!(explanation.final_score, hit.score);
     }
@@ -1276,10 +1191,6 @@ fn explanation_factors_reconstruct_each_final_score() {
     assert_eq!(
         by_text("Who is the QA sign-off owner?").question_factor,
         config.question_request_factor
-    );
-    assert_eq!(
-        by_text("cargo test --workspace").prose_command_factor,
-        config.prose_command_factor
     );
     assert_eq!(by_text("cargo test --workspace").question_factor, 1.0);
     assert_eq!(

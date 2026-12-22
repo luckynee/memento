@@ -930,3 +930,62 @@ Fresh set, top 8, with the paired 95% interval of the change:
 - **Judged:** Haiku read the results of every miss. Counting facts stated in other words gives 74.4 (Arctic) and 79.3 (V6b); also forgiving questions that fit several runs of the same command gives 87.1 and 90.3. Only misses were judged and the judge was slightly lenient, so these are upper estimates.
 - **Not adopted:** storing read-only commands without output (-1.3 on V6b, 27% less command text); the agent's preceding note as embedding context (+6.7 on V6b, -1.2 on Arctic); the note and command as extra FTS text (no gain); rank fusion constants 10 and 30, and recency 0 (all worse).
 - **Limits:** the fact is in the top 50 for 84.7% (Arctic) and 88.8% (V6b) of command questions, so ranking alone cannot reach 90%. One developer, two projects, and developer messages written with the excerpt in view. V6b is private and not released. This measures search, not final answers.
+
+## Relevance ranking (2026-12-22)
+
+On a real 23,832-segment store the needed fact was in the candidate list for 93.5% of agent-written queries but in the top 8 for 83.3% (V6b), so ordering was the bottleneck. The change replaces rank fusion with a fitted formula (`docs/DESIGN.md`, Search step 2), merges up to two sibling chunks into a hit, and makes the OpenCode tool ask for 12 hits. The rules were written before scoring; the record and rejected variants are in my-embedder `docs/relevance-ranking-bench-2026-12-22.md`.
+
+- **Corpus:** 68 real OpenCode sessions of one developer, 23,832 segments, 20,129 of them in the memento project.
+- **Queries:** Haiku 5.5 and GPT-6 Luna (both medium) wrote the `memory_search` query from a developer message, with the project primer and tool description and without the stored text.
+- **Scoring:** project scope, both writers pooled, exact: a returned text contains the fact. Baseline is main at `d1260e62ba17`.
+- **Process:** weights were fitted on 967 earlier questions with both embedders, plus the private v3 questions and half of Pilot-3. Shape choices used a second set of 1,061. The table is a third set of 790 questions (1,580 queries) scored once with the finished daemon.
+
+| Group (questions) | Arctic old, 8 | Arctic new, 8 | Arctic new, 12 | V6b old, 8 | V6b new, 8 | V6b new, 12 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Command output (195) | 63.3 | 70.0 | 73.8 | 73.6 | 77.7 | 81.0 |
+| Prose (352) | 81.4 | 84.9 | 88.8 | 89.2 | 93.5 | 94.3 |
+| Reasoning (171) | 80.4 | 87.1 | 89.2 | 82.7 | 90.9 | 93.0 |
+| Edits (72) | 75.7 | 84.7 | 86.8 | 80.6 | 86.1 | 88.2 |
+| All | 76.2 | 81.7 | 85.0 | 83.2 | 88.4 | 90.2 |
+
+- **Change at 8 hits, all groups:** Arctic +5.5 (95% interval +3.4 to +7.7), V6b +5.2 (+3.4 to +7.1).
+- **Larger store:** V6b with the memento project padded to 46,836 segments by unrelated sessions, memento questions only: 80.6 before, 86.7 at 8 hits, 89.1 at 12. The same questions on the unpadded store: 81.2, 87.6, 89.2.
+- **Guard sets at 8 hits, by source message:** v3 held-out Arctic 82.9 to 84.9, V6b 92.1 to 94.1; Pilot-3 at 25,000 Arctic 55.9 to 57.6, V6b 72.7 to 73.4. All intervals include zero; half of Pilot-3 was also used for fitting.
+- **Latency:** median 60 ms before and after at 23,832 segments, 67 to 70 ms for both at 50,539, V6b on CPU.
+- **Stronger query writers:** Opus and GPT-6 Astra (medium) on the same questions scored 88.5 at 8 hits against 88.4 for Haiku and Luna (V6b, +0.2, -0.3 to +0.7), and 82.0 against 81.7 on Arctic.
+- **Answers, V6b:** Haiku and Luna each answered from the returned text and the other model judged. On 240 questions: 73.8 before, 77.1 with the new ranking at 8 hits (+3.3, -0.6 to +7.7), 78.5 at 12 (+4.8, +0.8 to +9.2). The step from 8 to 12 was unclear there (+1.5, -1.5 to +4.6), so one deciding run on 550 other questions followed: 81.1 to 83.1 (+2.0, +0.3 to +3.7). 12 hits return about 45% more text.
+- **Not adopted:** merging two agents' phrasings (0.0), collapsing repeated command runs (-1.1), several vectors per segment (about +1 for 2.6 times the embedding work), a cross-encoder (no clear gain over the formula), relevance feedback from the first hits (0).
+- **Limits:** one developer and two projects. No unsampled prose was left, so the prose questions ask for a second, different fact from messages sampled before. Questions were written with the excerpt in view. V6b is private and not released. CLI and MCP search still default to 8 hits.
+
+## Command openings in the keyword index (2026-12-22)
+
+Long commands are stored in chunks of 1,000 characters and only the first holds the command, so output further down could not be found by the script, files or labels that produced it. Later command chunks now carry the first 500 characters of the item in a second keyword column. Stored text, vectors and shown hits do not change. About 60 variants and the rules are in my-embedder `docs/command-layout-bench-2026-12-22.md`.
+
+- **Setup:** the 23,832-segment store and scoring of "Relevance ranking" (real daemon, project scope, exact text, queries by Haiku 5.5 and GPT-6 Luna). Baseline is `e69ccc611ff9`.
+- **Tuning set:** 2,440 command queries from the earlier question sets, used to choose the variant.
+- **Reserved set:** 726 questions (1,452 queries), scored once with the finished daemon. They ask for a second, different fact from commands sampled before, so they are weaker evidence than new commands.
+
+| Command questions | Arctic before | Arctic after | V6b before | V6b after |
+| --- | ---: | ---: | ---: | ---: |
+| Reserved, top 8 | 73.6 | 79.3 (+3.8 to +7.6) | 78.2 | 82.9 (+2.8 to +6.6) |
+| Reserved, top 12 | 77.3 | 82.8 (+3.6 to +7.4) | 82.0 | 86.2 (+2.4 to +6.0) |
+| Tuning, top 8 | 73.8 | 78.2 | 79.5 | 83.0 |
+| Tuning, top 12 | 77.9 | 82.5 | 83.4 | 86.2 |
+
+- **Other content, top 12:** prose, reasoning and edits pooled 89.5 to 89.6 on Arctic and 94.0 to 94.1 on V6b.
+- **Cost:** 6 to 7% more returned text at 8 hits; median latency 54 ms before, 55 ms after, and 66 against 67 ms at 50,539 segments (V6b on CPU). The v8 upgrade of the 122 MB store took about 1 second, kept text and vectors identical and added 3 MB.
+- **Older guard sets:** v3 held-out and Pilot-3 did not move beyond one query, but under 1% of their segments are later command chunks, so they say little.
+- **Separate stores for commands and everything else (offline, V6b, top 12):** with fixed shares of 4, 6 or 8 of 12 places commands scored 77.0, 81.8 and 84.1 against 83.7 for one store, and other content fell to 94.1, 92.7 and 90.6 from 94.4. A perfect router would reach 87.8 and 95.2, but agents asked to label their own queries marked 45% of the other questions as command output.
+- **Not adopted (offline, V6b, top 12, change on commands):** script and output in separate segments (-7.2), 500-character chunks (-10.0), 1,500-character chunks (+2.5 with 14% more text), excerpts of 1,300 characters (-1.2), values of other runs (+0.5), the agent's note after the command (-2.7 to -0.4), other wordings (-0.6 to -0.1), more chunks for the first three hits (+0.7 on top of this change, about 4% more text).
+- **Model-written summaries (offline, not built):** one summary per command in the keyword index on top of this change reached 90.0 (written by Haiku) and 89.9 (Luna) on V6b, 85.8 and 86.8 on Arctic, with other content 0.4 to 0.8 lower. It needs a model call per stored command. Stored questions looked better with Haiku than with Luna (91.4 against 89.3 on V6b) because Haiku also wrote the test questions.
+- **Limits:** one developer, two projects, search accuracy only; answers were not measured again.
+
+## Subagent pointer to memory_search (2026-12-22)
+
+The OpenCode adapter gives a subagent a digest of the parent session. The change adds one sentence to that frame: when the task depends on an earlier result that is in neither the summary nor the workspace, call `memory_search` before guessing.
+
+- **Setup:** OpenCode with the adapter before and after the change, throwaway daemons on a copy of the 23,832-segment store (V6b), an empty Git folder as project, access outside it denied. A parent was told to hand one question to a `general` subagent word for word. 20 questions on stored facts, Haiku 5.5 and GPT-6 Luna (both medium), so 40 runs per arm.
+- **Searched:** 24 of 40 subagents before, 37 of 40 after. Tool calls per subagent fell from 5.4 to 4.2.
+- **Correct answers:** 50% before, 75% after (+25, paired 95% interval +10 to +42). The other model judged each answer against the stored fact without knowing the arm.
+- **Self-contained tasks:** 8 small tasks, 16 runs per arm: no subagent searched in either arm.
+- **Limits:** small samples, questions that name past work openly, and a fresh parent whose digest held only the question. In real sessions 0 of 57 subagents had searched, mostly because their prompts already held what they needed, so the everyday gain will be smaller.

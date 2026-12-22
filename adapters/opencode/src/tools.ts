@@ -8,6 +8,8 @@ function keyLabel(hit: Pick<SearchHit, "key" | "superseded">): string {
     return hit.superseded ? ` | [superseded: newer note for ${hit.key} exists]` : ` | [key: ${hit.key}]`;
 }
 
+const SEARCH_HIT_LIMIT = 12;
+
 export function createMemorySearchTool(deps: {
     client: Pick<MementoClient, "search">;
     harness: string;
@@ -17,7 +19,7 @@ export function createMemorySearchTool(deps: {
 }) {
     return {
         name: "memory_search",
-        description: "Search stored memory from earlier sessions in this project for facts, decisions, rationale, experiments, and prior work absent from files. Call this before guessing whenever the user references past work, asks why something was decided, or workspace files do not answer it. Ask one full natural-language question per topic. Include known names, flags, or exact errors, e.g. \"Why did we raise INGEST_TIMEOUT_MS in adapters/opencode/src/client.ts?\" Do not guess identifiers. Scope defaults to project (up to 8 hits); use session or lineage for this conversation, or global for all projects.",
+        description: "Search stored memory from earlier sessions in this project for facts, decisions, rationale, experiments, and prior work absent from files. Call this before guessing whenever the user references past work, asks why something was decided, or workspace files do not answer it. Ask one full natural-language question per topic. Include known names, flags, or exact errors, e.g. \"Why did we raise INGEST_TIMEOUT_MS in adapters/opencode/src/client.ts?\" Do not guess identifiers. Scope defaults to project (up to 12 hits); use session or lineage for this conversation, or global for all projects.",
         input: {
             type: "object",
             properties: {
@@ -65,6 +67,7 @@ export function createMemorySearchTool(deps: {
                     session: context.sessionID,
                     query,
                     scope,
+                    k: SEARCH_HIT_LIMIT,
                     ...(excludeSources.length ? { exclude_sources: excludeSources } : {}),
                 }, context.signal);
                 const hits = result.hits;

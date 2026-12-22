@@ -1,13 +1,22 @@
 use std::cmp::Ordering;
+use std::collections::hash_map::Entry;
 
-use memento_core::protocol::Kind;
+use memento_core::rerank::relevance::{CandidateSignals, QuerySignals, query_terms, term_weight};
 
 use super::*;
 
 pub(super) const LEXICAL_LIMIT: usize = 50;
 const LEXICAL_CANDIDATE_FLOOR: usize = 200;
 const LEXICAL_CANDIDATE_MULTIPLIER: usize = 4;
-const TOOL_RECORD_LEXICAL_WEIGHT: f32 = 1.25;
+const DENSE_LIMIT: usize = 50;
+
+pub(super) type LexicalMatches = Vec<(Uuid, f64)>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct LexicalSignals {
+    pub(super) matches: LexicalMatches,
+    pub(super) term_weights: Vec<(String, f32)>,
+}
 
 pub(super) fn lexical_candidate_cap(limit: usize) -> usize {
     LEXICAL_CANDIDATE_FLOOR.max(limit.saturating_mul(LEXICAL_CANDIDATE_MULTIPLIER))
@@ -19,32 +28,46 @@ pub(super) fn in_scope_lexical_query(condition: &str) -> String {
     )
 }
 
-pub(super) fn lexical_score(kind: Kind, rank: usize) -> f32 {
-    let weight = if is_tool_record(kind) {
-        TOOL_RECORD_LEXICAL_WEIGHT
-    } else {
-        1.0
-    };
-    weight / (rank + 2) as f32
-}
-
 impl SqliteConnection {
     pub(super) fn lexical_candidates(
         &mut self,
-        lexical_query: &str,
+        query: &str,
         filter: &ScopeFilter,
-    ) -> Result<(u64, Vec<Uuid>)> {
+    ) -> Result<(u64, LexicalSignals)> {
         self.ensure_dense_cache()?;
         let generation = self.cache_generation;
-        let ids = self.query_lexical_ids(lexical_query, filter)?;
-        Ok((generation, ids))
+        let signals = self.lexical_signals(query, filter)?;
+        Ok((generation, signals))
+    }
+
+    fn lexical_signals(&self, query: &str, filter: &ScopeFilter) -> Result<LexicalSignals> {
+        Ok(LexicalSignals {
+            matches: self.query_lexical_ids(&fts_query(query), filter)?,
+            term_weights: self.query_term_weights(query)?,
+        })
+    }
+
+    pub(super) fn query_term_weights(&self, query: &str) -> Result<Vec<(String, f32)>> {
+        let total = self.dense_cache.as_ref().map_or(0, Vec::len);
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT count(*) FROM segments_fts WHERE segments_fts MATCH ?1")?;
+        query_terms(query)
+            .into_iter()
+            .map(|term| {
+                let matching: i64 =
+                    statement.query_row([format!("\"{term}\"")], |row| row.get(0))?;
+                let weight = term_weight(total, usize::try_from(matching)?);
+                Ok((term, weight))
+            })
+            .collect()
     }
 
     pub(super) fn query_lexical_ids(
         &self,
         lexical_query: &str,
         filter: &ScopeFilter,
-    ) -> Result<Vec<Uuid>> {
+    ) -> Result<LexicalMatches> {
         if lexical_query.is_empty() {
             return Ok(Vec::new());
         }
@@ -62,16 +85,21 @@ impl SqliteConnection {
         lexical_query: &str,
         filter: &ScopeFilter,
         limit: usize,
-    ) -> Result<Vec<Uuid>> {
+    ) -> Result<LexicalMatches> {
         let (condition, mut values) = sql_filter(filter)?;
         values.insert(0, Value::Text(lexical_query.to_owned()));
         let sql = format!(
-            "SELECT segments.id FROM segments_fts CROSS JOIN segments ON segments.rowid=segments_fts.rowid WHERE segments_fts MATCH ? AND {condition} ORDER BY bm25(segments_fts), segments.id LIMIT {limit}"
+            "SELECT segments.id, bm25(segments_fts) FROM segments_fts CROSS JOIN segments ON segments.rowid=segments_fts.rowid WHERE segments_fts MATCH ? AND {condition} ORDER BY bm25(segments_fts), segments.id LIMIT {limit}"
         );
         let mut statement = self.connection.prepare(&sql)?;
         statement
-            .query_map(params_from_iter(values), |row| row.get::<_, String>(0))?
-            .map(|id| Ok(Uuid::parse_str(&id?)?))
+            .query_map(params_from_iter(values), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<f64>>(1)?))
+            })?
+            .map(|row| {
+                let (id, score) = row?;
+                Ok((Uuid::parse_str(&id)?, score.unwrap_or_default()))
+            })
             .collect()
     }
 
@@ -81,7 +109,7 @@ impl SqliteConnection {
         filter: &ScopeFilter,
         limit: usize,
         candidate_cap: usize,
-    ) -> Result<Option<Vec<Uuid>>> {
+    ) -> Result<Option<LexicalMatches>> {
         let Some(ranked) = self.top_fts_matches(lexical_query, candidate_cap)? else {
             return Ok(None);
         };
@@ -111,7 +139,10 @@ impl SqliteConnection {
         ordered
             .into_iter()
             .take(limit)
-            .map(|(_, id)| Uuid::parse_str(id).context("parsing lexical segment id"))
+            .map(|(score, id)| {
+                let id = Uuid::parse_str(id).context("parsing lexical segment id")?;
+                Ok((id, score))
+            })
             .collect::<Result<Vec<_>>>()
             .map(Some)
     }
@@ -170,77 +201,145 @@ impl SqliteConnection {
         vector: &[f32],
         filter: &ScopeFilter,
         model_id: &str,
-        lexical_query: &str,
-        lexical: (u64, Vec<Uuid>),
+        query: &str,
+        lexical: (u64, LexicalSignals),
         limit: u64,
     ) -> Result<Vec<(Segment, f32, Vec<f32>)>> {
         self.ensure_dense_cache()?;
-        let lexical_ids = if self.cache_generation == lexical.0 {
+        let lexical = if self.cache_generation == lexical.0 {
             lexical.1
         } else {
-            self.query_lexical_ids(lexical_query, filter)?
+            self.lexical_signals(query, filter)?
         };
-        let candidates = self.dense_cache.as_deref().unwrap_or_default();
+        let stored = self.dense_cache.as_deref().unwrap_or_default();
         let query_norm = vector_norm(vector);
-        let mut dense = Vec::new();
-        for candidate in candidates {
-            if matches_filter(&candidate.segment, filter)
-                && candidate.vector_model == model_id
-                && candidate.vector.len() == vector.len()
-            {
-                dense.push((
-                    candidate,
-                    cosine_with_norms(vector, &candidate.vector, query_norm, candidate.vector_norm),
-                ));
-            }
-        }
-        let comparator = |a: &(&StoredSegment, f32), b: &(&StoredSegment, f32)| {
-            b.1.total_cmp(&a.1)
-                .then(a.0.segment.id.cmp(&b.0.segment.id))
-        };
-        if dense.len() > 50 {
-            dense.select_nth_unstable_by(49, comparator);
-            dense.truncate(50);
-        }
-        dense.sort_by(comparator);
-        let mut scores = HashMap::<Uuid, (Segment, f32, Vec<f32>)>::new();
+        let dense = nearest_segments(stored, vector, query_norm, filter, model_id);
+        let similarities = dense
+            .iter()
+            .map(|(_, similarity)| *similarity)
+            .collect::<Vec<_>>();
+        let mut pool = HashMap::<Uuid, (&StoredSegment, CandidateSignals)>::new();
         for (rank, (candidate, _)) in dense.into_iter().enumerate() {
-            scores.insert(
-                candidate.segment.id,
+            let signals = CandidateSignals {
+                dense_rank: Some(rank),
+                ..CandidateSignals::default()
+            };
+            pool.insert(candidate.segment.id, (candidate, signals));
+        }
+        let mut strengths = Vec::with_capacity(lexical.matches.len());
+        for (rank, (id, score)) in lexical.matches.into_iter().enumerate() {
+            let strength = lexical_strength(score);
+            strengths.push(strength);
+            let (_, signals) = match pool.entry(id) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let candidate = stored
+                        .binary_search_by_key(&id, |candidate| candidate.segment.id)
+                        .map(|index| &stored[index])
+                        .map_err(|_| anyhow!("missing lexical segment"))?;
+                    ensure!(
+                        matches_filter(&candidate.segment, filter),
+                        "missing lexical segment"
+                    );
+                    entry.insert((candidate, CandidateSignals::default()))
+                }
+            };
+            signals.lexical_rank = Some(rank);
+            signals.lexical_strength = Some(strength);
+        }
+        let query = QuerySignals::new(query, &similarities, &strengths, lexical.term_weights);
+        let mut scored = pool
+            .into_values()
+            .map(|(candidate, mut signals)| {
+                signals.plain_similarity =
+                    plain_similarity(candidate, vector, query_norm, model_id);
+                (
+                    candidate,
+                    query.relevance(&candidate.segment, candidate.opening.as_deref(), &signals),
+                )
+            })
+            .collect::<Vec<_>>();
+        scored.sort_by(|left, right| {
+            right
+                .1
+                .total_cmp(&left.1)
+                .then_with(|| left.0.segment.id.cmp(&right.0.segment.id))
+        });
+        scored.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        let highest = scored.first().map_or(0.0, |(_, relevance)| *relevance);
+        Ok(scored
+            .into_iter()
+            .map(|(candidate, relevance)| {
                 (
                     candidate.segment.clone(),
-                    1.0 / (rank + 2) as f32,
+                    (relevance - highest).exp(),
                     candidate.vector.clone(),
-                ),
-            );
-        }
-        for (rank, id) in lexical_ids.into_iter().enumerate() {
-            if let Some((segment, score, _)) = scores.get_mut(&id) {
-                *score += lexical_score(segment.kind, rank);
-            } else {
-                let candidate_index = candidates
-                    .binary_search_by_key(&id, |candidate| candidate.segment.id)
-                    .map_err(|_| anyhow!("missing lexical segment"))?;
-                let candidate = &candidates[candidate_index];
-                ensure!(
-                    matches_filter(&candidate.segment, filter),
-                    "missing lexical segment"
-                );
-                scores.insert(
-                    id,
-                    (
-                        candidate.segment.clone(),
-                        lexical_score(candidate.segment.kind, rank),
-                        candidate.vector.clone(),
-                    ),
-                );
-            }
-        }
-        let mut result: Vec<_> = scores.into_values().collect();
-        result.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.id.cmp(&b.0.id)));
-        result.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-        Ok(result)
+                )
+            })
+            .collect())
     }
+}
+
+fn nearest_segments<'a>(
+    stored: &'a [StoredSegment],
+    vector: &[f32],
+    query_norm: f32,
+    filter: &ScopeFilter,
+    model_id: &str,
+) -> Vec<(&'a StoredSegment, f32)> {
+    let mut nearest = stored
+        .iter()
+        .filter(|candidate| {
+            matches_filter(&candidate.segment, filter)
+                && candidate.vector_model == model_id
+                && candidate.vector.len() == vector.len()
+        })
+        .map(|candidate| {
+            let similarity =
+                cosine_with_norms(vector, &candidate.vector, query_norm, candidate.vector_norm);
+            (candidate, similarity)
+        })
+        .collect::<Vec<_>>();
+    let comparator = |left: &(&StoredSegment, f32), right: &(&StoredSegment, f32)| {
+        right
+            .1
+            .total_cmp(&left.1)
+            .then_with(|| left.0.segment.id.cmp(&right.0.segment.id))
+    };
+    if nearest.len() > DENSE_LIMIT {
+        nearest.select_nth_unstable_by(DENSE_LIMIT - 1, comparator);
+        nearest.truncate(DENSE_LIMIT);
+    }
+    nearest.sort_by(comparator);
+    nearest
+}
+
+fn plain_similarity(
+    candidate: &StoredSegment,
+    vector: &[f32],
+    query_norm: f32,
+    model_id: &str,
+) -> f32 {
+    if candidate.vector_model != model_id {
+        return 0.0;
+    }
+    match &candidate.plain_vector {
+        Some(plain) if plain.len() == vector.len() => {
+            cosine_with_norms(vector, plain, query_norm, vector_norm(plain))
+        }
+        _ if candidate.vector.len() == vector.len() => {
+            cosine_with_norms(vector, &candidate.vector, query_norm, candidate.vector_norm)
+        }
+        _ => 0.0,
+    }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "bm25 magnitudes fit in f32 ranking arithmetic"
+)]
+pub(super) fn lexical_strength(bm25: f64) -> f32 {
+    -bm25 as f32
 }
 
 impl SqliteStore {
@@ -338,14 +437,14 @@ impl SqliteStore {
     ) -> Result<Vec<(Segment, f32, Vec<f32>)>> {
         validate_filter(filter)?;
         let filter = filter.clone();
-        let lexical_query = fts_query(query);
+        let query = query.to_owned();
         let model_id = self.embedder.model_id().to_owned();
         let (embedding, lexical) = tokio::join!(
-            self.embedder.embed_query(query.to_owned()),
+            self.embedder.embed_query(query.clone()),
             self.run({
                 let filter = filter.clone();
-                let lexical_query = lexical_query.clone();
-                move |connection| connection.lexical_candidates(&lexical_query, &filter)
+                let query = query.clone();
+                move |connection| connection.lexical_candidates(&query, &filter)
             })
         );
         let vector = embedding.context("embedding query")?;
@@ -355,7 +454,7 @@ impl SqliteStore {
         );
         let lexical = lexical?;
         self.run(move |connection| {
-            connection.score_candidates(&vector, &filter, &model_id, &lexical_query, lexical, limit)
+            connection.score_candidates(&vector, &filter, &model_id, &query, lexical, limit)
         })
         .await
     }
