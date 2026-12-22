@@ -957,6 +957,29 @@ On a real 23,832-segment store the needed fact was in the candidate list for 93.
 - **Not adopted:** merging two agents' phrasings (0.0), collapsing repeated command runs (-1.1), several vectors per segment (about +1 for 2.6 times the embedding work), a cross-encoder (no clear gain over the formula), relevance feedback from the first hits (0).
 - **Limits:** one developer and two projects. No unsampled prose was left, so the prose questions ask for a second, different fact from messages sampled before. Questions were written with the excerpt in view. V6b is private and not released. CLI and MCP search still default to 8 hits.
 
+## Command openings in the keyword index (2026-12-22)
+
+Long commands are stored in chunks of 1,000 characters and only the first holds the command, so output further down could not be found by the script, files or labels that produced it. Later command chunks now carry the first 500 characters of the item in a second keyword column. Stored text, vectors and shown hits do not change. About 60 variants and the rules are in my-embedder `docs/command-layout-bench-2026-12-22.md`.
+
+- **Setup:** the 23,832-segment store and scoring of "Relevance ranking" (real daemon, project scope, exact text, queries by Haiku 5.5 and GPT-6 Luna). Baseline is `e69ccc611ff9`.
+- **Tuning set:** 2,440 command queries from the earlier question sets, used to choose the variant.
+- **Reserved set:** 726 questions (1,452 queries), scored once with the finished daemon. They ask for a second, different fact from commands sampled before, so they are weaker evidence than new commands.
+
+| Command questions | Arctic before | Arctic after | V6b before | V6b after |
+| --- | ---: | ---: | ---: | ---: |
+| Reserved, top 8 | 73.6 | 79.3 (+3.8 to +7.6) | 78.2 | 82.9 (+2.8 to +6.6) |
+| Reserved, top 12 | 77.3 | 82.8 (+3.6 to +7.4) | 82.0 | 86.2 (+2.4 to +6.0) |
+| Tuning, top 8 | 73.8 | 78.2 | 79.5 | 83.0 |
+| Tuning, top 12 | 77.9 | 82.5 | 83.4 | 86.2 |
+
+- **Other content, top 12:** prose, reasoning and edits pooled 89.5 to 89.6 on Arctic and 94.0 to 94.1 on V6b.
+- **Cost:** 6 to 7% more returned text at 8 hits; median latency 54 ms before, 55 ms after, and 66 against 67 ms at 50,539 segments (V6b on CPU). The v8 upgrade of the 122 MB store took about 1 second, kept text and vectors identical and added 3 MB.
+- **Older guard sets:** v3 held-out and Pilot-3 did not move beyond one query, but under 1% of their segments are later command chunks, so they say little.
+- **Separate stores for commands and everything else (offline, V6b, top 12):** with fixed shares of 4, 6 or 8 of 12 places commands scored 77.0, 81.8 and 84.1 against 83.7 for one store, and other content fell to 94.1, 92.7 and 90.6 from 94.4. A perfect router would reach 87.8 and 95.2, but agents asked to label their own queries marked 45% of the other questions as command output.
+- **Not adopted (offline, V6b, top 12, change on commands):** script and output in separate segments (-7.2), 500-character chunks (-10.0), 1,500-character chunks (+2.5 with 14% more text), excerpts of 1,300 characters (-1.2), values of other runs (+0.5), the agent's note after the command (-2.7 to -0.4), other wordings (-0.6 to -0.1), more chunks for the first three hits (+0.7 on top of this change, about 4% more text).
+- **Model-written summaries (offline, not built):** one summary per command in the keyword index on top of this change reached 90.0 (written by Haiku) and 89.9 (Luna) on V6b, 85.8 and 86.8 on Arctic, with other content 0.4 to 0.8 lower. It needs a model call per stored command. Stored questions looked better with Haiku than with Luna (91.4 against 89.3 on V6b) because Haiku also wrote the test questions.
+- **Limits:** one developer, two projects, search accuracy only; answers were not measured again.
+
 ## Subagent pointer to memory_search (2026-12-22)
 
 The OpenCode adapter gives a subagent a digest of the parent session. The change adds one sentence to that frame: when the task depends on an earlier result that is in neither the summary nor the workspace, call `memory_search` before guessing.
