@@ -61,20 +61,29 @@ impl QuerySignals {
         }
     }
 
-    pub fn relevance(&self, segment: &Segment, signals: &CandidateSignals) -> f32 {
+    pub fn relevance(
+        &self,
+        segment: &Segment,
+        opening: Option<&str>,
+        signals: &CandidateSignals,
+    ) -> f32 {
+        let searchable_text = opening.map_or_else(
+            || segment.text.clone(),
+            |opening| format!("{}\n{opening}", segment.text),
+        );
         let similarity = (signals.plain_similarity - self.dense_mean) / self.dense_spread;
         let lexical_share = match signals.lexical_strength {
             Some(strength) if self.strongest_lexical > 0.0 => strength / self.strongest_lexical,
             _ => 0.0,
         };
-        let length = (segment.text.chars().count() as f32 + 1.0).ln();
+        let length = (searchable_text.chars().count() as f32 + 1.0).ln();
         let later_chunk = if segment.chunk_index > 0 { 1.0 } else { 0.0 };
         PLAIN_SIMILARITY_WEIGHT * similarity
             + DENSE_RANK_WEIGHT * rank_share(signals.dense_rank)
             + LEXICAL_STRENGTH_WEIGHT * lexical_share
             + LEXICAL_RANK_WEIGHT * rank_share(signals.lexical_rank)
-            + TERM_COVERAGE_WEIGHT * self.term_coverage(&segment.text)
-            + IDENTIFIER_WEIGHT * self.identifier_share(segment)
+            + TERM_COVERAGE_WEIGHT * self.term_coverage(&searchable_text)
+            + IDENTIFIER_WEIGHT * self.identifier_share(segment, &searchable_text)
             + LENGTH_WEIGHT * length
             + LATER_CHUNK_WEIGHT * later_chunk
     }
@@ -95,14 +104,14 @@ impl QuerySignals {
         found / total
     }
 
-    fn identifier_share(&self, segment: &Segment) -> f32 {
+    fn identifier_share(&self, segment: &Segment, searchable_text: &str) -> f32 {
         if self.identifiers.is_empty() {
             return 0.0;
         }
         let matched = self
             .identifiers
             .iter()
-            .filter(|identifier| segment_mentions(segment, identifier))
+            .filter(|identifier| segment_mentions(segment, searchable_text, identifier))
             .count();
         matched as f32 / self.identifiers.len() as f32
     }
@@ -134,8 +143,8 @@ fn query_identifiers(query: &str) -> impl Iterator<Item = &str> {
         .filter(|token| is_identifier(token))
 }
 
-fn segment_mentions(segment: &Segment, identifier: &str) -> bool {
-    contains_identifier(&segment.text, identifier)
+fn segment_mentions(segment: &Segment, text: &str, identifier: &str) -> bool {
+    contains_identifier(text, identifier)
         || segment
             .path
             .as_deref()
@@ -204,7 +213,7 @@ mod tests {
     fn missing_signals_leave_only_the_length_part() {
         let query = QuerySignals::new("plain words", &[], &[], Vec::new());
         assert_close(
-            query.relevance(&segment("some text"), &CandidateSignals::default()),
+            query.relevance(&segment("some text"), None, &CandidateSignals::default()),
             length_part("some text"),
         );
     }
@@ -219,7 +228,7 @@ mod tests {
             lexical_rank: Some(10),
         };
         assert_close(
-            query.relevance(&segment("text"), &signals),
+            query.relevance(&segment("text"), None, &signals),
             length_part("text")
                 + DENSE_RANK_WEIGHT / 10.0
                 + LEXICAL_STRENGTH_WEIGHT / 2.0
@@ -235,7 +244,7 @@ mod tests {
             ..CandidateSignals::default()
         };
         assert_close(
-            query.relevance(&segment("text"), &signals),
+            query.relevance(&segment("text"), None, &signals),
             length_part("text") + PLAIN_SIMILARITY_WEIGHT * 2.0,
         );
     }
@@ -252,7 +261,7 @@ mod tests {
             ..CandidateSignals::default()
         };
         assert_close(
-            query.relevance(&segment("text"), &signals),
+            query.relevance(&segment("text"), None, &signals),
             length_part("text"),
         );
     }
@@ -262,7 +271,7 @@ mod tests {
         let weights = vec![("rare".to_owned(), 3.0), ("common".to_owned(), 1.0)];
         let query = QuerySignals::new("rare common", &[], &[], weights);
         let score = |text: &str| {
-            query.relevance(&segment(text), &CandidateSignals::default()) - length_part(text)
+            query.relevance(&segment(text), None, &CandidateSignals::default()) - length_part(text)
         };
         assert_close(score("a RARE_value"), TERM_COVERAGE_WEIGHT * 0.75);
         assert_close(score("common rare"), TERM_COVERAGE_WEIGHT);
@@ -270,10 +279,26 @@ mod tests {
     }
 
     #[test]
+    fn opening_contributes_to_searchable_term_coverage() {
+        let query = QuerySignals::new(
+            "openingword",
+            &[],
+            &[],
+            vec![("openingword".to_owned(), 1.0)],
+        );
+        let segment = segment("unrelated body");
+        let without_opening = query.relevance(&segment, None, &CandidateSignals::default());
+        let with_opening =
+            query.relevance(&segment, Some("openingword"), &CandidateSignals::default());
+        assert!(with_opening > without_opening);
+    }
+
+    #[test]
     fn identifiers_count_in_text_or_path_in_proportion() {
         let query = QuerySignals::new("alpha_repo and store.rs", &[], &[], Vec::new());
         let score = |segment: &Segment| {
-            query.relevance(segment, &CandidateSignals::default()) - length_part(&segment.text)
+            query.relevance(segment, None, &CandidateSignals::default())
+                - length_part(&segment.text)
         };
         assert_close(score(&segment("alpha_repo notes")), IDENTIFIER_WEIGHT / 2.0);
         let mut edited = segment("alpha_repo edited");
@@ -288,7 +313,7 @@ mod tests {
         let mut later = segment("text");
         later.chunk_index = 3;
         assert_close(
-            query.relevance(&later, &CandidateSignals::default()),
+            query.relevance(&later, None, &CandidateSignals::default()),
             length_part("text") + LATER_CHUNK_WEIGHT,
         );
     }

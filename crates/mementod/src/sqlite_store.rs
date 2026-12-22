@@ -576,6 +576,7 @@ pub(crate) fn vector_blob_bytes(dimensions: usize) -> usize {
 
 pub(super) struct StoredSegment {
     pub(super) segment: Segment,
+    pub(super) opening: Option<String>,
     pub(super) vector: Vec<f32>,
     pub(super) vector_norm: f32,
     pub(super) source_role: Option<String>,
@@ -608,19 +609,21 @@ pub(super) fn write_segment(
     question: Option<QuestionEmbedding<'_>>,
     role: Option<&str>,
     model_id: &str,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let vector = vector_bytes(vector);
     let embed_context = question.map(|question| question.question);
     let plain_vector = question.map(|question| vector_bytes(question.plain_vector));
     let paths = serde_json::to_string(&segment.paths)?;
     let provenance = role.map(|_| segment.tool.as_deref().unwrap_or_default());
-    connection.execute(
-        "INSERT INTO segments(id,harness,project,session,kind,text,source_id,chunk_index,ts,ts_seconds,ts_nanos,tool,path,paths,source_role,provenance,vector,vector_model,recalled,key,embed_context,plain_vector)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)
-        ON CONFLICT(id) DO UPDATE SET harness=excluded.harness,project=excluded.project,session=excluded.session,kind=excluded.kind,text=excluded.text,source_id=excluded.source_id,chunk_index=excluded.chunk_index,ts=excluded.ts,ts_seconds=excluded.ts_seconds,ts_nanos=excluded.ts_nanos,tool=excluded.tool,path=excluded.path,paths=excluded.paths,source_role=excluded.source_role,provenance=excluded.provenance,vector=excluded.vector,vector_model=excluded.vector_model,recalled=MAX(segments.recalled,excluded.recalled),key=excluded.key,embed_context=excluded.embed_context,plain_vector=excluded.plain_vector",
-        params![segment.id.to_string(), segment.harness, segment.project, segment.session, kind_name(&segment.kind)?, segment.text, segment.source_id, segment.chunk_index, segment.ts.to_rfc3339(), segment.ts.timestamp(), segment.ts.timestamp_subsec_nanos(), segment.tool, segment.path, paths, role, provenance, vector, model_id, segment.recalled, segment.key, embed_context, plain_vector],
+    let opening: Option<String> = connection.query_row(
+        "INSERT INTO segments(id,harness,project,session,kind,text,source_id,chunk_index,ts,ts_seconds,ts_nanos,tool,path,paths,source_role,provenance,vector,vector_model,recalled,key,embed_context,plain_vector,opening)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,CASE WHEN ?5='command' AND ?8>0 THEN (SELECT substr(first.text,1,?23) FROM segments AS first WHERE first.harness=?2 AND first.session=?4 AND first.source_id=?7 AND first.chunk_index=0) END)
+        ON CONFLICT(id) DO UPDATE SET harness=excluded.harness,project=excluded.project,session=excluded.session,kind=excluded.kind,text=excluded.text,source_id=excluded.source_id,chunk_index=excluded.chunk_index,ts=excluded.ts,ts_seconds=excluded.ts_seconds,ts_nanos=excluded.ts_nanos,tool=excluded.tool,path=excluded.path,paths=excluded.paths,source_role=excluded.source_role,provenance=excluded.provenance,vector=excluded.vector,vector_model=excluded.vector_model,recalled=MAX(segments.recalled,excluded.recalled),key=excluded.key,embed_context=excluded.embed_context,plain_vector=excluded.plain_vector,opening=excluded.opening
+        RETURNING opening",
+        params![segment.id.to_string(), segment.harness, segment.project, segment.session, kind_name(&segment.kind)?, segment.text, segment.source_id, segment.chunk_index, segment.ts.to_rfc3339(), segment.ts.timestamp(), segment.ts.timestamp_subsec_nanos(), segment.tool, segment.path, paths, role, provenance, vector, model_id, segment.recalled, segment.key, embed_context, plain_vector, schema::COMMAND_OPENING_CHARS],
+        |row| row.get(0),
     ).context("upserting SQLite segment")?;
-    Ok(())
+    Ok(opening)
 }
 
 pub(super) fn load_segments(
@@ -637,7 +640,7 @@ pub(super) fn load_segments_where(
     values: Vec<Value>,
 ) -> Result<Vec<StoredSegment>> {
     let sql = format!(
-        "SELECT id,harness,project,session,kind,text,source_id,chunk_index,ts,tool,path,paths,source_role,provenance,vector,vector_model,recalled,key,plain_vector FROM segments WHERE {condition} ORDER BY id"
+        "SELECT id,harness,project,session,kind,text,source_id,chunk_index,ts,tool,path,paths,source_role,provenance,vector,vector_model,recalled,key,plain_vector,opening FROM segments WHERE {condition} ORDER BY id"
     );
     let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map(params_from_iter(values), |row| {
@@ -661,6 +664,7 @@ pub(super) fn load_segments_where(
             row.get::<_, bool>(16)?,
             row.get::<_, Option<String>>(17)?,
             row.get::<_, Option<Vec<u8>>>(18)?,
+            row.get::<_, Option<String>>(19)?,
         ))
     })?;
     rows.map(|row| {
@@ -684,6 +688,7 @@ pub(super) fn load_segments_where(
             recalled,
             key,
             plain_vector,
+            opening,
         ) = row?;
         ensure!(
             vector.len().is_multiple_of(std::mem::size_of::<f32>()),
@@ -718,6 +723,7 @@ pub(super) fn load_segments_where(
             None
         };
         Ok(StoredSegment {
+            opening,
             segment: Segment {
                 id: Uuid::parse_str(&id)?,
                 harness,

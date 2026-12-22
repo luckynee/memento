@@ -253,7 +253,10 @@ impl SqliteConnection {
             .map(|(candidate, mut signals)| {
                 signals.plain_similarity =
                     plain_similarity(candidate, vector, query_norm, model_id);
-                (candidate, query.relevance(&candidate.segment, &signals))
+                (
+                    candidate,
+                    query.relevance(&candidate.segment, candidate.opening.as_deref(), &signals),
+                )
             })
             .collect::<Vec<_>>();
         scored.sort_by(|left, right| {
