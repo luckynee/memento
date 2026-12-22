@@ -930,3 +930,13 @@ Fresh set, top 8, with the paired 95% interval of the change:
 - **Judged:** Haiku read the results of every miss. Counting facts stated in other words gives 74.4 (Arctic) and 79.3 (V6b); also forgiving questions that fit several runs of the same command gives 87.1 and 90.3. Only misses were judged and the judge was slightly lenient, so these are upper estimates.
 - **Not adopted:** storing read-only commands without output (-1.3 on V6b, 27% less command text); the agent's preceding note as embedding context (+6.7 on V6b, -1.2 on Arctic); the note and command as extra FTS text (no gain); rank fusion constants 10 and 30, and recency 0 (all worse).
 - **Limits:** the fact is in the top 50 for 84.7% (Arctic) and 88.8% (V6b) of command questions, so ranking alone cannot reach 90%. One developer, two projects, and developer messages written with the excerpt in view. V6b is private and not released. This measures search, not final answers.
+
+## Subagent pointer to memory_search (2026-12-22)
+
+The OpenCode adapter gives a subagent a digest of the parent session. The change adds one sentence to that frame: when the task depends on an earlier result that is in neither the summary nor the workspace, call `memory_search` before guessing.
+
+- **Setup:** OpenCode with the adapter before and after the change, throwaway daemons on a copy of the 23,832-segment store (V6b), an empty Git folder as project, access outside it denied. A parent was told to hand one question to a `general` subagent word for word. 20 questions on stored facts, Haiku 5.5 and GPT-6 Luna (both medium), so 40 runs per arm.
+- **Searched:** 24 of 40 subagents before, 37 of 40 after. Tool calls per subagent fell from 5.4 to 4.2.
+- **Correct answers:** 50% before, 75% after (+25, paired 95% interval +10 to +42). The other model judged each answer against the stored fact without knowing the arm.
+- **Self-contained tasks:** 8 small tasks, 16 runs per arm: no subagent searched in either arm.
+- **Limits:** small samples, questions that name past work openly, and a fresh parent whose digest held only the question. In real sessions 0 of 57 subagents had searched, mostly because their prompts already held what they needed, so the everyday gain will be smaller.
