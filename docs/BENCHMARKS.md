@@ -892,16 +892,16 @@ A, Arctic: the pool was re-run on the Arctic copy; candidates already judged for
 
 V6b is a private research model and is not distributed, so these rows describe what a fine-tuned embedder can add, not a shipped option.
 
-**By store size.** Top 8, Arctic (V6b in brackets), v0.8.0 search, only the labelled source counts. The repository set has 203 questions in one project; the invented set has 300 facts searched at global scope. Smaller stores are samples that keep every target.
+**By store size.** Top 8, Arctic (V6b in brackets), v0.8.0 search, only the labelled source counts. The repository set has 203 questions over generated agent sessions on public repositories, made much like V6b's training sessions, so it favours V6b; the invented set has 300 facts searched at global scope. Smaller stores are samples that keep every target.
 
 | Query | n | 1,000 | 5,000 | 10,000 | 25,000 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Real public repositories, full question | 203 | 93.1 (99.0) | 74.9 (90.1) | 68.5 (84.7) | 58.6 (80.3) |
-| Real public repositories, keywords | 203 | 90.6 (94.1) | 69.5 (79.8) | 64.0 (75.4) | 52.7 (67.0) |
+| Public repositories, full question | 203 | 93.1 (99.0) | 74.9 (90.1) | 68.5 (84.7) | 58.6 (80.3) |
+| Public repositories, keywords | 203 | 90.6 (94.1) | 69.5 (79.8) | 64.0 (75.4) | 52.7 (67.0) |
 | Invented projects, exact identifier | 300 | 98.3 (98.7) | 94.0 (95.3) | 92.0 (91.3) | 87.7 (88.7) |
 | Invented projects, keywords | 300 | 100.0 (100.0) | 99.0 (100.0) | 99.0 (99.7) | 97.3 (98.0) |
 | Invented projects, Haiku query with primer | 568 | 86.3 (85.6) | 73.4 (75.7) | 65.7 (68.0) | 58.8 (58.8) |
 | Invented projects, Luna query with primer | 568 | 67.8 (70.1) | 58.6 (59.2) | 52.1 (52.6) | 44.5 (43.7) |
 | Invented projects, vague user words | 600 | 41.3 (42.2) | 32.0 (30.3) | 28.2 (25.7) | 22.0 (21.7) |
 
-V6b leads on real repositories, more so in larger stores, and is level with Arctic on invented projects. Questions that share few words with the stored text mostly fail with both.
+V6b leads on the repository set, more so in larger stores, and is level with Arctic on invented projects. Questions that share few words with the stored text mostly fail with both.
