@@ -2,7 +2,9 @@ use chrono::{DateTime, Utc};
 use memento_core::{
     lineage::SessionKey,
     protocol::{Recall, RecallRequest, RecallResponse, Scope, SearchRequest},
-    recall::{MAX_RECALL_LIMIT, MIN_RECALL_CONFIDENCE, format_recall, recall_confidence},
+    recall::{
+        MAX_RECALL_LIMIT, MIN_RECALL_CONFIDENCE, MIN_RECALL_TERMS, format_recall, recall_confidence,
+    },
     rerank::relevance::query_terms,
 };
 
@@ -28,7 +30,7 @@ pub(crate) async fn recall_with_state(
         .take(MAX_QUERY_CHARS)
         .collect::<String>();
     let terms = query_terms(&query);
-    if terms.is_empty() {
+    if terms.len() < MIN_RECALL_TERMS {
         return Ok(RecallResponse {
             recall: None,
             confidence: 0.0,

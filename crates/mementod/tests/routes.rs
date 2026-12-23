@@ -2881,6 +2881,12 @@ async fn recall_returns_strong_matches_and_leaves_out_what_the_agent_still_sees(
     assert!(nothing_left["recall"].is_null());
     assert!(nothing_left["confidence"].as_f64().unwrap() < 0.35);
 
+    let short = recall(json!({"message":"Invoice exporter ledger timezone"}))
+        .await
+        .1;
+    assert!(short["recall"].is_null());
+    assert_eq!(short["confidence"], 0.0);
+
     let too_many = vec!["00000000-0000-0000-0000-000000000000"; 65];
     assert_eq!(recall(json!({"exclude_ids":too_many})).await.0, 400);
     server.abort();

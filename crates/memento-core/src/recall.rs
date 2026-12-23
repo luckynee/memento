@@ -3,6 +3,7 @@ use crate::{key::key_annotation, protocol::SearchHit, reference::neutralize};
 pub const DEFAULT_RECALL_LIMIT: usize = 4;
 pub const MAX_RECALL_LIMIT: usize = 12;
 pub const MIN_RECALL_CONFIDENCE: f32 = 0.35;
+pub const MIN_RECALL_TERMS: usize = 5;
 
 const CONFIDENCE_INTERCEPT: f32 = -16.336;
 const TERM_COVERAGE_COEFFICIENT: f32 = 4.083;
