@@ -57,67 +57,6 @@
     }
 
     #[tokio::test]
-    async fn pending_commands_are_leased_until_stored_or_expired() {
-        let state = test_state().await;
-        state.store().ensure_schema().await.unwrap();
-        let segments = ["first", "second"].map(|source| memento_core::segment::Segment {
-            id: uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, source.as_bytes()),
-            harness: "h".into(),
-            project: "p".into(),
-            session: "s".into(),
-            kind: memento_core::protocol::Kind::Command,
-            text: format!("echo {source}"),
-            source_id: source.into(),
-            chunk_index: 0,
-            ts: "2026-01-01T00:00:00Z".parse().unwrap(),
-            tool: None,
-            recalled: false,
-            key: None,
-            path: None,
-            paths: vec![],
-        });
-        state.store().upsert_segments(&segments).await.unwrap();
-        let now: DateTime<Utc> = "2026-01-02T00:00:00Z".parse().unwrap();
-        let lease = async |limit, now| {
-            let request = memento_core::protocol::PendingCommandsRequest {
-                harness: "h".into(),
-                project: "p".into(),
-                since: None,
-                limit: Some(limit),
-            };
-            let Ok(response) = commands::lease_pending(&state, request, now).await else {
-                panic!("pending request failed");
-            };
-            let sources = response
-                .commands
-                .into_iter()
-                .map(|command| command.source_id)
-                .collect::<Vec<_>>();
-            (sources, response.remaining)
-        };
-        assert_eq!(lease(1, now).await, (vec!["first".to_owned()], 1));
-        assert_eq!(lease(5, now).await, (vec!["second".to_owned()], 0));
-        assert_eq!(lease(5, now + Duration::minutes(4)).await, (vec![], 0));
-
-        let stored = commands::store_summaries(
-            State(state.clone()),
-            Ok(Json(memento_core::protocol::StoreCommandSummariesRequest {
-                harness: "h".into(),
-                project: "p".into(),
-                summaries: vec![memento_core::protocol::CommandSummaryItem {
-                    session: "s".into(),
-                    source_id: "first".into(),
-                    summary: "Printed first".into(),
-                }],
-            })),
-        )
-        .await;
-        assert!(stored.is_ok_and(|Json(response)| response.stored == 1));
-        let expired = now + Duration::minutes(5);
-        assert_eq!(lease(5, expired).await, (vec!["second".to_owned()], 0));
-    }
-
-    #[tokio::test]
     async fn stale_sweep_stops_after_cancellation() {
         let state = test_state().await;
         let (sender, receiver) = oneshot::channel();

@@ -126,12 +126,11 @@ impl SqliteStore {
                 let transaction = connection.transaction()?;
                 let mut patched = Vec::with_capacity(batch.len());
                 for (segment, SegmentVectors { vector, .. }) in batch.iter().zip(vectors) {
-                    let (opening, summary) =
+                    let opening =
                         write_segment(&transaction, segment, &vector, None, None, &model_id)?;
                     patched.push(StoredSegment {
                         segment: segment.clone(),
                         opening,
-                        summary,
                         vector_norm: vector_norm(&vector),
                         vector,
                         source_role: None,
@@ -282,7 +281,7 @@ impl SqliteStore {
                                     plain_vector,
                                 });
                             let has_question = question.is_some();
-                            let (opening, summary) = write_segment(
+                            let opening = write_segment(
                                 &transaction,
                                 segment,
                                 &vector,
@@ -298,7 +297,6 @@ impl SqliteStore {
                             let stored = StoredSegment {
                                 segment: segment.clone(),
                                 opening,
-                                summary,
                                 vector_norm: vector_norm(&vector),
                                 vector,
                                 source_role: Some(role_name(role).to_owned()),

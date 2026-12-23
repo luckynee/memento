@@ -3,16 +3,16 @@ use crate::store::kind_name;
 use memento_core::protocol::Kind;
 
 pub(super) const COMMAND_OPENING_CHARS: i64 = 500;
-const FTS_SCHEMA: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(text, opening, summary, content='segments', content_rowid='rowid', tokenize='porter unicode61');
+const FTS_SCHEMA: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(text, opening, content='segments', content_rowid='rowid', tokenize='porter unicode61');
 CREATE TRIGGER IF NOT EXISTS segments_insert AFTER INSERT ON segments BEGIN
-    INSERT INTO segments_fts(rowid, text, opening, summary) VALUES (new.rowid, new.text, new.opening, new.summary);
+    INSERT INTO segments_fts(rowid, text, opening) VALUES (new.rowid, new.text, new.opening);
 END;
 CREATE TRIGGER IF NOT EXISTS segments_delete AFTER DELETE ON segments BEGIN
-    INSERT INTO segments_fts(segments_fts, rowid, text, opening, summary) VALUES ('delete', old.rowid, old.text, old.opening, old.summary);
+    INSERT INTO segments_fts(segments_fts, rowid, text, opening) VALUES ('delete', old.rowid, old.text, old.opening);
 END;
-CREATE TRIGGER IF NOT EXISTS segments_update AFTER UPDATE OF text, opening, summary ON segments BEGIN
-    INSERT INTO segments_fts(segments_fts, rowid, text, opening, summary) VALUES ('delete', old.rowid, old.text, old.opening, old.summary);
-    INSERT INTO segments_fts(rowid, text, opening, summary) VALUES (new.rowid, new.text, new.opening, new.summary);
+CREATE TRIGGER IF NOT EXISTS segments_update AFTER UPDATE OF text, opening ON segments BEGIN
+    INSERT INTO segments_fts(segments_fts, rowid, text, opening) VALUES ('delete', old.rowid, old.text, old.opening);
+    INSERT INTO segments_fts(rowid, text, opening) VALUES (new.rowid, new.text, new.opening);
 END;";
 
 impl SqliteStore {
@@ -25,8 +25,8 @@ impl SqliteStore {
 
 fn ensure_schema(connection: &mut SqliteConnection, path: &std::path::Path) -> Result<()> {
     let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    ensure!(version <= 9, "unsupported SQLite schema version {version}");
-    if version == 9 {
+    ensure!(version <= 10, "unsupported SQLite schema version {version}");
+    if version == 10 {
         ensure_edit_indexes(connection)?;
         return Ok(());
     }
@@ -37,7 +37,7 @@ fn ensure_schema(connection: &mut SqliteConnection, path: &std::path::Path) -> R
     upgrade_v5(connection, path, version)?;
     upgrade_v6(connection, path, version)?;
     upgrade_v7(connection, path, version)?;
-    upgrade_v8(connection, path, version)?;
+    upgrade_v9(connection, path, version)?;
     create_schema(connection)
 }
 
@@ -83,47 +83,49 @@ fn upgrade_v7(
     transaction.commit().context("committing SQLite v8 upgrade")
 }
 
-fn upgrade_v8(
+fn upgrade_v9(
     connection: &mut SqliteConnection,
     path: &std::path::Path,
     version: u32,
 ) -> Result<()> {
-    if !(1..=8).contains(&version) {
+    if !(1..=9).contains(&version) {
         return Ok(());
     }
-    if version == 8 && path != std::path::Path::new(":memory:") {
-        write_backup(connection, path, ".v8-backup")?;
+    if version >= 8 && path != std::path::Path::new(":memory:") {
+        write_backup(connection, path, &format!(".v{version}-backup"))?;
     }
     let transaction = connection
         .transaction()
-        .context("starting SQLite v9 upgrade")?;
+        .context("starting SQLite v10 upgrade")?;
     transaction
         .execute_batch(
             "DROP TRIGGER IF EXISTS segments_insert;
-         DROP TRIGGER IF EXISTS segments_delete;
-         DROP TRIGGER IF EXISTS segments_update;
-         DROP TABLE IF EXISTS segments_fts;",
+        DROP TRIGGER IF EXISTS segments_delete;
+        DROP TRIGGER IF EXISTS segments_update;
+        DROP TABLE IF EXISTS segments_fts;",
         )
-        .context("preparing SQLite v9 upgrade")?;
+        .context("preparing SQLite v10 upgrade")?;
     let has_summary: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('segments') WHERE name='summary')",
         [],
         |row| row.get(0),
     )?;
-    if !has_summary {
+    if has_summary {
         transaction
-            .execute_batch("ALTER TABLE segments ADD COLUMN summary TEXT;")
-            .context("adding command summary column")?;
+            .execute_batch("ALTER TABLE segments DROP COLUMN summary;")
+            .context("removing command summaries")?;
     }
     transaction
         .execute_batch(FTS_SCHEMA)
-        .context("creating SQLite v9 FTS schema")?;
+        .context("creating SQLite v10 FTS schema")?;
     transaction
         .execute_batch(
-            "INSERT INTO segments_fts(segments_fts) VALUES('rebuild'); PRAGMA user_version = 9;",
+            "INSERT INTO segments_fts(segments_fts) VALUES('rebuild'); PRAGMA user_version = 10;",
         )
-        .context("rebuilding SQLite v9 FTS index")?;
-    transaction.commit().context("committing SQLite v9 upgrade")
+        .context("rebuilding SQLite v10 FTS index")?;
+    transaction
+        .commit()
+        .context("committing SQLite v10 upgrade")
 }
 
 fn upgrade_v1(
@@ -334,7 +336,7 @@ fn create_schema(connection: &Connection) -> Result<()> {
             ts TEXT NOT NULL, ts_seconds INTEGER NOT NULL, ts_nanos INTEGER NOT NULL,
             tool TEXT, path TEXT, paths TEXT NOT NULL, source_role TEXT, provenance TEXT, vector BLOB NOT NULL,
             vector_model TEXT NOT NULL, recalled INTEGER NOT NULL DEFAULT 0, key TEXT,
-            embed_context TEXT, plain_vector BLOB, edit_superseded INTEGER NOT NULL DEFAULT 0, opening TEXT, summary TEXT
+            embed_context TEXT, plain_vector BLOB, edit_superseded INTEGER NOT NULL DEFAULT 0, opening TEXT
         );
         CREATE INDEX IF NOT EXISTS segments_project ON segments(project);
         CREATE INDEX IF NOT EXISTS segments_session ON segments(harness, session);
@@ -352,7 +354,7 @@ fn create_schema(connection: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS continuations (id TEXT PRIMARY KEY, project TEXT NOT NULL, payload TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS continuations_project ON continuations(project);
         {FTS_SCHEMA}
-        PRAGMA user_version = 9;
+        PRAGMA user_version = 10;
         COMMIT;"
     ))
     .context("creating SQLite schema")

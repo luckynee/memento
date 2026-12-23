@@ -982,6 +982,8 @@ Long commands are stored in chunks of 1,000 characters and only the first holds 
 
 ## Command summaries (2026-12-22)
 
+Removed after v0.8.1: memento must not depend on a third-party model. The numbers below are kept as a record.
+
 The optional `commandSummaries` setting stores one or two model-written sentences per command as a third keyword column. Off by default; measured with the finished daemon and the shipped prompt.
 
 - **Setup:** the store, questions and scoring of "Command openings in the keyword index", with that build as the baseline. GPT-6 Luna (medium) summarized all 2,610 commands (10,335 segments) through `/v1/commands/pending` and `/v1/commands/summaries`, called with `opencode run` instead of the plugin. The same summaries were used for both embedders. Queries by Haiku 5.5 and Luna.

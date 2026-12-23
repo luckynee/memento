@@ -81,206 +81,6 @@
         assert_eq!(opening.as_deref(), Some("openingneedle command"));
     }
 
-    fn command_chunk(session: &str, source: &str, chunk_index: u32, day: u32, text: &str) -> Segment {
-        Segment {
-            id: Uuid::new_v5(
-                &Uuid::NAMESPACE_OID,
-                format!("{session}:{source}:{chunk_index}").as_bytes(),
-            ),
-            harness: "h".into(),
-            project: "p".into(),
-            session: session.into(),
-            kind: Kind::Command,
-            text: text.into(),
-            source_id: source.into(),
-            chunk_index,
-            ts: format!("2026-01-{day:02}T00:00:00Z").parse().unwrap(),
-            tool: None,
-            recalled: false,
-            key: None,
-            path: None,
-            paths: vec![],
-        }
-    }
-
-    fn pending_filter(limit: usize) -> PendingCommandFilter {
-        PendingCommandFilter {
-            harness: "h".into(),
-            project: "p".into(),
-            since: None,
-            limit,
-            excluded: HashSet::new(),
-        }
-    }
-
-    fn summary_item(session: &str, source: &str, summary: &str) -> CommandSummaryItem {
-        CommandSummaryItem {
-            session: session.into(),
-            source_id: source.into(),
-            summary: summary.into(),
-        }
-    }
-
-    async fn pending_sources(store: &SqliteStore) -> Vec<String> {
-        store
-            .pending_commands(pending_filter(50))
-            .await
-            .unwrap()
-            .commands
-            .into_iter()
-            .map(|command| command.source_id)
-            .collect()
-    }
-
-    async fn command_store(segments: &[Segment]) -> SqliteStore {
-        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
-            .await
-            .unwrap();
-        store.ensure_schema().await.unwrap();
-        store.upsert_segments(segments).await.unwrap();
-        store
-    }
-
-    #[tokio::test]
-    async fn pending_commands_are_newest_first_with_since_limit_and_exclusions() {
-        let mut note = command_chunk("s", "note", 0, 9, "a note");
-        note.kind = Kind::AssistantNote;
-        let mut other_project = command_chunk("s2", "elsewhere", 0, 9, "make");
-        other_project.project = "q".into();
-        let mut other_harness = command_chunk("s3", "foreign", 0, 9, "make");
-        other_harness.harness = "other".into();
-        let store = command_store(&[
-            command_chunk("s", "old", 0, 1, "ls (exit: 0)"),
-            command_chunk("s", "middle", 0, 2, "cargo test alpha"),
-            command_chunk("s", "middle", 1, 2, "[command: cargo test]\nalpha beta"),
-            command_chunk("s", "new", 0, 3, "git status"),
-            command_chunk("s", "headless", 1, 4, "output without a command"),
-            note,
-            other_project,
-            other_harness,
-        ])
-        .await;
-        assert_eq!(pending_sources(&store).await, ["new", "middle", "old"]);
-
-        let first = store.pending_commands(pending_filter(2)).await.unwrap();
-        assert_eq!(first.remaining, 1);
-        assert_eq!(first.commands[0].text, "git status");
-        assert_eq!(first.commands[1].text, "cargo test alpha beta");
-
-        let recent = store
-            .pending_commands(PendingCommandFilter {
-                since: Some("2026-01-02T00:00:00Z".parse().unwrap()),
-                excluded: HashSet::from([("s".to_owned(), "new".to_owned())]),
-                ..pending_filter(50)
-            })
-            .await
-            .unwrap();
-        assert_eq!(recent.commands.len(), 1);
-        assert_eq!(recent.commands[0].source_id, "middle");
-        assert_eq!(recent.remaining, 0);
-    }
-
-    #[tokio::test]
-    async fn pending_command_text_keeps_both_ends_of_long_items() {
-        let text = format!("start{}end", "x".repeat(9_000));
-        let store = command_store(&[command_chunk("s", "long", 0, 1, &text)]).await;
-        let pending = store.pending_commands(pending_filter(1)).await.unwrap();
-        let shown = &pending.commands[0].text;
-        assert_eq!(shown.chars().count(), 4_505);
-        assert!(shown.starts_with("start") && shown.ends_with("end"));
-        assert!(shown.contains("x\n...\nx"));
-    }
-
-    #[tokio::test]
-    async fn command_summaries_make_every_chunk_of_the_command_searchable() {
-        let segments = [
-            command_chunk("s", "bench", 0, 1, "python bench.py"),
-            command_chunk("s", "bench", 1, 1, "[command: python bench.py]\n81.4 ms"),
-            command_chunk("s", "plain", 0, 2, "ls"),
-        ];
-        let mut foreign = command_chunk("s", "foreign", 0, 3, "python bench.py");
-        foreign.project = "q".into();
-        let store = command_store(&segments).await;
-        store.upsert_segments(&[foreign]).await.unwrap();
-        store
-            .run(SqliteConnection::ensure_dense_cache)
-            .await
-            .unwrap();
-        let long_summary = format!("  Measured\n marmoset   latency {}", "y".repeat(500));
-        let stored = store
-            .store_command_summaries(
-                "h".into(),
-                "p".into(),
-                vec![
-                    summary_item("s", "bench", &long_summary),
-                    summary_item("s", "plain", ""),
-                    summary_item("s", "foreign", "marmoset"),
-                    summary_item("s", "missing", "marmoset"),
-                ],
-            )
-            .await
-            .unwrap();
-        assert_eq!(stored, 2);
-        assert_dense_cache_matches_reload(&store).await;
-        assert!(pending_sources(&store).await.is_empty());
-
-        let (matches, summary) = store
-            .run(|connection| {
-                Ok((
-                    connection.query_lexical_ids(&fts_query("marmoset"), &ScopeFilter::default())?,
-                    connection.query_row(
-                        "SELECT summary FROM segments WHERE source_id='bench' AND chunk_index=1",
-                        [],
-                        |row| row.get::<_, String>(0),
-                    )?,
-                ))
-            })
-            .await
-            .unwrap();
-        let mut found = matches.iter().map(|(id, _)| *id).collect::<Vec<_>>();
-        found.sort();
-        let mut expected = vec![segments[0].id, segments[1].id];
-        expected.sort();
-        assert_eq!(found, expected);
-        assert!(summary.starts_with("Measured marmoset latency y"));
-        assert_eq!(summary.chars().count(), 400);
-    }
-
-    #[tokio::test]
-    async fn command_summaries_survive_unchanged_writes_and_clear_on_new_text() {
-        let original = command_chunk("s", "build", 0, 1, "make build");
-        let store = command_store(std::slice::from_ref(&original)).await;
-        store
-            .store_command_summaries(
-                "h".into(),
-                "p".into(),
-                vec![summary_item("s", "build", "marmoset build")],
-            )
-            .await
-            .unwrap();
-        store
-            .run(SqliteConnection::ensure_dense_cache)
-            .await
-            .unwrap();
-        store.upsert_segments(&[original]).await.unwrap();
-        assert_dense_cache_matches_reload(&store).await;
-        assert!(pending_sources(&store).await.is_empty());
-
-        store
-            .upsert_segments(&[command_chunk("s", "build", 0, 1, "make build failed")])
-            .await
-            .unwrap();
-        assert_dense_cache_matches_reload(&store).await;
-        assert_eq!(pending_sources(&store).await, ["build"]);
-        let matches = store
-            .run(|connection| {
-                connection.query_lexical_ids(&fts_query("marmoset"), &ScopeFilter::default())
-            })
-            .await
-            .unwrap();
-        assert!(matches.is_empty());
-    }
-
     #[tokio::test]
     async fn fts_sanitizes_operators_and_empty_queries() {
         let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
@@ -464,7 +264,6 @@
                     assert_eq!(cached.vector_model, loaded.vector_model);
                     assert_eq!(cached.plain_vector, loaded.plain_vector);
                     assert_eq!(cached.opening, loaded.opening);
-                    assert_eq!(cached.summary, loaded.summary);
                 }
                 Ok(())
             })
@@ -1003,7 +802,6 @@
                 connection.upsert_dense_cache(StoredSegment {
                     segment: cached_segment,
                     opening: None,
-                    summary: None,
                     vector: vec![0.0; 384],
                     vector_norm: 0.0,
                     source_role: None,
@@ -1092,7 +890,7 @@
                 connection.execute("DELETE FROM segments WHERE id=?1", [original.id.to_string()])?;
                 connection.remove_dense_cache(original.id);
                 let vector = vec![1.0; 384];
-                let (opening, summary) = write_segment(
+                let opening = write_segment(
                     connection,
                     &inserted,
                     &vector,
@@ -1103,7 +901,6 @@
                 connection.upsert_dense_cache(StoredSegment {
                     segment: inserted,
                     opening,
-                    summary,
                     vector_norm: vector_norm(&vector),
                     vector,
                     source_role: None,

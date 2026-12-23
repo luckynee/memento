@@ -76,9 +76,6 @@ export type ProjectPrimer = SessionIdentity & {
     text: string;
     segments: number;
 };
-export type PendingCommand = { session: string; source_id: string; text: string };
-export type CommandSummary = { session: string; source_id: string; summary: string };
-export type PendingCommandsResponse = { commands: PendingCommand[]; remaining: number };
 export const PROJECT_PRIMER_REQUIRED_KEYS = ["harness", "project", "session", "last_active_at", "text", "segments"] as const;
 export type LineageResponse = {
     lineage: { harness: string; session: string }[];
@@ -431,13 +428,5 @@ export class MementoClient {
             query.set("profile", payload.profile);
         }
         return this.request(`/v1/digest?${query}`, "GET", undefined, signal);
-    }
-
-    pendingCommands(payload: { harness: string; project: string; since?: string; limit?: number }, signal?: AbortSignal): Promise<PendingCommandsResponse> {
-        return this.request("/v1/commands/pending", "POST", payload, signal);
-    }
-
-    storeCommandSummaries(payload: { harness: string; project: string; summaries: CommandSummary[] }, signal?: AbortSignal): Promise<{ stored: number }> {
-        return this.request("/v1/commands/summaries", "POST", payload, signal);
     }
 }

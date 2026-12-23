@@ -1,6 +1,4 @@
 export type SubagentMemoryMode = "off" | "digest" | "filtered";
-export type CommandSummaryModel = { providerID: string; id: string; variant?: string };
-export type CommandSummariesOption = { model: CommandSummaryModel; backfill: boolean };
 
 export const DEFAULT_COMPACTION_TAIL_CHAR_BUDGET = 24000;
 export const MIN_COMPACTION_TAIL_CHAR_BUDGET = 512;
@@ -8,16 +6,6 @@ export const DEFAULT_HOOK_FLUSH_TIMEOUT_MS = 10000;
 
 function isSubagentMemoryMode(value: unknown): value is SubagentMemoryMode {
     return value === "off" || value === "digest" || value === "filtered";
-}
-
-function commandSummariesOption(value: unknown): CommandSummariesOption | undefined {
-    const input = value && typeof value === "object" ? value as Record<string, unknown> : {};
-    const parts = typeof input.model === "string" ? /^([^/#\s]+)\/([^#\s]*[^/#\s])(?:#([^#\s]+))?$/.exec(input.model.trim()) : null;
-    if (!parts) {
-        return undefined;
-    }
-    const [, providerID, id, variant] = parts;
-    return { model: { providerID, id, ...(variant ? { variant } : {}) }, backfill: input.backfill === true };
 }
 
 export function resolveOptions(raw: Record<string, unknown>) {
@@ -73,7 +61,6 @@ export function resolveOptions(raw: Record<string, unknown>) {
         compaction: raw.compaction === "memento" ? "memento" as const : "native" as const,
         resume,
         projectPrimer,
-        commandSummaries: commandSummariesOption(raw.commandSummaries),
         memoryHint: raw.memoryHint === true,
         recordHint: raw.recordHint !== false,
         subagentMemory: isSubagentMemoryMode(raw.subagentMemory) ? raw.subagentMemory : "digest" as const,
