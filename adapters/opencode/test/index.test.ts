@@ -139,8 +139,13 @@ test("context claims inject once, preserve existing continuation, and coexist wi
     console.warn = (...args: unknown[]) => { warnings.push(args); };
     const hooks = new Map<string, (event: any) => Promise<void>>();
     const originalFetch = globalThis.fetch;
+    const recallRequests: unknown[] = [];
     globalThis.fetch = (async (url, init) => {
         const path = new URL(String(url)).pathname;
+        if (path === "/v1/recall") {
+            recallRequests.push(JSON.parse(String(init?.body)));
+            return Response.json({ recall: { text: "<memento-recall>fact</memento-recall>", ids: ["memory"] }, confidence: 1 });
+        }
         if (path === "/v1/continuations/claim") {
             const { session } = JSON.parse(String(init?.body));
             return Response.json(session === "unclaimed"
@@ -154,7 +159,7 @@ test("context claims inject once, preserve existing continuation, and coexist wi
     }) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
-        options: { jev: false, jevUrl: "ignored", commandSummaries: true, reconcile: false, tailUserTurns: 1, recordHint: false },
+        options: { jev: false, jevUrl: "ignored", commandSummaries: true, reconcile: false, tailUserTurns: 1, recordHint: false, autoRecall: true },
         location: { project: { id: "p" } },
         storage: {
             async get(key: string) { return values.get(key); },
@@ -163,6 +168,9 @@ test("context claims inject once, preserve existing continuation, and coexist wi
         session: {
             async get() { return { projectID: "p", time: { created: 0 } }; },
             async context({ sessionID }: { sessionID: string }) {
+                if (sessionID === "recall") {
+                    return [{ id: "recall-user", type: "user", text: "remember this", time: { created: 1 } }];
+                }
                 return sessionID === "switched"
                     ? [{ type: "assistant", model: { providerID: "p", id: "old" } }]
                     : [];
@@ -192,6 +200,7 @@ test("context claims inject once, preserve existing continuation, and coexist wi
         const user = { id: "u", role: "user", content: [{ type: "text", text: "hello" }] };
         const first = { sessionID: "first", model: { providerID: "p", id: "new" }, system: [] as { type: string; text: string }[], messages: [user] };
         await hooks.get("context")!(first);
+        expect(recallRequests).toEqual([]);
         expect(values.get("memento/resume/first")).toEqual({ lastRequestAt: expect.any(Number) });
         expect(instructions.get("first")).toBe(continuation);
         expect(first.messages[0]).not.toBe(user);
@@ -229,6 +238,14 @@ test("context claims inject once, preserve existing continuation, and coexist wi
         expect(switched.messages[0].content[0].text).toBe(continuation);
         expect(switched.messages[0].content[1].text).toContain("<memento-digest>");
         expect(switched.messages[0].content[1].text).toContain("switch digest");
+        const recalled = {
+            ...first,
+            sessionID: "recall",
+            messages: [{ ...user, id: "recall-user" }],
+        };
+        await hooks.get("context")!(recalled);
+        expect(recallRequests).toHaveLength(1);
+        expect(recalled.messages[0].content.map((part) => part.text)).toContain("<memento-recall>fact</memento-recall>");
     } finally {
         await cleanup?.();
         globalThis.fetch = originalFetch;

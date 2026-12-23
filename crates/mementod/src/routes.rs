@@ -220,6 +220,7 @@ pub fn router_with_state(state: RouterState) -> Router {
             post(ingest::ingest).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
         )
         .route("/v1/search", post(search::search))
+        .route("/v1/recall", post(recall::recall))
         .route("/v1/digest", get(digest::digest))
         .route("/v1/project-primer", get(project_primer::project_primer))
         .route("/v1/forget", post(admin::forget))
@@ -431,6 +432,7 @@ mod admin;
 mod digest;
 mod ingest;
 mod project_primer;
+mod recall;
 mod search;
 mod sessions;
 

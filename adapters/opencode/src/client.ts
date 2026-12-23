@@ -153,6 +153,15 @@ export type SearchRequest = SessionIdentity & {
     explain?: boolean;
 };
 export type SearchResponse = { hits: SearchHit[] };
+export type RecallRequest = SessionIdentity & {
+    message: string;
+    visible_since?: string;
+    exclude_ids?: string[];
+};
+export type RecallResponse = { recall: { text: string; ids: string[] } | null; confidence: number };
+export const RECALL_REQUEST_REQUIRED_KEYS = ["harness", "project", "session", "message"] as const;
+export const RECALL_REQUEST_OPTIONAL_KEYS = ["visible_since", "exclude_ids"] as const;
+export const RECALL_RESPONSE_REQUIRED_KEYS = ["recall", "confidence"] as const;
 export const SEARCH_REQUEST_REQUIRED_KEYS = ["harness", "project", "session", "query"] as const;
 export const SEARCH_REQUEST_OPTIONAL_KEYS = ["scope", "k", "kinds", "exclude_sources", "explain"] as const;
 export const SEARCH_RESPONSE_REQUIRED_KEYS = ["hits"] as const;
@@ -413,6 +422,10 @@ export class MementoClient {
 
     search(payload: SearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
         return this.request("/v1/search", "POST", payload, signal);
+    }
+
+    recall(payload: RecallRequest, signal?: AbortSignal): Promise<RecallResponse> {
+        return this.request("/v1/recall", "POST", payload, signal);
     }
 
     digest(payload: SessionIdentity & { budget?: number; profile?: "default" | "subagent" }, signal?: AbortSignal): Promise<DigestResponse> {

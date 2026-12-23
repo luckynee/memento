@@ -9,6 +9,7 @@ pub mod lineage;
 pub mod narration;
 pub mod policy;
 pub mod protocol;
+pub mod recall;
 pub mod reference;
 pub mod rerank;
 pub mod segment;

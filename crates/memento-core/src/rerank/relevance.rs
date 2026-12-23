@@ -67,10 +67,7 @@ impl QuerySignals {
         opening: Option<&str>,
         signals: &CandidateSignals,
     ) -> f32 {
-        let searchable_text = opening.map_or_else(
-            || segment.text.clone(),
-            |opening| format!("{}\n{opening}", segment.text),
-        );
+        let searchable_text = searchable_text(segment, opening);
         let similarity = (signals.plain_similarity - self.dense_mean) / self.dense_spread;
         let lexical_share = match signals.lexical_strength {
             Some(strength) if self.strongest_lexical > 0.0 => strength / self.strongest_lexical,
@@ -86,6 +83,10 @@ impl QuerySignals {
             + IDENTIFIER_WEIGHT * self.identifier_share(segment, &searchable_text)
             + LENGTH_WEIGHT * length
             + LATER_CHUNK_WEIGHT * later_chunk
+    }
+
+    pub fn coverage(&self, segment: &Segment, opening: Option<&str>) -> f32 {
+        self.term_coverage(&searchable_text(segment, opening))
     }
 
     fn term_coverage(&self, text: &str) -> f32 {
@@ -115,6 +116,13 @@ impl QuerySignals {
             .count();
         matched as f32 / self.identifiers.len() as f32
     }
+}
+
+fn searchable_text(segment: &Segment, opening: Option<&str>) -> String {
+    opening.map_or_else(
+        || segment.text.clone(),
+        |opening| format!("{}\n{opening}", segment.text),
+    )
 }
 
 pub fn query_terms(query: &str) -> Vec<String> {

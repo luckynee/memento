@@ -502,6 +502,26 @@ async fn run_workflow(address: &str, store: &Store) {
     assert_eq!(body["error"]["code"], "invalid_request");
     let (status, body) = request(
         address,
+        "POST",
+        "/v1/recall",
+        Some("test-token"),
+        &json!({"harness":"h","project":"p","session":"s","message":"unrelated zyxwvutsrqponmlkjihgfedcba"}).to_string(),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(body["recall"].is_null());
+    let (status, body) = request(
+        address,
+        "POST",
+        "/v1/recall",
+        Some("test-token"),
+        &json!({"harness":"h","project":"p","session":"s","message":"  "}).to_string(),
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert_eq!(body["error"]["code"], "invalid_request");
+    let (status, body) = request(
+        address,
         "GET",
         "/v1/digest?harness=h&project=p&session=s&budget=bad",
         Some("test-token"),
@@ -2750,4 +2770,118 @@ async fn a_later_edit_of_written_text_defers_the_earlier_turn() {
     );
     drop(statement);
     drop(db);
+}
+
+#[tokio::test]
+async fn recall_returns_strong_matches_and_leaves_out_what_the_agent_still_sees() {
+    let store = Arc::new(
+        Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let local = listener.local_addr().unwrap();
+    let address = local.to_string();
+    let app = router(AppState {
+        store: store.clone(),
+        config: key_test_config(local),
+        policy: Default::default(),
+        rerank: Default::default(),
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    for (session, source, ts, text) in [
+        (
+            "earlier",
+            "other",
+            "2026-01-01T00:00:00Z",
+            "The invoice exporter writes quarterly ledger totals in Jakarta timezone after midnight reconciliation, option north.",
+        ),
+        (
+            "current",
+            "compacted",
+            "2026-01-02T00:00:00Z",
+            "Invoice exporter quarterly ledger totals keep Jakarta timezone during midnight reconciliation, option south.",
+        ),
+        (
+            "current",
+            "visible",
+            "2026-01-03T00:00:00Z",
+            "Invoice exporter quarterly ledger totals use Jakarta timezone for midnight reconciliation, option east.",
+        ),
+    ] {
+        let body = json!({"harness":"h","project":"p","session":session,"items":[
+            {"source_id":source,"ts":ts,"role":"assistant","text":text,"kind_hint":"assistant_note"}
+        ]});
+        assert_eq!(
+            request(&address, "POST", "/v1/ingest", None, &body.to_string())
+                .await
+                .0,
+            200
+        );
+    }
+    let unrelated = [
+        "Sidebar icons render with the compact theme on narrow screens.",
+        "Webhook retries back off exponentially up to five attempts.",
+        "Avatar uploads are resized by the image worker before storage.",
+        "Login throttling counts failures per address and account.",
+        "Search suggestions load from the cached catalogue index.",
+        "Docker images are pruned weekly by the maintenance job.",
+        "Email templates live beside the notification service.",
+        "Feature flags are read once when the process starts.",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(index, text)| {
+        json!({"source_id":format!("unrelated-{index}"),"ts":"2026-01-01T00:00:00Z","role":"assistant","text":text,"kind_hint":"assistant_note"})
+    })
+    .collect::<Vec<_>>();
+    let body = json!({"harness":"h","project":"p","session":"unrelated","items":unrelated});
+    assert_eq!(
+        request(&address, "POST", "/v1/ingest", None, &body.to_string())
+            .await
+            .0,
+        200
+    );
+    let recall = async |extra: Value| {
+        let mut body = json!({"harness":"h","project":"p","session":"current",
+            "message":"Please change the invoice exporter so quarterly ledger totals follow the Jakarta timezone during midnight reconciliation"});
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        request(&address, "POST", "/v1/recall", None, &body.to_string()).await
+    };
+
+    let (status, compacted) = recall(json!({"visible_since":"2026-01-03T00:00:00Z"})).await;
+    assert_eq!(status, 200);
+    assert!(compacted["confidence"].as_f64().unwrap() >= 0.35);
+    let text = compacted["recall"]["text"].as_str().unwrap();
+    assert!(text.starts_with("<memento-recall>\n"));
+    assert!(text.ends_with("\n</memento-recall>"));
+    assert!(text.contains("option north") && text.contains("option south"));
+    assert!(!text.contains("option east"));
+    let ids = compacted["recall"]["ids"].as_array().unwrap().clone();
+    assert!(ids.len() >= 2);
+
+    let whole_session_visible = recall(json!({})).await.1;
+    let text = whole_session_visible["recall"]["text"].as_str().unwrap();
+    assert!(text.contains("option north"));
+    assert!(!text.contains("option south") && !text.contains("option east"));
+    let shown = json!([whole_session_visible["recall"]["ids"][0]]);
+
+    let remaining = recall(json!({"visible_since":"2026-01-03T00:00:00Z","exclude_ids":shown}))
+        .await
+        .1;
+    let text = remaining["recall"]["text"].as_str().unwrap();
+    assert!(text.contains("option south") && !text.contains("option north"));
+
+    let nothing_left = recall(json!({"visible_since":"2026-01-03T00:00:00Z","exclude_ids":ids}))
+        .await
+        .1;
+    assert!(nothing_left["recall"].is_null());
+    assert!(nothing_left["confidence"].as_f64().unwrap() < 0.35);
+
+    let too_many = vec!["00000000-0000-0000-0000-000000000000"; 65];
+    assert_eq!(recall(json!({"exclude_ids":too_many})).await.0, 400);
+    server.abort();
 }

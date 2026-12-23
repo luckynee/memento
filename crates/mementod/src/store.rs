@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
 use memento_core::{
     lineage::SessionKey,
     protocol::{Kind, Role},
@@ -20,6 +21,13 @@ pub struct ScopeFilter {
     pub lineage: Option<Vec<memento_core::lineage::Ancestor>>,
     pub kinds: Option<Vec<Kind>>,
     pub hidden_sessions: BTreeMap<String, BTreeSet<String>>,
+    pub visible_tail: Option<VisibleTail>,
+}
+
+#[derive(Debug, Clone)]
+pub struct VisibleTail {
+    pub key: SessionKey,
+    pub since: DateTime<Utc>,
 }
 
 pub type Store = crate::sqlite_store::SqliteStore;

@@ -9,6 +9,7 @@ use crate::{
     echo::{echo_token_set_with_policy, is_recall_echo_from_tokens_with_policy},
     lineage::SessionKey,
     policy::EchoPolicy,
+    recall::DEFAULT_RECALL_LIMIT,
 };
 
 pub const DEFAULT_SEARCH_LIMIT: usize = 8;
@@ -282,6 +283,36 @@ pub struct SearchRequest {
     pub exclude_sources: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub explain: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecallRequest {
+    pub harness: String,
+    pub project: String,
+    pub session: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible_since: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_ids: Vec<Uuid>,
+    #[serde(default = "default_recall_limit")]
+    pub k: usize,
+}
+
+fn default_recall_limit() -> usize {
+    DEFAULT_RECALL_LIMIT
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecallResponse {
+    pub recall: Option<Recall>,
+    pub confidence: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recall {
+    pub text: String,
+    pub ids: Vec<Uuid>,
 }
 
 fn default_search_limit() -> usize {

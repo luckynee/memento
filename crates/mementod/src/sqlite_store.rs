@@ -493,6 +493,18 @@ pub(super) fn sql_filter(filter: &ScopeFilter) -> Result<(String, Vec<Value>)> {
         }
         clauses.push(format!("({})", pairs.join(" OR ")));
     }
+    if let Some(tail) = &filter.visible_tail {
+        clauses.push(
+            "NOT (segments.harness = ? AND segments.session = ? AND (segments.ts_seconds > ? OR (segments.ts_seconds = ? AND segments.ts_nanos >= ?)))".to_owned(),
+        );
+        values.push(Value::Text(tail.key.harness.clone()));
+        values.push(Value::Text(tail.key.session.clone()));
+        values.push(Value::Integer(tail.since.timestamp()));
+        values.push(Value::Integer(tail.since.timestamp()));
+        values.push(Value::Integer(i64::from(
+            tail.since.timestamp_subsec_nanos(),
+        )));
+    }
     if let Some(lineage) = &filter.lineage {
         let mut pairs = Vec::new();
         for ancestor in lineage {
@@ -559,6 +571,11 @@ pub(super) fn matches_filter(segment: &Segment, filter: &ScopeFilter) -> bool {
                     && ancestor.key.session == segment.session
                     && ancestor.cutoff.is_none_or(|cutoff| segment.ts <= cutoff)
             })
+        })
+        && filter.visible_tail.as_ref().is_none_or(|tail| {
+            tail.key.harness != segment.harness
+                || tail.key.session != segment.session
+                || segment.ts < tail.since
         })
         && filter
             .kinds

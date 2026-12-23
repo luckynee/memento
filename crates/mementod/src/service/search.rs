@@ -11,7 +11,7 @@ use memento_core::{
 use crate::{
     routes::RouterState,
     service::{ServiceError, is_stale_expiry},
-    store::ScopeFilter,
+    store::{ScopeFilter, VisibleTail},
 };
 
 pub(crate) async fn search_hits(
@@ -20,6 +20,34 @@ pub(crate) async fn search_hits(
     request: &SearchRequest,
     lineage: Option<Vec<Ancestor>>,
 ) -> Result<Vec<SearchHit>, ServiceError> {
+    search_hits_with_limits(store, rerank, request, lineage, SearchLimits::default())
+        .await
+        .map(|(hits, _)| hits)
+}
+
+pub(crate) struct SearchLimits {
+    pub visible_tail: Option<VisibleTail>,
+    pub excluded_ids: HashSet<uuid::Uuid>,
+    pub reorder_block: usize,
+}
+
+impl Default for SearchLimits {
+    fn default() -> Self {
+        Self {
+            visible_tail: None,
+            excluded_ids: HashSet::new(),
+            reorder_block: DEFAULT_SEARCH_LIMIT,
+        }
+    }
+}
+
+pub(crate) async fn search_hits_with_limits(
+    store: &crate::store::Store,
+    rerank: &RerankConfig,
+    request: &SearchRequest,
+    lineage: Option<Vec<Ancestor>>,
+    limits: SearchLimits,
+) -> Result<(Vec<SearchHit>, HashMap<uuid::Uuid, (f32, f32)>), ServiceError> {
     let records = store
         .list_sessions_filtered(ScopeFilter {
             project: (request.scope != Scope::Global).then_some(request.project.clone()),
@@ -44,7 +72,7 @@ pub(crate) async fn search_hits(
     if let Some(keys) = &mut lineage {
         keys.retain(|ancestor| !hidden.contains(&ancestor.key));
         if keys.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), HashMap::new()));
         }
     }
     let mut hidden_sessions = BTreeMap::<String, BTreeSet<String>>::new();
@@ -62,28 +90,43 @@ pub(crate) async fn search_hits(
         lineage,
         kinds: request.kinds.clone(),
         hidden_sessions,
+        visible_tail: limits.visible_tail,
     };
     let excluded_sources = request
         .exclude_sources
         .iter()
         .map(String::as_str)
         .collect::<HashSet<_>>();
-    let candidates = store
+    let raw_candidates = store
         .hybrid_candidates(&request.query, &filter, 100)
         .await
         .map_err(ServiceError::Store)?
         .into_iter()
-        .filter(|(segment, _, _)| {
-            !hidden.contains(&segment_session_key(segment))
-                && !is_excluded_source(segment, request, &excluded_sources)
-        })
-        .map(|(segment, fused_score, vector)| Candidate {
-            segment,
-            fused_score,
-            vector: Some(vector.into()),
+        .filter(|candidate| {
+            !hidden.contains(&segment_session_key(&candidate.segment))
+                && !is_excluded_source(&candidate.segment, request, &excluded_sources)
+                && !limits.excluded_ids.contains(&candidate.segment.id)
         })
         .collect::<Vec<_>>();
-    let keyed = latest_keyed_segments(store, &candidates, &hidden).await?;
+    let candidate_scores = raw_candidates
+        .iter()
+        .map(|candidate| {
+            (
+                candidate.segment.id,
+                (candidate.relevance, candidate.term_coverage),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let candidates = raw_candidates
+        .into_iter()
+        .map(|candidate| Candidate {
+            segment: candidate.segment,
+            fused_score: candidate.fused_score,
+            vector: Some(candidate.vector.into()),
+        })
+        .collect::<Vec<_>>();
+    let keyed =
+        latest_keyed_segments(store, &candidates, &hidden, filter.visible_tail.as_ref()).await?;
     let latest = keyed
         .iter()
         .map(|(key, segment)| (key.clone(), KeyLatest::from_segment(segment)))
@@ -91,7 +134,7 @@ pub(crate) async fn search_hits(
     let hits = rerank_with(
         &request.query,
         candidates,
-        search_k_window(request.k),
+        search_k_window(request.k, limits.reorder_block),
         &RerankOptions {
             config: rerank,
             policy: &MemoryPolicy::default(),
@@ -100,17 +143,21 @@ pub(crate) async fn search_hits(
             explain: request.explain,
         },
     );
-    let deferred = defer_edit_superseded(store, hits).await?;
-    Ok(deferred.into_iter().take(request.k).collect())
+    let deferred = defer_edit_superseded(store, hits, limits.reorder_block).await?;
+    Ok((
+        deferred.into_iter().take(request.k).collect(),
+        candidate_scores,
+    ))
 }
 
-fn search_k_window(k: usize) -> usize {
-    k.div_ceil(DEFAULT_SEARCH_LIMIT) * DEFAULT_SEARCH_LIMIT
+fn search_k_window(k: usize, reorder_block: usize) -> usize {
+    k.div_ceil(reorder_block) * reorder_block
 }
 
 async fn defer_edit_superseded(
     store: &crate::store::Store,
     hits: Vec<SearchHit>,
+    reorder_block: usize,
 ) -> Result<Vec<SearchHit>, ServiceError> {
     let superseded = store
         .edit_superseded_ids(hits.iter().map(|hit| hit.id).collect())
@@ -120,7 +167,7 @@ async fn defer_edit_superseded(
         return Ok(hits);
     }
     Ok(hits
-        .chunks(DEFAULT_SEARCH_LIMIT)
+        .chunks(reorder_block)
         .flat_map(|block| {
             let (deferred, kept): (Vec<_>, Vec<_>) = block
                 .iter()
@@ -160,6 +207,7 @@ async fn latest_keyed_segments(
     store: &crate::store::Store,
     candidates: &[Candidate],
     hidden: &HashSet<SessionKey>,
+    visible_tail: Option<&VisibleTail>,
 ) -> Result<HashMap<(String, String), Segment>, ServiceError> {
     let mut keys_by_project: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for candidate in candidates {
@@ -177,7 +225,14 @@ async fn latest_keyed_segments(
             .keyed_segments(project, Some(&keys))
             .await
             .map_err(ServiceError::Store)?;
-        segments.retain(|segment| !hidden.contains(&segment_session_key(segment)));
+        segments.retain(|segment| {
+            !hidden.contains(&segment_session_key(segment))
+                && visible_tail.is_none_or(|tail| {
+                    tail.key.harness != segment.harness
+                        || tail.key.session != segment.session
+                        || segment.ts < tail.since
+                })
+        });
         for (key, current) in memento_core::key::latest_per_key(&segments) {
             if let Some(segment) = segments
                 .iter()
@@ -305,10 +360,11 @@ mod tests {
 
     #[test]
     fn search_k_window_rounds_up_to_eight_hit_blocks() {
-        assert_eq!(search_k_window(8), 8);
-        assert_eq!(search_k_window(9), 16);
-        assert_eq!(search_k_window(50), 56);
-        assert_eq!(search_k_window(0), 0);
+        assert_eq!(search_k_window(8, DEFAULT_SEARCH_LIMIT), 8);
+        assert_eq!(search_k_window(9, DEFAULT_SEARCH_LIMIT), 16);
+        assert_eq!(search_k_window(50, DEFAULT_SEARCH_LIMIT), 56);
+        assert_eq!(search_k_window(0, DEFAULT_SEARCH_LIMIT), 0);
+        assert_eq!(search_k_window(4, 4), 4);
     }
 
     #[tokio::test]
@@ -359,10 +415,12 @@ mod tests {
             .chain(std::iter::once(&hits[0]))
             .map(|hit| hit.id)
             .collect::<Vec<_>>();
-        let output_k8 = defer_edit_superseded(&store, hits[..8].to_vec())
+        let output_k8 = defer_edit_superseded(&store, hits[..8].to_vec(), DEFAULT_SEARCH_LIMIT)
             .await
             .unwrap();
-        let output_k50 = defer_edit_superseded(&store, hits.clone()).await.unwrap();
+        let output_k50 = defer_edit_superseded(&store, hits.clone(), DEFAULT_SEARCH_LIMIT)
+            .await
+            .unwrap();
         assert_eq!(
             output_k8.iter().map(|hit| hit.id).collect::<Vec<_>>(),
             old_k8

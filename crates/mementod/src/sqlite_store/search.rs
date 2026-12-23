@@ -10,6 +10,15 @@ const LEXICAL_CANDIDATE_FLOOR: usize = 200;
 const LEXICAL_CANDIDATE_MULTIPLIER: usize = 4;
 const DENSE_LIMIT: usize = 50;
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct HybridCandidate {
+    pub segment: Segment,
+    pub fused_score: f32,
+    pub vector: Vec<f32>,
+    pub relevance: f32,
+    pub term_coverage: f32,
+}
+
 pub(super) type LexicalMatches = Vec<(Uuid, f64)>;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -204,7 +213,7 @@ impl SqliteConnection {
         query: &str,
         lexical: (u64, LexicalSignals),
         limit: u64,
-    ) -> Result<Vec<(Segment, f32, Vec<f32>)>> {
+    ) -> Result<Vec<HybridCandidate>> {
         self.ensure_dense_cache()?;
         let lexical = if self.cache_generation == lexical.0 {
             lexical.1
@@ -253,10 +262,11 @@ impl SqliteConnection {
             .map(|(candidate, mut signals)| {
                 signals.plain_similarity =
                     plain_similarity(candidate, vector, query_norm, model_id);
-                (
-                    candidate,
-                    query.relevance(&candidate.segment, candidate.opening.as_deref(), &signals),
-                )
+                let relevance =
+                    query.relevance(&candidate.segment, candidate.opening.as_deref(), &signals);
+                let term_coverage =
+                    query.coverage(&candidate.segment, candidate.opening.as_deref());
+                (candidate, relevance, term_coverage)
             })
             .collect::<Vec<_>>();
         scored.sort_by(|left, right| {
@@ -266,15 +276,15 @@ impl SqliteConnection {
                 .then_with(|| left.0.segment.id.cmp(&right.0.segment.id))
         });
         scored.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-        let highest = scored.first().map_or(0.0, |(_, relevance)| *relevance);
+        let highest = scored.first().map_or(0.0, |(_, relevance, _)| *relevance);
         Ok(scored
             .into_iter()
-            .map(|(candidate, relevance)| {
-                (
-                    candidate.segment.clone(),
-                    (relevance - highest).exp(),
-                    candidate.vector.clone(),
-                )
+            .map(|(candidate, relevance, term_coverage)| HybridCandidate {
+                segment: candidate.segment.clone(),
+                fused_score: (relevance - highest).exp(),
+                vector: candidate.vector.clone(),
+                relevance,
+                term_coverage,
             })
             .collect())
     }
@@ -434,7 +444,7 @@ impl SqliteStore {
         query: &str,
         filter: &ScopeFilter,
         limit: u64,
-    ) -> Result<Vec<(Segment, f32, Vec<f32>)>> {
+    ) -> Result<Vec<HybridCandidate>> {
         validate_filter(filter)?;
         let filter = filter.clone();
         let query = query.to_owned();

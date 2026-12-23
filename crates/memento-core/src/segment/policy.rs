@@ -35,6 +35,7 @@ impl Default for SegmentPolicy {
                 "local-command-caveat",
                 "subagent",
                 "memento-digest",
+                "memento-recall",
                 "memento-memory",
                 "memento-continuation",
             ]),

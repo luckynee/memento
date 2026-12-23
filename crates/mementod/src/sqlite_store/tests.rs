@@ -161,7 +161,7 @@
             .await
             .unwrap();
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].0.kind, Kind::Reasoning);
+        assert_eq!(hits[0].segment.kind, Kind::Reasoning);
     }
 
     #[tokio::test]
@@ -206,6 +206,62 @@
             store.scroll_segments(&filter).await.unwrap(),
             vec![boundary]
         );
+    }
+
+    #[tokio::test]
+    async fn visible_tail_sql_and_memory_filters_exclude_equal_timestamp_boundary() {
+        let store = SqliteStore::open(PathBuf::from(":memory:"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap();
+        store.ensure_schema().await.unwrap();
+        let segment = |harness: &str, session: &str, id: &str, timestamp: &str| Segment {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, id.as_bytes()),
+            harness: harness.into(),
+            project: "p".into(),
+            session: session.into(),
+            kind: Kind::FileRef,
+            text: id.into(),
+            source_id: id.into(),
+            chunk_index: 0,
+            ts: timestamp.parse().unwrap(),
+            tool: None,
+            recalled: false,
+            key: None,
+            path: None,
+            paths: vec![],
+        };
+        let segments = vec![
+            segment("h", "s", "older", "2026-12-24T09:59:59Z"),
+            segment("h", "s", "equal", "2026-12-24T10:00:00Z"),
+            segment("other", "s", "other", "2026-12-24T10:00:00Z"),
+        ];
+        store.upsert_segments(&segments).await.unwrap();
+        let filter = ScopeFilter {
+            visible_tail: Some(crate::store::VisibleTail {
+                key: SessionKey {
+                    harness: "h".into(),
+                    session: "s".into(),
+                },
+                since: "2026-12-24T10:00:00Z".parse().unwrap(),
+            }),
+            ..Default::default()
+        };
+        let sql_ids = store
+            .scroll_segments(&filter)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|segment| segment.id)
+            .collect::<Vec<_>>();
+        let memory_ids = segments
+            .iter()
+            .filter(|segment| matches_filter(segment, &filter))
+            .map(|segment| segment.id)
+            .collect::<Vec<_>>();
+        assert_eq!(sql_ids, memory_ids);
+        assert!(sql_ids.contains(&segments[0].id));
+        assert!(sql_ids.contains(&segments[2].id));
+        assert!(!sql_ids.contains(&segments[1].id));
     }
 
     async fn assert_cached_search_matches_reload(store: &SqliteStore, filters: &[ScopeFilter]) {
@@ -958,7 +1014,7 @@
         assert_eq!(actual, expected);
         assert!(actual
             .iter()
-            .any(|(candidate, _, _)| candidate.id == inserted_id));
+            .any(|candidate| candidate.segment.id == inserted_id));
         let unchanged = store
             .run({
                 let filter = filter.clone();
@@ -1073,7 +1129,7 @@
                 .hybrid_candidates("alpha", &ScopeFilter::default(), 50)
                 .await
                 .unwrap()[0]
-                .0,
+                .segment,
             segment
         );
         drop(first);
@@ -1329,14 +1385,14 @@
                 .await
                 .unwrap();
             assert_eq!(
-                actual.iter().map(|(segment, _, _)| segment.id).collect::<Vec<_>>(),
+                actual.iter().map(|candidate| candidate.segment.id).collect::<Vec<_>>(),
                 expected.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
                 "{query}"
             );
-            assert_eq!(actual[0].1, 1.0);
-            for ((_, score, _), (_, relevance)) in actual.iter().zip(&expected) {
-                assert_eq!(*score, (relevance - expected[0].1).exp(), "{query}");
-                assert!(*score > 0.0 && *score <= 1.0);
+            assert_eq!(actual[0].fused_score, 1.0);
+            for (candidate, (_, relevance)) in actual.iter().zip(&expected) {
+                assert_eq!(candidate.fused_score, (relevance - expected[0].1).exp(), "{query}");
+                assert!(candidate.fused_score > 0.0 && candidate.fused_score <= 1.0);
             }
         }
     }

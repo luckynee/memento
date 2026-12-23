@@ -4,6 +4,7 @@ mod digest;
 mod forget;
 mod ingest;
 mod maintenance;
+mod recall;
 mod search;
 mod session_records;
 mod sessions;
@@ -14,6 +15,7 @@ pub(crate) use digest::{render_session_digest, render_session_digest_from_state}
 pub(crate) use forget::forget;
 pub(crate) use ingest::{ingest_with_state, normalize_ingest_keys};
 pub(crate) use maintenance::{collect_project, release_session, sweep_projects};
+pub(crate) use recall::recall_with_state;
 pub(crate) use search::search_with_state;
 pub(crate) use session_records::{SessionUpdate, list_sessions, merge_session};
 pub(crate) use sessions::{

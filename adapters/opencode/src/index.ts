@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Plugin } from "@opencode/plugin";
 import { createActivityLog, recordActivity } from "./activity-log";
+import { createAutoRecallController } from "./auto-recall";
 import { MementoClient } from "./client";
 import { createContinueCommand, createHandoffCommand } from "./commands";
 import { createCompactionTrigger } from "./compaction-trigger";
@@ -66,7 +67,7 @@ function injectContinuation<M extends ConversationMessage, S extends SystemText>
     event.messages[userIndex] = cloneMessage(original, [part, ...original.content]);
 }
 
-const INJECTED_MEMORY_PATTERN = /<memento-(?:digest|continuation|parent-memory|project-primer)\b/i;
+const INJECTED_MEMORY_PATTERN = /<memento-(?:digest|continuation|parent-memory|project-primer|recall)\b/i;
 const MEMENTO_SUMMARY_PATTERN = /^(?:<memento-digest\b|<conversation-checkpoint\b[\s\S]*<memento-digest\b)/;
 const FORK_NOTICE_PATTERN = /^<fork-notice\b/;
 
@@ -245,6 +246,17 @@ export default Plugin.define({
             activity,
             log,
         });
+        const autoRecall = createAutoRecallController({
+            enabled: options.autoRecall,
+            harness: options.harness,
+            project,
+            client,
+            storage: ctx.storage,
+            loadContext: (sessionID) => ctx.session.context({ sessionID }),
+            now: Date.now,
+            activity,
+            log,
+        });
         const currentUserSource = async (sessionID: string) => {
             const context = await ctx.session.context({ sessionID });
             for (let index = context.length - 1; index >= 0; index -= 1) {
@@ -341,6 +353,7 @@ export default Plugin.define({
             if (continuation) {
                 injectContinuation(event, continuation);
             }
+            await autoRecall.onContext(event);
             const injectionHash = injectedMemoryHash(event);
             if (injectionHash) {
                 ingestor.noteInjection(event.sessionID, injectionHash, injectedMemoryText(event));
@@ -379,6 +392,7 @@ export default Plugin.define({
             try {
                 await subagentMemory.forget(sessionID);
                 await projectPrimer.forget(sessionID);
+                await autoRecall.forget(sessionID);
                 await switchController.forget(sessionID);
                 await resumeController.forget(sessionID);
                 await ingestor.forget(sessionID);
@@ -386,7 +400,7 @@ export default Plugin.define({
             } catch (error) {
                 log(`Failed to release session ${sessionID}`, error);
             } finally {
-                for (const key of ["ingest", "registered", "fork", "claimed", "parent", "switch", "subagent", "resume", "primer"]) {
+                for (const key of ["ingest", "registered", "fork", "claimed", "parent", "switch", "subagent", "resume", "primer", "recall"]) {
                     try {
                         await ctx.storage.remove(`memento/${key}/${sessionID}`);
                     } catch (error) {

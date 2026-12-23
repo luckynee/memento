@@ -78,7 +78,7 @@ async fn search_ids(store: &Store, query: &str) -> Vec<Uuid> {
         .await
         .unwrap()
         .into_iter()
-        .map(|(segment, _, _)| segment.id)
+        .map(|candidate| candidate.segment.id)
         .collect()
 }
 
