@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use memento_core::{
     key::KeyLatest,
     lineage::{Ancestor, SessionKey},
-    protocol::{DEFAULT_SEARCH_LIMIT, Scope, SearchHit, SearchRequest},
+    protocol::{DEFAULT_SEARCH_LIMIT, Kind, Scope, SearchHit, SearchRequest},
+    recall::defer_near_duplicates,
     rerank::{Candidate, LatestKeys, MemoryPolicy, RerankConfig, RerankOptions, rerank_with},
     segment::Segment,
 };
@@ -29,6 +30,13 @@ pub(crate) struct SearchLimits {
     pub visible_tail: Option<VisibleTail>,
     pub excluded_ids: HashSet<uuid::Uuid>,
     pub reorder_block: usize,
+    pub kind_factor: fn(Kind) -> f32,
+    pub duplicate_deferral: Option<DuplicateDeferral>,
+}
+
+pub(crate) struct DuplicateDeferral {
+    pub similarity: f32,
+    pub window: usize,
 }
 
 impl Default for SearchLimits {
@@ -37,6 +45,8 @@ impl Default for SearchLimits {
             visible_tail: None,
             excluded_ids: HashSet::new(),
             reorder_block: DEFAULT_SEARCH_LIMIT,
+            kind_factor: |_| 1.0,
+            duplicate_deferral: None,
         }
     }
 }
@@ -120,21 +130,32 @@ pub(crate) async fn search_hits_with_limits(
     let candidates = raw_candidates
         .into_iter()
         .map(|candidate| Candidate {
+            fused_score: candidate.fused_score * (limits.kind_factor)(candidate.segment.kind),
             segment: candidate.segment,
-            fused_score: candidate.fused_score,
             vector: Some(candidate.vector.into()),
         })
         .collect::<Vec<_>>();
+    let vectors = limits
+        .duplicate_deferral
+        .iter()
+        .flat_map(|_| &candidates)
+        .filter_map(|candidate| Some((candidate.segment.id, candidate.vector.clone()?)))
+        .collect::<HashMap<_, _>>();
     let keyed =
         latest_keyed_segments(store, &candidates, &hidden, filter.visible_tail.as_ref()).await?;
     let latest = keyed
         .iter()
         .map(|(key, segment)| (key.clone(), KeyLatest::from_segment(segment)))
         .collect::<LatestKeys>();
+    let window = search_k_window(request.k, limits.reorder_block);
+    let ranked_window = limits
+        .duplicate_deferral
+        .as_ref()
+        .map_or(window, |deferral| deferral.window.max(window));
     let hits = rerank_with(
         &request.query,
         candidates,
-        search_k_window(request.k, limits.reorder_block),
+        ranked_window,
         &RerankOptions {
             config: rerank,
             policy: &MemoryPolicy::default(),
@@ -143,9 +164,16 @@ pub(crate) async fn search_hits_with_limits(
             explain: request.explain,
         },
     );
-    let deferred = defer_edit_superseded(store, hits, limits.reorder_block).await?;
+    let mut distinct_first = match &limits.duplicate_deferral {
+        Some(deferral) => defer_near_duplicates(hits, deferral.similarity, |hit| {
+            vectors.get(&hit.id).map(AsRef::as_ref)
+        }),
+        None => hits,
+    };
+    distinct_first.truncate(window);
+    let current_first = defer_edit_superseded(store, distinct_first, limits.reorder_block).await?;
     Ok((
-        deferred.into_iter().take(request.k).collect(),
+        current_first.into_iter().take(request.k).collect(),
         candidate_scores,
     ))
 }

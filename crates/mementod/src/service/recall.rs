@@ -3,7 +3,8 @@ use memento_core::{
     lineage::SessionKey,
     protocol::{Recall, RecallRequest, RecallResponse, Scope, SearchRequest},
     recall::{
-        MAX_RECALL_LIMIT, MIN_RECALL_CONFIDENCE, MIN_RECALL_TERMS, format_recall, recall_confidence,
+        MAX_RECALL_LIMIT, MIN_RECALL_CONFIDENCE, MIN_RECALL_TERMS, RECALL_DUPLICATE_SIMILARITY,
+        RECALL_ORDER_WINDOW, format_recall, recall_confidence, recall_kind_factor,
     },
     rerank::relevance::query_terms,
 };
@@ -12,7 +13,7 @@ use crate::{
     routes::RouterState,
     service::{
         ServiceError,
-        search::{SearchLimits, search_hits_with_limits},
+        search::{DuplicateDeferral, SearchLimits, search_hits_with_limits},
     },
     store::VisibleTail,
 };
@@ -63,6 +64,11 @@ pub(crate) async fn recall_with_state(
             }),
             excluded_ids: request.exclude_ids.iter().copied().collect(),
             reorder_block: limit,
+            kind_factor: recall_kind_factor,
+            duplicate_deferral: Some(DuplicateDeferral {
+                similarity: RECALL_DUPLICATE_SIMILARITY,
+                window: RECALL_ORDER_WINDOW,
+            }),
         },
     )
     .await?;

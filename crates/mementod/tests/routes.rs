@@ -2772,6 +2772,17 @@ async fn a_later_edit_of_written_text_defers_the_earlier_turn() {
     drop(db);
 }
 
+const UNRELATED_NOTES: [&str; 8] = [
+    "Sidebar icons render with the compact theme on narrow screens.",
+    "Webhook retries back off exponentially up to five attempts.",
+    "Avatar uploads are resized by the image worker before storage.",
+    "Login throttling counts failures per address and account.",
+    "Search suggestions load from the cached catalogue index.",
+    "Docker images are pruned weekly by the maintenance job.",
+    "Email templates live beside the notification service.",
+    "Feature flags are read once when the process starts.",
+];
+
 #[tokio::test]
 async fn recall_returns_strong_matches_and_leaves_out_what_the_agent_still_sees() {
     let store = Arc::new(
@@ -2820,17 +2831,8 @@ async fn recall_returns_strong_matches_and_leaves_out_what_the_agent_still_sees(
             200
         );
     }
-    let unrelated = [
-        "Sidebar icons render with the compact theme on narrow screens.",
-        "Webhook retries back off exponentially up to five attempts.",
-        "Avatar uploads are resized by the image worker before storage.",
-        "Login throttling counts failures per address and account.",
-        "Search suggestions load from the cached catalogue index.",
-        "Docker images are pruned weekly by the maintenance job.",
-        "Email templates live beside the notification service.",
-        "Feature flags are read once when the process starts.",
-    ]
-    .iter()
+    let unrelated = UNRELATED_NOTES
+        .iter()
     .enumerate()
     .map(|(index, text)| {
         json!({"source_id":format!("unrelated-{index}"),"ts":"2026-01-01T00:00:00Z","role":"assistant","text":text,"kind_hint":"assistant_note"})
@@ -2889,5 +2891,56 @@ async fn recall_returns_strong_matches_and_leaves_out_what_the_agent_still_sees(
 
     let too_many = vec!["00000000-0000-0000-0000-000000000000"; 65];
     assert_eq!(recall(json!({"exclude_ids":too_many})).await.0, 400);
+    server.abort();
+}
+
+#[tokio::test]
+async fn recall_prefers_agent_notes_over_earlier_requests_without_changing_search() {
+    let store = Arc::new(
+        Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let app = router(AppState {
+        store,
+        config: key_test_config(listener.local_addr().unwrap()),
+        policy: Default::default(),
+        rerank: Default::default(),
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let message = "Please change the invoice exporter so quarterly ledger totals follow the Jakarta timezone during midnight reconciliation";
+    let mut items = UNRELATED_NOTES
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            json!({"source_id":format!("unrelated-{index}"),"ts":"2026-01-01T00:00:00Z","role":"assistant","text":text,"kind_hint":"assistant_note"})
+        })
+        .collect::<Vec<_>>();
+    items.push(
+        json!({"source_id":"request","ts":"2026-01-01T00:00:01Z","role":"user","text":"Fix the invoice exporter: quarterly ledger totals in Jakarta timezone after midnight reconciliation."}),
+    );
+    items.push(json!({"source_id":"note","ts":"2026-01-01T00:00:02Z","role":"assistant","kind_hint":"assistant_note",
+        "text":"The invoice exporter writes quarterly ledger totals in Jakarta timezone after midnight reconciliation, option north."}));
+    let body = json!({"harness":"h","project":"p","session":"earlier","items":items});
+    assert_eq!(
+        request(&address, "POST", "/v1/ingest", None, &body.to_string())
+            .await
+            .0,
+        200
+    );
+    let body = json!({"harness":"h","project":"p","session":"current","query":message,"scope":"project","k":2});
+    let found = request(&address, "POST", "/v1/search", None, &body.to_string())
+        .await
+        .1;
+    assert_eq!(found["hits"][0]["kind"], "user_request");
+    let body = json!({"harness":"h","project":"p","session":"current","message":message,"k":2});
+    let recalled = request(&address, "POST", "/v1/recall", None, &body.to_string())
+        .await
+        .1;
+    let text = recalled["recall"]["text"].as_str().unwrap();
+    assert!(text.find("option north").unwrap() < text.find("Fix the invoice").unwrap());
     server.abort();
 }
