@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ActivityEntry } from "../src/activity-log";
 import { MementoClient, MementoError } from "../src/client";
-import { applyRecall, batchMessages, createIngestor, estimatedEmbedChars } from "../src/ingest";
+import { applyRecall, batchMessages, createIngestor, estimatedEmbedChars, removedByCompaction } from "../src/ingest";
 import type { IngestItem } from "../src/transcript";
 
 const user = (id: string) => ({ id, type: "user", time: { created: 0 }, text: id });
@@ -14,21 +14,34 @@ afterEach(() => {
     globalThis.clearTimeout = originalClearTimeout;
 });
 
-function setup(loadSession?: (sessionID: string) => Promise<{ fork?: { sessionID: string }; time: { created: number | Date | string } }>) {
+function setup(
+    loadSession?: (sessionID: string) => Promise<{ fork?: { sessionID: string }; time: { created: number | Date | string } }>,
+    overrides: {
+        ingest?(value: { session: string; items: IngestItem[]; recall?: { source_ids: string[]; text: string }[] }): Promise<{ segments: number; skipped: number }>;
+        putSession?(value: unknown): Promise<void>;
+    } = {},
+) {
     const values = new Map<string, unknown>();
     const contexts = new Map<string, unknown[]>();
     const puts: unknown[] = [];
     const ingests: { session: string; items: IngestItem[]; recall?: { source_ids: string[]; text: string }[] }[] = [];
     const errors: unknown[] = [];
+    const logs: string[] = [];
     const activity: ActivityEntry[] = [];
     let fail = false;
     const ingestor = createIngestor({
         client: {
             async claimContinuation() { return { claimed: false }; },
-            async putSession(value) { puts.push(value); },
+            async putSession(value) {
+                puts.push(value);
+                await overrides.putSession?.(value);
+            },
             async ingest(value) {
                 if (fail) { throw new Error("ingest failed"); }
                 ingests.push(value);
+                if (overrides.ingest) {
+                    return overrides.ingest(value);
+                }
                 return { segments: value.items.length, skipped: 0 };
             },
         },
@@ -42,12 +55,59 @@ function setup(loadSession?: (sessionID: string) => Promise<{ fork?: { sessionID
         harness: "opencode",
         project: "p",
         activity: { record(entry) { activity.push(entry); } },
-        log(_message, error) { errors.push(error); },
+        log(message, error) {
+            logs.push(message);
+            errors.push(error);
+        },
     });
-    return { ingestor, values, contexts, puts, ingests, errors, activity, setFail(value: boolean) { fail = value; } };
+    return { ingestor, values, contexts, puts, ingests, errors, logs, activity, setFail(value: boolean) { fail = value; } };
 }
 
 describe("incremental ingestion", () => {
+    test("recovers captured messages removed by compaction before post-compaction messages", async () => {
+        const fake = setup();
+        const finished = assistant("finished", "answer");
+        fake.ingestor.capture("s", [user("request"), finished]);
+        fake.contexts.set("s", [{ id: "compact", type: "compaction", time: { created: 3 } }]);
+        await fake.ingestor.flush("s");
+        fake.contexts.set("s", [
+            { id: "compact", type: "compaction", time: { created: 3 } },
+            user("after"),
+        ]);
+        await fake.ingestor.flush("s");
+        const ids = fake.ingests.flatMap((entry) => entry.items.map((item) => item.source_id));
+        expect(ids.filter((id) => id === "finished:text:0")).toHaveLength(1);
+        expect(ids.indexOf("finished:text:0")).toBeLessThan(ids.indexOf("after"));
+    });
+
+    test("keeps removed messages after a failed ingest and ignores undone captures", async () => {
+        const fake = setup();
+        fake.ingestor.capture("s", [user("undone"), assistant("kept", "answer")]);
+        fake.ingestor.capture("s", [user("newer")]);
+        const held = [
+            ["undone", { ...user("undone"), time: { created: 4 } }],
+            ["kept", assistant("kept", "answer")],
+        ] as Array<[string, unknown]>;
+        expect(removedByCompaction(held, [{ id: "compact", type: "compaction", time: { created: 3 } }]).map((entry) => (entry as { id: string }).id)).toEqual(["kept"]);
+        expect(removedByCompaction(held, [user("undone")])).toEqual([]);
+        fake.contexts.set("s", [{ id: "compact", type: "compaction", time: { created: 3 } }]);
+        fake.setFail(true);
+        await expect(fake.ingestor.flush("s")).rejects.toThrow("ingest failed");
+        fake.setFail(false);
+        await fake.ingestor.flush("s");
+        expect(fake.ingests.flatMap((entry) => entry.items.map((item) => item.source_id))).toContain("kept:text:0");
+    });
+
+    test("captures a delivered queued input after the cursor reached compaction", async () => {
+        const fake = setup();
+        fake.contexts.set("s", [{ id: "compact", type: "compaction", time: { created: 5 } }]);
+        await fake.ingestor.flush("s");
+        fake.ingestor.noteQueuedInput("s", "inbox", { type: "user", payload: { text: "shell finished" } });
+        fake.ingestor.noteDeliveredInput("s", "inbox", 4);
+        await fake.ingestor.flush("s");
+        expect(fake.ingests.flatMap((entry) => entry.items.map((item) => item.text))).toContain("shell finished");
+    });
+
     test("records successful claims, registrations, and sent batches without message content", async () => {
         const fake = setup();
         fake.contexts.set("s", [user("private-text")]);

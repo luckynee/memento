@@ -365,6 +365,20 @@ export default Plugin.define({
                 injectRecordHint(event);
             }
         });
+        let experimentalStepRegistration: { dispose(): Promise<void> } | undefined;
+        try {
+            experimentalStepRegistration = await ctx.session.hook("experimental.step", async (event) => {
+                try {
+                    if (await ownsSession(event.sessionID)) {
+                        ingestor.capture(event.sessionID, await loadContextWithFallback(event.sessionID));
+                    }
+                } catch (error) {
+                    log(`Failed to capture messages for session ${event.sessionID}`, error);
+                }
+            });
+        } catch (error) {
+            log("Experimental step capture is unavailable", error);
+        }
         const compactionRegistration = await ctx.session.hook("compaction", async (event) => {
             if (!await ownsSession(event.sessionID)) {
                 return;
@@ -455,9 +469,27 @@ export default Plugin.define({
             while (!controller.signal.aborted) {
                 try {
                     for await (const event of ctx.event.subscribe({
-                        types: ["session.execution.succeeded", "session.step.ended", "session.model.selected", "session.deleted"],
+                        types: ["session.execution.succeeded", "session.step.ended", "session.model.selected", "session.deleted", "session.inbox.enqueued", "session.inbox.delivered", "session.compaction.ended"],
                         signal: controller.signal,
                     })) {
+                        if (event.type === "session.inbox.enqueued") {
+                            if (await ownsSession(event.data.sessionID)) {
+                                ingestor.noteQueuedInput(event.data.sessionID, event.data.inboxID, event.data.item);
+                            }
+                            continue;
+                        }
+                        if (event.type === "session.inbox.delivered") {
+                            if (await ownsSession(event.data.sessionID)) {
+                                ingestor.noteDeliveredInput(event.data.sessionID, event.data.inboxID, event.created);
+                            }
+                            continue;
+                        }
+                        if (event.type === "session.compaction.ended") {
+                            if (await ownsSession(event.data.sessionID)) {
+                                void ingestor.handleExecutionSucceeded(event.data.sessionID);
+                            }
+                            continue;
+                        }
                         if (event.type === "session.deleted") {
                             const sessionID = event.data.sessionID;
                             await releaseSession(sessionID);
@@ -489,7 +521,7 @@ export default Plugin.define({
             if (reconcileTimer !== undefined) {
                 clearInterval(reconcileTimer);
             }
-            const disposals = Promise.allSettled([hookRegistration.dispose(), compactionRegistration.dispose(), promptRegistration.dispose(), toolRegistration.dispose(), commandRegistration.dispose()]);
+            const disposals = Promise.allSettled([hookRegistration.dispose(), ...(experimentalStepRegistration ? [experimentalStepRegistration.dispose()] : []), compactionRegistration.dispose(), promptRegistration.dispose(), toolRegistration.dispose(), commandRegistration.dispose()]);
             await eventLoop;
             await reconciliation;
             await ingestor.idle();

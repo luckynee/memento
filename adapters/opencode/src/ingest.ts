@@ -214,6 +214,44 @@ export function batchMessages(
     return packMessages(normalizeMessages(messages), provenance, maxItems, maxBytes, maxEmbedChars);
 }
 
+export function removedByCompaction(held: ReadonlyArray<[string, unknown]>, context: unknown[]): unknown[] {
+    const compaction = [...context].reverse().find((message) => message && typeof message === "object"
+        && "type" in message && message.type === "compaction");
+    if (!compaction || typeof compaction !== "object" || !("time" in compaction)
+        || !compaction.time || typeof compaction.time !== "object" || !("created" in compaction.time)
+        || typeof compaction.time.created !== "number") {
+        return [];
+    }
+    const compactionCreated = compaction.time.created;
+    const contextIDs = new Set(context.flatMap((message) => message && typeof message === "object"
+        && "id" in message && typeof message.id === "string" ? [message.id] : []));
+    return held.flatMap(([id, message]) => {
+        if (contextIDs.has(id) || !message || typeof message !== "object" || !("type" in message)
+            || message.type === "compaction" || !("time" in message) || !message.time || typeof message.time !== "object"
+            || !("created" in message.time) || typeof message.time.created !== "number"
+            || message.time.created > compactionCreated) {
+            return [];
+        }
+        return [message];
+    });
+}
+
+function filterByForkTime(messages: unknown[], forkCreated: number | undefined): unknown[] {
+    if (forkCreated === undefined) {
+        return messages;
+    }
+    return messages.filter((value) => {
+        if (!value || typeof value !== "object" || !("time" in value)) {
+            return true;
+        }
+        const time = value.time;
+        if (!time || typeof time !== "object" || !("created" in time) || typeof time.created !== "number") {
+            return true;
+        }
+        return time.created >= forkCreated;
+    });
+}
+
 const RECALL_TOOL_PATTERN = /(?:^|__|[/.])memory_(?:search|digest|continue)$/i;
 
 export function isRecallTool(name: string | undefined): boolean {
@@ -299,6 +337,8 @@ export function createIngestor(deps: {
     const chains = new Map<string, Promise<void>>();
     const retries = new Map<string, Promise<void>>();
     const recalledTurns = new Map<string, Map<string, string>>();
+    const captured = new Map<string, Map<string, unknown>>();
+    const queuedInputs = new Map<string, Map<string, { type: string; payload: Record<string, unknown> }>>();
     const sessions = new Map<string, {
         registered: boolean;
         retryClaim: boolean;
@@ -322,6 +362,75 @@ export function createIngestor(deps: {
     async function markRegistered(sessionID: string): Promise<void> {
         await deps.storage.set(`memento/registered/${sessionID}`, true);
         sessionState(sessionID).registered = true;
+    }
+
+    function capture(sessionID: string, messages: unknown[]): void {
+        const held = captured.get(sessionID) ?? new Map<string, unknown>();
+        captured.delete(sessionID);
+        captured.set(sessionID, held);
+        for (const message of messages) {
+            if (message && typeof message === "object" && "id" in message && typeof message.id === "string") {
+                held.set(message.id, message);
+            }
+        }
+        while (captured.size > 64) {
+            const oldest = captured.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            captured.delete(oldest);
+            queuedInputs.delete(oldest);
+        }
+    }
+
+    function noteQueuedInput(sessionID: string, inboxID: string, item: unknown): void {
+        if (!item || typeof item !== "object" || !("type" in item) || !("payload" in item)
+            || (item.type !== "user" && item.type !== "synthetic") || !item.payload || typeof item.payload !== "object") {
+            return;
+        }
+        const inputs = queuedInputs.get(sessionID) ?? new Map();
+        inputs.set(inboxID, { type: item.type, payload: item.payload as Record<string, unknown> });
+        queuedInputs.delete(sessionID);
+        queuedInputs.set(sessionID, inputs);
+        while (queuedInputs.size > 64) {
+            const oldest = queuedInputs.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            queuedInputs.delete(oldest);
+        }
+        while (inputs.size > 64) {
+            const oldest = inputs.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            inputs.delete(oldest);
+        }
+    }
+
+    function noteDeliveredInput(sessionID: string, inboxID: string, createdAt: number): void {
+        const inputs = queuedInputs.get(sessionID);
+        const item = inputs?.get(inboxID);
+        if (!item) {
+            return;
+        }
+        inputs?.delete(inboxID);
+        capture(sessionID, [{ ...item.payload, id: inboxID, type: item.type, time: { created: createdAt } }]);
+    }
+
+    function clearCaptured(sessionID: string, taken: Array<[string, unknown]>): void {
+        const held = captured.get(sessionID);
+        if (!held) {
+            return;
+        }
+        for (const [id, message] of taken) {
+            if (held.get(id) === message) {
+                held.delete(id);
+            }
+        }
+        if (held.size === 0) {
+            captured.delete(sessionID);
+        }
     }
 
     async function registerSession(sessionID: string, waitForStartup = true): Promise<string | undefined> {
@@ -428,6 +537,8 @@ export function createIngestor(deps: {
         const cursorValue = await deps.storage.get(`memento/ingest/${sessionID}`);
         const cursor = typeof cursorValue === "string" ? cursorValue : undefined;
         const context = await deps.loadContext(sessionID);
+        const held = [...(captured.get(sessionID) ?? new Map<string, unknown>())];
+        const removed = removedByCompaction(held, context);
         const forkValue = await deps.storage.get(`memento/fork/${sessionID}`);
         let forkCreated: number | undefined;
         if (typeof forkValue === "string") {
@@ -436,29 +547,25 @@ export function createIngestor(deps: {
                 forkCreated = fork.created;
             }
         }
-        const forkContext = forkCreated === undefined ? context : context.filter((value) => {
-            if (!value || typeof value !== "object" || !("time" in value)) {
-                return true;
-            }
-            const time = value.time;
-            if (!time || typeof time !== "object" || !("created" in time) || typeof time.created !== "number") {
-                return true;
-            }
-            return time.created >= forkCreated;
-        });
+        const forkContext = filterByForkTime(context, forkCreated);
+        const filteredRemoved = filterByForkTime(removed, forkCreated);
         const selection = selectNewMessages(forkContext, cursor);
-        const units = normalizeMessages(selection.messages);
+        const removedMessages = selectNewMessages(filteredRemoved, cursor).messages;
+        const units = normalizeMessages([...removedMessages, ...selection.messages]);
         const recallState = applyRecall(sessionState(sessionID), units);
         const references = recallState.references;
         const recalled = recalledTurns.get(sessionID);
         if (recalled?.size) {
-            applyExplicitRecallReferences(forkContext, units, recalled, references);
+            applyExplicitRecallReferences([...filteredRemoved, ...forkContext], units, recalled, references);
         }
         const batches = packMessages(units, references);
         const totalItems = batches.reduce((sum, batch) => sum + batch.items.length, 0);
         if (totalItems) {
             const hash = createHash("sha256").update(JSON.stringify(batches.map((batch) => ({ items: batch.items, recall: batch.recall })))).digest("hex");
             if (selection.nextCursor === cursor && sessionState(sessionID).lastIngestHash === hash) {
+                if (context.length) {
+                    clearCaptured(sessionID, held);
+                }
                 return;
             }
             for (const [index, batch] of batches.entries()) {
@@ -473,6 +580,9 @@ export function createIngestor(deps: {
                 }
             }
             sessionState(sessionID).lastIngestHash = hash;
+        }
+        if (context.length) {
+            clearCaptured(sessionID, held);
         }
         const committed = sessionState(sessionID);
         committed.turnRecalled = recallState.turnRecalled;
@@ -595,6 +705,8 @@ export function createIngestor(deps: {
         }
         sessions.delete(sessionID);
         recalledTurns.delete(sessionID);
+        captured.delete(sessionID);
+        queuedInputs.delete(sessionID);
     }
 
     async function noteRecall(sessionID: string, recalledText = ""): Promise<void> {
@@ -623,7 +735,7 @@ export function createIngestor(deps: {
         }
     }
 
-    return { handleExecutionSucceeded, flush, flushWithin, idle, forget, markRegistered, ensureRegistered, noteInjection, noteRecall };
+    return { handleExecutionSucceeded, flush, flushWithin, idle, forget, markRegistered, ensureRegistered, noteInjection, noteRecall, capture, noteQueuedInput, noteDeliveredInput };
 }
 
 function applyExplicitRecallReferences(

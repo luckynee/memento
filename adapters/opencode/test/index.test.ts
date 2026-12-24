@@ -668,10 +668,167 @@ test("step ended dispatches ingestion and cleanup stops the subscription", async
             check();
         });
         expect(subscriptionTypes).toContain("session.step.ended");
+        expect(subscriptionTypes).toEqual(expect.arrayContaining(["session.inbox.enqueued", "session.inbox.delivered", "session.compaction.ended"]));
         expect(ingests).toHaveLength(1);
-        expect(hooks).toEqual(["context", "compaction", "prompt"]);
+        expect(hooks).toEqual(["context", "experimental.step", "compaction", "prompt"]);
         if (cleanup) { await cleanup(); }
-        expect(disposedHooks).toEqual(["context", "compaction", "prompt"]);
+        expect(disposedHooks).toEqual(["context", "experimental.step", "compaction", "prompt"]);
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
+
+test("captures step and inbox messages before compaction and ingests both", async () => {
+    const values = new Map<string, unknown>();
+    const hooks = new Map<string, (event: any) => Promise<void>>();
+    const requests: Record<string, unknown>[] = [];
+    const originalFetch = globalThis.fetch;
+    let context: unknown[] = [{
+        id: "assistant-before-compaction",
+        type: "assistant",
+        time: { created: 1 },
+        content: [{ type: "text", text: "finished work" }],
+    }];
+    const queuedEvents: unknown[] = [];
+    let wakeEvent: ((event: unknown) => void) | undefined;
+    const pushEvent = (event: unknown) => {
+        if (wakeEvent) {
+            const wake = wakeEvent;
+            wakeEvent = undefined;
+            wake(event);
+        } else {
+            queuedEvents.push(event);
+        }
+    };
+    globalThis.fetch = (async (url, init) => {
+        if (String(url).endsWith("/v1/continuations/claim")) {
+            return Response.json({ claimed: false });
+        }
+        if (String(url).endsWith("/v1/ingest")) {
+            requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+            return Response.json({ segments: 1, skipped: 0 });
+        }
+        return Response.json({});
+    }) as typeof fetch;
+    const registration = () => ({ async dispose() {} });
+    const ctx = {
+        options: { reconcile: false },
+        location: { project: { id: "p" }, directory: "/project" },
+        storage: {
+            async get(key: string) { return values.get(key); },
+            async set(key: string, value: unknown) { values.set(key, value); },
+        },
+        session: {
+            async get() { return { projectID: "p", location: { directory: "/project" } }; },
+            async context() { return context; },
+            async hook(name: string, handler: (event: any) => Promise<void>) {
+                hooks.set(name, handler);
+                return registration();
+            },
+            instructions: { entry: { async put() {} } },
+        },
+        tool: { async transform() { return registration(); } },
+        command: { async transform() { return registration(); } },
+        event: {
+            async *subscribe(input: { signal: AbortSignal }) {
+                while (!input.signal.aborted) {
+                    const event = queuedEvents.length
+                        ? queuedEvents.shift()
+                        : await new Promise<unknown | undefined>((resolve) => {
+                            wakeEvent = resolve;
+                            input.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+                        });
+                    if (event === undefined) {
+                        return;
+                    }
+                    yield event;
+                }
+            },
+        },
+    } as unknown as Plugin.Context;
+    let cleanup: void | (() => void | Promise<void>) = undefined;
+    try {
+        cleanup = await plugin.setup(ctx);
+        await hooks.get("experimental.step")?.({ sessionID: "s", first: true, messages: context });
+        pushEvent({
+            type: "session.inbox.enqueued",
+            data: {
+                sessionID: "s",
+                inboxID: "background-result",
+                item: {
+                    type: "synthetic",
+                    payload: {
+                        text: '<background-result kind="shell" state="completed" command="CMD">\nOUTPUT\n</background-result>',
+                        description: "CMD",
+                        metadata: { source: "shell", state: "completed" },
+                    },
+                    delivery: "background",
+                },
+            },
+        });
+        pushEvent({ type: "session.inbox.delivered", data: { sessionID: "s", inboxID: "background-result" }, created: 2 });
+        context = [{ id: "compaction", type: "compaction", time: { created: 3 } }];
+        pushEvent({ type: "session.compaction.ended", data: { sessionID: "s" } });
+        await new Promise<void>((resolve, reject) => {
+            let attempts = 0;
+            const check = () => {
+                if (requests.length) {
+                    resolve();
+                } else if (++attempts >= 1000) {
+                    reject(new Error("compaction ingestion did not arrive"));
+                } else {
+                    setTimeout(check, 1);
+                }
+            };
+            check();
+        });
+        const items = requests.flatMap((request) => request.items as Array<{ source_id: string }>);
+        expect(items.map((item) => item.source_id)).toContain("assistant-before-compaction:text:0");
+        expect(items.map((item) => item.source_id)).toContain("background-result");
+    } finally {
+        await cleanup?.();
+        globalThis.fetch = originalFetch;
+    }
+});
+
+test("experimental step hook registration failure does not prevent setup or cleanup", async () => {
+    const values = new Map<string, unknown>();
+    const hooks: string[] = [];
+    const disposed: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({})) as unknown as typeof fetch;
+    const ctx = {
+        options: { reconcile: false },
+        location: { project: { id: "p" }, directory: "/project" },
+        storage: {
+            async get(key: string) { return values.get(key); },
+            async set(key: string, value: unknown) { values.set(key, value); },
+        },
+        session: {
+            async get() { return { projectID: "p", location: { directory: "/project" } }; },
+            async context() { return []; },
+            async hook(name: string) {
+                if (name === "experimental.step") {
+                    throw new Error("unsupported hook");
+                }
+                hooks.push(name);
+                return { async dispose() { disposed.push(name); } };
+            },
+            instructions: { entry: { async put() {} } },
+        },
+        tool: { async transform() { return { async dispose() {} }; } },
+        command: { async transform() { return { async dispose() {} }; } },
+        event: {
+            async *subscribe(input: { signal: AbortSignal }) {
+                await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true }));
+            },
+        },
+    } as unknown as Plugin.Context;
+    try {
+        const cleanup = await plugin.setup(ctx);
+        expect(hooks).toEqual(["context", "compaction", "prompt"]);
+        await cleanup?.();
+        expect(disposed).toEqual(["context", "compaction", "prompt"]);
     } finally {
         globalThis.fetch = originalFetch;
     }
