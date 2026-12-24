@@ -23,6 +23,7 @@
 - **Search ranking:** On the same replay (V6b) at the default k=8, lexical phrases without stopwords and the best sibling chunk inside each hit raised top-8 retrieval on specific questions from 75.5% to 86.4% on holdout and from 78.7% to 88.2% on a fresh question set, with prose up from 89.7% to 94.1%. See [search ranking on the same replay](#search-ranking-on-the-same-replay-33).
 - **Real agent queries:** With the private V6b embedder, not the default Arctic Embed S, the 30 real `memory_search` calls from this developer's history, run as typed against the store as it was then, found a judged full or partial answer in the top 8 for 23 of the 26 that had one stored. On the 53-session replay, agent-written queries scored 71.7-78.8% top 8 against 87.9% for questions written from the excerpt, about the same as the developer message itself (78.4%), because agents mostly passed that message through. Judging the misses for reworded answers adds 2-7 points, and with partials counted they reach 84.6-87.7%; tool output stays about 13 points behind. With the default Arctic Embed S on the same tests, agent-written queries scored 66.4-72.4% top 8 (5-6 points below V6b, prose 9-12 points below) and the real calls found a full or partial answer for 23 of 27. See [real agent queries](#real-agent-queries-2026-12-21) and [default embedder on the same tests](#default-embedder-on-the-same-tests-2026-12-22).
 - **Automatic recall:** Adding matching memories to typed messages raised correct replies on messages that depend on stored facts from 51.7% to 62.5% with the default Arctic Embed S (+10.8, paired 95% interval +6.4 to +15.2) and from 47.8% to 64.0% with the private V6b embedder (+16.2, +12.1 to +20.2), each on 594 runs per arm with Haiku 5.5 and GPT-6 Luna. Input tokens fell by about half and unrelated messages did not measurably change. See [automatic recall](#automatic-recall-2026-12-24).
+- **Shorter search results:** The OpenCode `memory_search` text is 14.7% shorter with no measurable change in answers on 300 questions. See [shorter search results](#shorter-search-results-2026-12-24).
 - **Agents may not search:** In a single-run-per-model test, models skipped memory search on 29 of 60 memory-dependent prompts even with the revised tool description. See [spontaneous memory_search use](#spontaneous-memory_search-use).
 
 The sections below are a detailed experiment log, grouped by topic rather than strictly by date. Each entry records its setup and caveats; comparisons and token totals should not be treated as guarantees or as cost estimates by themselves.
@@ -1041,3 +1042,19 @@ The OpenCode adapter calls `POST /v1/recall` once for each message the developer
   It added text to 80% of the questions, 46% of the work requests and 3.4% of the unrelated messages. All 5 wrong replies on unrelated messages came from messages without added text. On work requests with Luna alone the change was +1.4 [-6.8, +9.5]. In search terms, the fact is in the added text for 66% of 1,422 questions and 37% of 147 work requests (V6b 77% and 33%).
 - **Search is unchanged:** v0.8.1 and this build returned the same 12 results in the same order for all 314 holdout queries tried, with both embedders, at the same speed (about 35 ms median, 48 ms p95) and the same daemon memory (about 241 MB).
 - **Limits:** one developer's projects, and test messages written to depend on a stored fact, so everyday gains will be smaller. The interval on unrelated messages is wide, although 224 of those 232 replies got no added text. Recall missed more than half of the work requests: for about 16% of them the fact never reaches the search candidates.
+
+## Shorter search results (2026-12-24)
+
+The OpenCode `memory_search` tool now heads each result with `[n] kind date minute path` instead of also printing the session id and milliseconds, no longer repeats the query, and replaces lines of 40 or more characters that an earlier result already showed with `[lines shown above]`. The results and their order are unchanged.
+
+- **Setup:** 300 agent-written questions with their real 12 results (V6b, project scope). Gemini 4 Hydrogen (medium) answered each question once per layout. Haiku 5.5 and GPT-6 Luna each judged all 900 replies against the stored fact without seeing the layout. Rules were written before scoring: at least 5% fewer characters, at most 1 point fewer correct replies, and an interval not below -4 points; the shorter of two passing layouts is used.
+
+| Layout | Characters per search | Correct, Haiku judge | Change | Correct, Luna judge | Change |
+| --- | --- | --- | --- | --- | --- |
+| Before | 14,476 | 74.7% | | 79.3% | |
+| Short headers | 13,595 (-6.1%) | 76.0% | +1.3 [-1.3, +4.0] | 80.3% | +1.0 [-2.0, +4.0] |
+| Short headers, no repeated lines (used) | 12,352 (-14.7%) | 75.7% | +1.0 [-2.0, +4.0] | 79.0% | -0.3 [-3.3, +2.7] |
+
+- **Second judge:** added after the Haiku result and before any Luna verdict, because judging 169 of the questions a second time had moved the used layout from -3.0 to +0.6 points. With the first verdicts for those 169 it would be at -1.0, on the limit.
+- **Limits:** one answering model, one developer's store, and answers from given results, not agent runs. This shows no measurable loss, not a gain. In at least one reply the model took `[lines shown above]` for missing text.
+- **Not changed:** MCP and `memento search --framed` keep the session id, because `memory_digest` and `memory_continue` take one.
