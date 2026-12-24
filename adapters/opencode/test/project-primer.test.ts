@@ -135,3 +135,19 @@ test("primer failure logs and freezes empty", async () => {
     expect(f.errors).toHaveLength(1);
     expect(f.activity[0].detail.outcome).toBe("none");
 });
+
+test("agent, model and location changes before the first message keep the primer", async () => {
+    const f = fixture();
+    f.setHistory([{ type: "agent-switched" }, { type: "model-switched" }, { type: "location-switched" }, { type: "system" }, { type: "user" }]);
+    await f.controller.onContext(f.event());
+    expect(f.calls).toEqual(["primer"]);
+});
+
+test("a chat with any earlier work gets no primer", async () => {
+    for (const type of ["assistant", "synthetic", "shell", "skill", "compaction", "idle", "user"]) {
+        const f = fixture();
+        f.setHistory([{ type: "agent-switched" }, { type }, { type: "user" }]);
+        await f.controller.onContext(f.event());
+        expect(f.calls).toEqual([]);
+    }
+});
