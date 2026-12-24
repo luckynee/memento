@@ -19,6 +19,7 @@ function setup(
     overrides: {
         ingest?(value: { session: string; items: IngestItem[]; recall?: { source_ids: string[]; text: string }[] }): Promise<{ segments: number; skipped: number }>;
         putSession?(value: unknown): Promise<void>;
+        lateRetryDelaysMs?: number[];
     } = {},
 ) {
     const values = new Map<string, unknown>();
@@ -59,6 +60,7 @@ function setup(
             logs.push(message);
             errors.push(error);
         },
+        lateRetryDelaysMs: overrides.lateRetryDelaysMs,
     });
     return { ingestor, values, contexts, puts, ingests, errors, logs, activity, setFail(value: boolean) { fail = value; } };
 }
@@ -155,6 +157,132 @@ describe("incremental ingestion", () => {
         fake.ingestor.noteDeliveredInput("s", "inbox", 4);
         await fake.ingestor.flush("s");
         expect(fake.ingests.flatMap((entry) => entry.items.map((item) => item.text))).toContain("shell finished");
+    });
+
+    test("late retries stop after the final unreachable attempt", async () => {
+        let attempts = 0;
+        const fake = setup(undefined, {
+            lateRetryDelaysMs: [1, 1],
+            async ingest() {
+                attempts++;
+                const error = new MementoError("unavailable", "unavailable", undefined, true);
+                if (attempts === 1) {
+                    error.startup = Promise.resolve(false);
+                }
+                throw error;
+            },
+        });
+        fake.contexts.set("s", [user("message")]);
+        await fake.ingestor.handleExecutionSucceeded("s");
+        await Bun.sleep(30);
+        expect(attempts).toBe(3);
+        expect(fake.logs.filter((message) => message.includes("memento is still unreachable"))).toHaveLength(1);
+    });
+
+    test("a second-attempt late retry saves when the daemon becomes reachable", async () => {
+        let attempts = 0;
+        const fake = setup(undefined, {
+            lateRetryDelaysMs: [1, 1],
+            async ingest() {
+                attempts++;
+                if (attempts < 3) {
+                    const error = new MementoError("unavailable", "unavailable", undefined, true);
+                    if (attempts === 1) {
+                        error.startup = Promise.resolve(false);
+                    }
+                    throw error;
+                }
+                return { segments: 1, skipped: 0 };
+            },
+        });
+        fake.contexts.set("s", [user("message")]);
+        await fake.ingestor.handleExecutionSucceeded("s");
+        await Bun.sleep(30);
+        expect(attempts).toBe(3);
+        expect(fake.values.get("memento/ingest/s")).toBe("message");
+        expect(fake.errors).toHaveLength(1);
+    });
+
+    test("late retry uses a successful startup from a later connection failure immediately", async () => {
+        let attempts = 0;
+        const fake = setup(undefined, {
+            lateRetryDelaysMs: [1, 100],
+            async ingest() {
+                attempts++;
+                if (attempts === 1) {
+                    const error = new MementoError("unavailable", "unavailable", undefined, true);
+                    error.startup = Promise.resolve(false);
+                    throw error;
+                }
+                if (attempts === 2) {
+                    const error = new MementoError("unavailable", "unavailable", undefined, true);
+                    error.startup = Promise.resolve(true);
+                    throw error;
+                }
+                return { segments: 1, skipped: 0 };
+            },
+        });
+        fake.contexts.set("s", [user("message")]);
+        await fake.ingestor.handleExecutionSucceeded("s");
+        await Bun.sleep(20);
+        expect(attempts).toBe(3);
+        expect(fake.values.get("memento/ingest/s")).toBe("message");
+    });
+
+    test("stop, forget, and successful flush cancel pending late retries", async () => {
+        for (const cancellation of ["stop", "forget", "flush"] as const) {
+            let attempts = 0;
+            const fake = setup(undefined, {
+                lateRetryDelaysMs: [20],
+                async ingest() {
+                    attempts++;
+                    if (attempts === 1) {
+                        const error = new MementoError("unavailable", "unavailable", undefined, true);
+                        error.startup = Promise.resolve(false);
+                        throw error;
+                    }
+                    return { segments: 1, skipped: 0 };
+                },
+            });
+            fake.contexts.set("s", [user("message")]);
+            await fake.ingestor.handleExecutionSucceeded("s");
+            if (cancellation === "stop") {
+                fake.ingestor.stop();
+            } else if (cancellation === "forget") {
+                await fake.ingestor.forget("s");
+            } else {
+                await fake.ingestor.flush("s");
+            }
+            await Bun.sleep(30);
+            expect(attempts).toBe(cancellation === "flush" ? 2 : 1);
+        }
+    });
+
+    test("forget prevents an in-flight late startup from scheduling another retry", async () => {
+        let attempts = 0;
+        let resolveStartup!: (ready: boolean) => void;
+        const startup = new Promise<boolean>((resolve) => { resolveStartup = resolve; });
+        const fake = setup(undefined, {
+            lateRetryDelaysMs: [1, 10],
+            async ingest() {
+                attempts++;
+                const error = new MementoError("unavailable", "unavailable", undefined, true);
+                if (attempts === 1) {
+                    error.startup = Promise.resolve(false);
+                } else {
+                    error.startup = startup;
+                }
+                throw error;
+            },
+        });
+        fake.contexts.set("s", [user("message")]);
+        await fake.ingestor.handleExecutionSucceeded("s");
+        await Bun.sleep(5);
+        expect(attempts).toBe(2);
+        await fake.ingestor.forget("s");
+        resolveStartup(true);
+        await Bun.sleep(20);
+        expect(attempts).toBe(2);
     });
 
     test("records successful claims, registrations, and sent batches without message content", async () => {

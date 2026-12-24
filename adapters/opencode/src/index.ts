@@ -524,6 +524,7 @@ export default Plugin.define({
             }
         })();
         return async () => {
+            ingestor.stop();
             controller.abort();
             if (reconcileTimer !== undefined) {
                 clearInterval(reconcileTimer);

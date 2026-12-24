@@ -333,12 +333,16 @@ export function createIngestor(deps: {
     project: string;
     activity?: ActivitySink;
     log(message: string, error?: unknown): void;
+    lateRetryDelaysMs?: number[];
 }) {
     const chains = new Map<string, Promise<void>>();
     const retries = new Map<string, Promise<void>>();
     const recalledTurns = new Map<string, Map<string, string>>();
     const captured = new Map<string, Map<string, unknown>>();
     const queuedInputs = new Map<string, Map<string, { type: string; payload: Record<string, unknown> }>>();
+    const lateRetries = new Map<string, { timer: ReturnType<typeof setTimeout>; attempt: number }>();
+    const lateRetryEpochs = new Map<string, number>();
+    let stopped = false;
     const sessions = new Map<string, {
         registered: boolean;
         retryClaim: boolean;
@@ -582,6 +586,7 @@ export function createIngestor(deps: {
                 if (context.length) {
                     clearCaptured(sessionID, held);
                 }
+                cancelLateRetry(sessionID);
                 return;
             }
             for (const [index, batch] of batches.entries()) {
@@ -628,6 +633,7 @@ export function createIngestor(deps: {
         if (selection.nextCursor !== undefined) {
             await deps.storage.set(`memento/ingest/${sessionID}`, selection.nextCursor);
         }
+        cancelLateRetry(sessionID);
     }
 
     function serialize<T>(sessionID: string, action: () => Promise<T>): Promise<T> {
@@ -703,6 +709,7 @@ export function createIngestor(deps: {
                 }
                 if (!ready) {
                     deps.log(`Failed to ingest session ${sessionID}: autostart failed`, error);
+                    scheduleLateRetry(sessionID, 0);
                     return;
                 }
                 recordActivity(deps.activity, { level: "info", event: "ingest", session: sessionID, project: deps.project, detail: { count: 1, reason: "autostart_retry" } });
@@ -724,6 +731,69 @@ export function createIngestor(deps: {
         });
     }
 
+    function scheduleLateRetry(sessionID: string, attempt: number): void {
+        if (stopped || lateRetries.has(sessionID)) {
+            return;
+        }
+        const delays = deps.lateRetryDelaysMs ?? [15_000, 65_000, 300_000];
+        if (attempt >= delays.length) {
+            deps.log(`Failed to ingest session ${sessionID}: memento is still unreachable`);
+            return;
+        }
+        const timer = setTimeout(() => {
+            if (lateRetries.get(sessionID)?.timer !== timer || stopped) {
+                return;
+            }
+            const retryEpoch = lateRetryEpochs.get(sessionID) ?? 0;
+            lateRetries.delete(sessionID);
+            recordActivity(deps.activity, { level: "info", event: "ingest", session: sessionID, project: deps.project, detail: { reason: "late_retry", count: attempt + 1 } });
+            void serialize(sessionID, () => ingestSession(sessionID, false)).then(() => {
+                cancelLateRetry(sessionID);
+            }, (error: unknown) => {
+                if (error instanceof MementoError && error.connectionFailure) {
+                    void (async () => {
+                        let ready = false;
+                        if (error.startup) {
+                            try {
+                                ready = await error.startup;
+                            } catch {
+                                ready = false;
+                            }
+                        }
+                        if (stopped || (lateRetryEpochs.get(sessionID) ?? 0) !== retryEpoch) {
+                            return;
+                        }
+                        if (ready) {
+                            await handleExecutionSucceeded(sessionID);
+                            return;
+                        }
+                        scheduleLateRetry(sessionID, attempt + 1);
+                    })();
+                    return;
+                }
+                deps.log(`Failed to retry ingest for session ${sessionID}`, error);
+            });
+        }, delays[attempt]);
+        timer.unref?.();
+        lateRetries.set(sessionID, { timer, attempt });
+    }
+
+    function cancelLateRetry(sessionID: string): void {
+        const retry = lateRetries.get(sessionID);
+        if (!retry) {
+            return;
+        }
+        clearTimeout(retry.timer);
+        lateRetries.delete(sessionID);
+    }
+
+    function stop(): void {
+        stopped = true;
+        for (const sessionID of lateRetries.keys()) {
+            cancelLateRetry(sessionID);
+        }
+    }
+
     async function idle(): Promise<void> {
         while (chains.size) {
             await Promise.all(chains.values());
@@ -731,10 +801,13 @@ export function createIngestor(deps: {
     }
 
     async function forget(sessionID: string): Promise<void> {
+        lateRetryEpochs.set(sessionID, (lateRetryEpochs.get(sessionID) ?? 0) + 1);
         retries.delete(sessionID);
+        cancelLateRetry(sessionID);
         while (chains.has(sessionID)) {
             await chains.get(sessionID);
         }
+        cancelLateRetry(sessionID);
         sessions.delete(sessionID);
         recalledTurns.delete(sessionID);
         captured.delete(sessionID);
@@ -767,7 +840,7 @@ export function createIngestor(deps: {
         }
     }
 
-    return { handleExecutionSucceeded, flush, flushWithin, idle, forget, markRegistered, ensureRegistered, noteInjection, noteRecall, capture, noteQueuedInput, noteDeliveredInput };
+    return { handleExecutionSucceeded, flush, flushWithin, idle, forget, markRegistered, ensureRegistered, noteInjection, noteRecall, capture, noteQueuedInput, noteDeliveredInput, stop };
 }
 
 function applyExplicitRecallReferences(
