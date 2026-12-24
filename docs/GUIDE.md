@@ -63,7 +63,7 @@ Native setup records its daemon URL. Automatic startup and `memento daemon up` o
 For OpenCode, setup also accepts:
 
 - `--resume on|off`: enable or disable resume compaction. By default, it triggers after more than 60 minutes idle when context is at least approximately 100,000 tokens, keeping the first post-idle request smaller.
-- `--primer on|off`: enable or disable the optional project primer.
+- `--primer on|off`: enable or disable the project primer for every new session; `/memento-new` requests it for one chat either way.
 - `--compaction memento|native`: choose memento's digest-based same-model compaction to avoid a model summarisation request, or use native compaction.
 
 `memento doctor` reports the installed per-harness settings.
@@ -161,6 +161,7 @@ Existing memories are converted in place; nothing needs reinstalling or re-inges
 - Keep working: configured adapters ingest session activity automatically.
 - Switch models in an OpenCode session: the adapter supplies a per-model snapshot instead of replaying the full transcript.
 - Continue an old session in OpenCode with `/memento-continue <harness>/<session>`; a bare session ID means OpenCode.
+- Open a new OpenCode chat with project memory using `/memento-new`, regardless of the `projectPrimer` setting; `/new` stays plain while that option is off.
 - Hand off to the next session with `/memento-handoff [harness]` in OpenCode, or `memento continue --from <harness>/<session> [--to <harness>]` in a shell. The next session in the project claims it on its first event or `SessionStart` hook.
 - Inspect memory from the project directory with `memento search "Why did we raise INGEST_TIMEOUT_MS in adapters/opencode/src/client.ts?"`, `memento stats`, `memento digest`, or `memento sessions lineage --harness <h> --session <ses>`. Ask one full natural-language question per topic with any known identifiers.
 

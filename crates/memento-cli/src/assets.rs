@@ -7,6 +7,7 @@ use crate::CliError;
 pub(super) const OPENCODE_BUNDLE_AVAILABLE: bool = cfg!(memento_opencode_bundle);
 pub(super) static OPENCODE_BUNDLE: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/opencode-index.js"));
+pub(super) static OPENCODE_TUI: &[u8] = include_bytes!("../../../adapters/opencode/src/tui.ts");
 
 pub(super) const SKILLS: &[(&str, &[u8])] = &[
     (
@@ -45,18 +46,20 @@ pub(super) fn write_opencode_plugin(data_dir: &Path) -> Result<PathBuf, CliError
         "version": env!("CARGO_PKG_VERSION"),
         "private": true,
         "type": "module",
-        "exports": { ".": "./index.js" }
+        "exports": { ".": "./index.js", "./tui": "./tui.ts" }
     });
-    let package_path = directory.join("package.json");
     let package_bytes = serde_json::to_vec_pretty(&package)
         .map_err(|error| CliError::other(format!("cannot serialize plugin package: {error}")))?;
-    fs::write(&package_path, package_bytes).map_err(|error| {
-        CliError::other(format!("cannot write {}: {error}", package_path.display()))
-    })?;
-    let bundle_path = directory.join("index.js");
-    fs::write(&bundle_path, OPENCODE_BUNDLE).map_err(|error| {
-        CliError::other(format!("cannot write {}: {error}", bundle_path.display()))
-    })?;
+    for (name, content) in [
+        ("package.json", package_bytes.as_slice()),
+        ("index.js", OPENCODE_BUNDLE),
+        ("tui.ts", OPENCODE_TUI),
+    ] {
+        let path = directory.join(name);
+        fs::write(&path, content).map_err(|error| {
+            CliError::other(format!("cannot write {}: {error}", path.display()))
+        })?;
+    }
     Ok(directory)
 }
 
@@ -86,13 +89,15 @@ mod tests {
     }
 
     #[test]
-    fn plugin_writer_creates_package_and_bundle() {
+    fn plugin_writer_creates_package_bundle_and_tui() {
         let directory = tempfile::tempdir().unwrap();
         let plugin = write_opencode_plugin(directory.path()).unwrap();
         let package: serde_json::Value =
             serde_json::from_slice(&fs::read(plugin.join("package.json")).unwrap()).unwrap();
         assert_eq!(package["name"], "@memento-pool/opencode");
         assert_eq!(package["exports"]["."], "./index.js");
+        assert_eq!(package["exports"]["./tui"], "./tui.ts");
         assert_eq!(fs::read(plugin.join("index.js")).unwrap(), OPENCODE_BUNDLE);
+        assert_eq!(fs::read(plugin.join("tui.ts")).unwrap(), OPENCODE_TUI);
     }
 }

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createProjectPrimerController } from "../src/project-primer";
+import { PRIMER_REQUEST_METADATA } from "../src/tui";
 
 function fixture(options: { budget?: number; maxAgeHours?: number } | false = { budget: 4000, maxAgeHours: 72 }) {
     const values = new Map<string, unknown>([["memento/claimed/new", true]]);
@@ -7,6 +8,8 @@ function fixture(options: { budget?: number; maxAgeHours?: number } | false = { 
     const errors: unknown[] = [];
     const calls: string[] = [];
     const requests: unknown[] = [];
+    const sessionLoads: string[] = [];
+    let metadata: unknown;
     const now = Date.now();
     let primer: {
         harness: string;
@@ -42,15 +45,20 @@ function fixture(options: { budget?: number; maxAgeHours?: number } | false = { 
             async get(key) { return values.get(key); },
             async set(key, value) { values.set(key, value); },
         },
-        async loadSession() { return { fork }; },
+        async loadSession(sessionID) {
+            sessionLoads.push(sessionID);
+            return { fork, metadata };
+        },
         async loadContext() { return history; },
         activity: { record(entry) { activity.push(entry); } },
         log(message, error) { errors.push([message, error]); },
     });
     const event = () => ({ sessionID: "new", system: [] as any[], messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }] });
     return {
-        values, calls, requests, activity, errors, controller, event,
+        values, calls, requests, activity, errors, sessionLoads, controller, event,
         noPrimer() { primer = null; },
+        requestPrimer() { metadata = PRIMER_REQUEST_METADATA; },
+        setMetadata(value: unknown) { metadata = value; },
         setHistory(value: unknown[]) { history = value; },
         setFork(value: unknown) { fork = value; },
         fail() { failure = true; },
@@ -134,6 +142,83 @@ test("primer failure logs and freezes empty", async () => {
     expect(f.values.get("memento/primer/new")).toBe("");
     expect(f.errors).toHaveLength(1);
     expect(f.activity[0].detail.outcome).toBe("none");
+});
+
+test("explicitly requested session gets a primer while the option is off", async () => {
+    const f = fixture(false);
+    f.requestPrimer();
+    const event = f.event();
+    await f.controller.onContext(event);
+    expect(event.messages[0].content[0].text).toContain("<memento-project-primer>");
+    expect(f.requests).toEqual([{
+        harness: "custom-opencode",
+        project: "project",
+        session: "new",
+        maxAgeHours: 8760,
+    }]);
+});
+
+test("requested fork gets nothing", async () => {
+    const f = fixture(false);
+    f.requestPrimer();
+    f.setFork({ sessionID: "source" });
+    await f.controller.onContext(f.event());
+    expect(f.requests).toEqual([]);
+    expect(f.values.get("memento/primer/new")).toBe("");
+});
+
+test("configured primer budget and age override explicit defaults", async () => {
+    const f = fixture({ budget: 1234, maxAgeHours: 24 });
+    f.requestPrimer();
+    await f.controller.onContext(f.event());
+    expect(f.requests).toEqual([{
+        harness: "custom-opencode",
+        project: "project",
+        session: "new",
+        budget: 1234,
+        maxAgeHours: 24,
+    }]);
+});
+
+test("unrequested session metadata is loaded once across context calls", async () => {
+    const f = fixture(false);
+    await f.controller.onContext(f.event());
+    await f.controller.onContext(f.event());
+    expect(f.sessionLoads).toEqual(["new"]);
+    expect(f.activity).toEqual([]);
+});
+
+test("enabled option does not send the explicit one-year age by default", async () => {
+    const f = fixture({});
+    f.setMetadata(undefined);
+    await f.controller.onContext(f.event());
+    expect(f.requests).toEqual([{
+        harness: "custom-opencode",
+        project: "project",
+        session: "new",
+    }]);
+});
+
+test("an explicit request looks back further than the default while the option is on", async () => {
+    const f = fixture({ budget: 1234 });
+    f.requestPrimer();
+    await f.controller.onContext(f.event());
+    expect(f.requests).toEqual([{
+        harness: "custom-opencode",
+        project: "project",
+        session: "new",
+        maxAgeHours: 8760,
+        budget: 1234,
+    }]);
+});
+
+test("a stored primer stays in its session after the option is turned off", async () => {
+    const f = fixture(false);
+    f.values.set("memento/primer/new", "<memento-project-primer>kept</memento-project-primer>");
+    const event = f.event();
+    await f.controller.onContext(event);
+    expect(event.messages[0].content[0].text).toContain("kept");
+    expect(f.calls).toEqual([]);
 });
 
 test("agent, model and location changes before the first message keep the primer", async () => {

@@ -27,7 +27,7 @@ pub(super) fn prompt_opencode_options(context: &mut Context) -> Result<(), CliEr
     if context.primer.is_none() {
         context.primer = Some(
             if Confirm::new()
-                .with_prompt("Include recent project memory in new OpenCode sessions (primer)?")
+                .with_prompt("Include recent project memory in every new OpenCode session (primer)? /memento-new does this for a single chat either way")
                 .default(resolved.primer)
                 .interact()
                 .map_err(prompt_error)?

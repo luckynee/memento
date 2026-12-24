@@ -41,6 +41,7 @@ Alternatively, add the checkout plugin to `opencode.jsonc` manually:
 | `memoryHint` | `false` | Add a constant memory search instruction to every owned primary session request |
 | `autoRecall` | `true` | Search project memory for each message you type and add strong matches to the request before the agent answers; set to `false` to disable |
 | `recordHint` | `true` | Add a constant instruction to record project decisions, constraints, and preferences with `memory_note` to every owned primary session request; set to `false` to disable |
+| `projectPrimer` | disabled | `true` or `{ budget, maxAgeHours }`; add a digest of the most recent earlier session to every new chat; defaults to 4000 characters and 72 hours |
 | `subagentMemory` | `"digest"` | Default subagent mode: `"off"`, `"digest"`, or `"filtered"`; enabled modes inject frozen root memory, and `"filtered"` omits the parent's newest user request and acknowledgement notes shorter than 40 characters |
 | `subagentMemoryAgents` | `{}` | Map agent IDs to `"off"`, `"digest"`, or `"filtered"` to override the default mode; invalid entries are ignored |
 | `subagentDigestBudget` | `12000` | Positive integer character budget for the subagent digest |
@@ -70,6 +71,9 @@ to narrow it, or `global` to search all projects.
 The `memory_note` tool (`text`, `kind` of `decision`, `constraint`, `task` or `note`, optional `key`) stores an explicit note in the root session. Pass a specific stable key such as `release.codename` for a decision that may change; reusing the key replaces the earlier decision, and the result reports the normalized key, what it replaced and similar keys. Typing `decision <key>: <value>` on its own line in a message records the same keyed decision without a tool call.
 `/memento-continue <harness>/<session>` links a session to an earlier session,
 including one from another harness. A bare session ID means `opencode`.
+`/memento-new` is a terminal UI command that opens a new chat with the primer
+regardless of `projectPrimer`; it looks back up to a year unless `maxAgeHours`
+is set. `/new` remains a plain new chat while `projectPrimer` is off.
 `/memento-handoff [<harness>]` flushes the current session and prepares the
 next session in the project to continue it. When a harness is specified, only
 that harness can claim the handoff. A handoff replaces the pending handoff in

@@ -1,7 +1,9 @@
 import { recordActivity, type ActivitySink } from "./activity-log";
 import type { MementoClient } from "./client";
+import { requestsProjectPrimer } from "./tui";
 import { cloneMessage, neutralizeMementoTags, type ConversationMessage, type SystemText } from "./switch";
 
+const EXPLICIT_PRIMER_MAX_AGE_HOURS = 8760;
 const CHAT_SETTING_ENTRY_TYPES = new Set<unknown>(["agent-switched", "model-switched", "location-switched", "system"]);
 
 function hasOnlyFirstUserMessage(history: readonly unknown[]): boolean {
@@ -44,18 +46,20 @@ export function createProjectPrimerController(deps: {
         get(key: string): Promise<unknown>;
         set(key: string, value: string): Promise<unknown>;
     };
-    loadSession(sessionID: string): Promise<{ fork?: unknown }>;
+    loadSession(sessionID: string): Promise<{ fork?: unknown; metadata?: unknown }>;
     loadContext(sessionID: string): Promise<unknown[]>;
     activity?: ActivitySink;
     log(message: string, error?: unknown): void;
 }) {
     const pending = new Map<string, Promise<string>>();
+    const withoutPrimer = new Set<string>();
 
-    async function select(sessionID: string, signal: AbortSignal): Promise<{ text: string; segments: number }> {
+    async function select(sessionID: string, requested: boolean, signal: AbortSignal): Promise<{ text: string; segments: number }> {
         const response = await deps.client.projectPrimer({
             harness: deps.harness,
             project: deps.project,
             session: sessionID,
+            ...(requested ? { maxAgeHours: EXPLICIT_PRIMER_MAX_AGE_HOURS } : {}),
             ...deps.options,
         }, signal);
         const primer = response.primer;
@@ -65,10 +69,17 @@ export function createProjectPrimerController(deps: {
     }
 
     async function load(sessionID: string): Promise<string> {
+        if (withoutPrimer.has(sessionID)) {
+            return "";
+        }
         const key = `memento/primer/${sessionID}`;
         const stored = await deps.storage.get(key);
         if (typeof stored === "string") {
             return stored;
+        }
+        if (!deps.options && !requestsProjectPrimer((await deps.loadSession(sessionID)).metadata)) {
+            withoutPrimer.add(sessionID);
+            return "";
         }
         let result = { text: "", segments: 0 };
         try {
@@ -87,7 +98,7 @@ export function createProjectPrimerController(deps: {
                 }
                 if (claimed === true && !parent && !fork && !cursor && !session.fork
                     && hasOnlyFirstUserMessage(history)) {
-                    return select(sessionID, signal);
+                    return select(sessionID, requestsProjectPrimer(session.metadata), signal);
                 }
                 return result;
             };
@@ -104,9 +115,6 @@ export function createProjectPrimerController(deps: {
     }
 
     async function onContext<M extends ConversationMessage, S extends SystemText>(event: { sessionID: string; system: S[]; messages: M[] }): Promise<void> {
-        if (!deps.options) {
-            return;
-        }
         try {
             let loading = pending.get(event.sessionID);
             if (!loading) {
@@ -131,6 +139,7 @@ export function createProjectPrimerController(deps: {
 
     async function forget(sessionID: string): Promise<void> {
         await pending.get(sessionID)?.catch(() => undefined);
+        withoutPrimer.delete(sessionID);
     }
 
     return { onContext, forget };

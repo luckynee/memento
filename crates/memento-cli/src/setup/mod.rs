@@ -82,7 +82,11 @@ pub struct SetupArgs {
     subagent_memory: Vec<String>,
     #[arg(long, value_enum, help = "OpenCode resume compaction")]
     resume: Option<Toggle>,
-    #[arg(long, value_enum, help = "OpenCode project memory primer")]
+    #[arg(
+        long,
+        value_enum,
+        help = "OpenCode project memory primer in every new session"
+    )]
     primer: Option<Toggle>,
     #[arg(long, value_enum, help = "OpenCode compaction mode")]
     compaction: Option<Compaction>,
