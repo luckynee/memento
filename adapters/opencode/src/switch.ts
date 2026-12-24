@@ -52,6 +52,9 @@ export function partSize(value: unknown): number {
     if (part.type === "tool-call") {
         return jsonSize(part.input ?? null);
     }
+    if (part.type === "media") {
+        return mediaDescription(part).length;
+    }
     if (part.type !== "tool-result") {
         return 0;
     }
@@ -68,7 +71,10 @@ export function partSize(value: unknown): number {
     if (result.type === "content" && Array.isArray(result.value)) {
         return result.value.reduce((total: number, item: unknown) => {
             const entry = record(item);
-            return total + (entry?.type === "text" && typeof entry.text === "string" ? entry.text.length : 0);
+            if (entry?.type === "text" && typeof entry.text === "string") {
+                return total + entry.text.length;
+            }
+            return total + (entry?.type === "file" ? renderToolFile(entry).length : 0);
         }, 0);
     }
     return 0;
@@ -210,6 +216,10 @@ function renderCompactionTurns(
                 lines.push(`[${message.role}] ${renderValue(part.text)}`);
                 continue;
             }
+            if (part.type === "media" && (message.role === "user" || message.role === "assistant")) {
+                lines.push(`[${message.role} attached] ${mediaDescription(part)}, not visible after compaction`);
+                continue;
+            }
             if (part.type !== "tool-call" && part.type !== "tool-result") {
                 continue;
             }
@@ -231,6 +241,8 @@ function renderCompactionTurns(
                     const entry = record(item);
                     if (entry?.type === "text" && typeof entry.text === "string") {
                         lines.push(`[tool result ${label}] ${renderValue(entry.text)}`);
+                    } else if (entry?.type === "file") {
+                        lines.push(`[tool result ${label}] ${renderValue(renderToolFile(entry), false)}, not visible after compaction`);
                     }
                 }
             }
@@ -306,6 +318,26 @@ function renderCompactionTurns(
         retainedStart += missing + 1;
     }
     return render();
+}
+
+function renderToolFile(entry: RecordValue): string {
+    const name = typeof entry.name === "string" ? neutralizeMementoTags(entry.name) : "file";
+    const mime = typeof entry.mime === "string" ? neutralizeMementoTags(entry.mime) : undefined;
+    const uri = typeof entry.uri === "string" && /^https?:\/\//i.test(entry.uri) ? neutralizeMementoTags(entry.uri) : undefined;
+    const location = uri ? ` ${uri}` : "";
+    return `file ${name}${mime ? ` (${mime}${location})` : location}`;
+}
+
+function mediaDescription(part: RecordValue): string {
+    const media = record(part.media);
+    const source = record(media?.source);
+    const filename = typeof part.filename === "string" ? part.filename : undefined;
+    const url = source?.type === "url" && typeof source.url === "string" && /^https?:\/\//i.test(source.url) ? source.url : undefined;
+    const name = neutralizeMementoTags(filename ?? url ?? "file");
+    const mediaTypeValue = typeof media?.mediaType === "string" ? media.mediaType : typeof source?.mediaType === "string" ? source.mediaType : undefined;
+    const mediaType = mediaTypeValue ? neutralizeMementoTags(mediaTypeValue) : undefined;
+    const details = [mediaType, filename && url ? neutralizeMementoTags(url) : undefined].filter(Boolean).join(", ");
+    return `${name}${details ? ` (${details})` : ""}`;
 }
 
 export function dedupeCompactionSummary<M extends ConversationMessage>(messages: M[]): M[] {

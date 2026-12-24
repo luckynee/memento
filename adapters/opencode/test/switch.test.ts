@@ -416,6 +416,32 @@ describe("snapshot rewriting", () => {
 });
 
 describe("recent tail rendering", () => {
+    test("keeps an attachment-only current turn in a compaction summary", () => {
+        const summary = planCompactionSummary({
+            digest: "digest",
+            messages: [{
+                id: "image-request",
+                role: "user",
+                content: [{ type: "media", filename: "screen.png", media: { source: { type: "bytes", data: new Uint8Array([1]), mediaType: "image/png" } } }],
+            }],
+            syntheticIDs: new Set(),
+            sameModel: true,
+            tailUserTurns: 1,
+            tailCharBudget: 512,
+        });
+        expect(summary).toContain("[user attached] screen.png (image/png), not visible after compaction");
+    });
+
+    test("renders media attachments without exposing data URIs", () => {
+        const rendered = renderCurrentTurn([
+            { role: "user", id: "attach", content: [{ type: "media", filename: "screen.png", media: { source: { type: "base64", data: "secret-base64", mediaType: "image/png" }, mediaType: "image/png" } }] },
+            { role: "tool", content: [{ type: "tool-result", toolName: "read", result: { type: "content", value: [{ type: "file", name: "report.txt", mime: "text/plain", uri: "data:text/plain,secret" }] } }] },
+        ], 3000);
+        expect(rendered).toContain("[user attached] screen.png (image/png), not visible after compaction");
+        expect(rendered).toContain("[tool result read] file report.txt (text/plain), not visible after compaction");
+        expect(rendered).not.toContain("secret");
+    });
+
     test("selects recent turns and skips system, reasoning and unknown parts", () => {
         const messages: ConversationMessage[] = [
             message("old", "user", "old"),
