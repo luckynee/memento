@@ -1085,3 +1085,21 @@ Not in a release. v0.9.0 showed the needed fact on 41% of work requests although
 - **When it adds text:** 86% of the work requests, 99% of the questions and 35% of the unrelated messages (5% before), about 6,900 characters each on the unrelated ones.
 - **Latency:** p95 62 ms against 59 ms on a CPU.
 - **Limits:** one developer's projects; Luna finished 760 of its 1,076 runs because of a usage limit, and counts only where both builds finished; no agent runs with Arctic Embed S; agents could read but not run or edit.
+
+## Lessons from real sessions (2026-12-24)
+
+Not in a release. All real `memory_search` calls outside test folders on one developer's machine (48 calls, 54 queries, 11 sessions) were replayed on copies of the live store, each cut to the moment of its search (V6b, 12 results, old and new daemon and plugin).
+
+- **Saving a note:** `memory_note` with a new key embedded the current note of every other key again. On a copy of the live store (about 15,000 segments), 25 notes took a median of 5,169 ms each before and 49 ms after, with identical answers, also with the hint threshold lowered to 0.4 so that 9 of them got a hint.
+- **Named notes:** 11 of the 54 queries contain the exact key of an existing note. That note now comes first and whole; one of them was not in the first 16 results before. In OpenCode at most 3 other results follow, and replaced versions are cut to 200 characters.
+
+| | Before | After |
+| --- | --- | --- |
+| Characters per search, all 54 | 10,798 | 9,135 (-15%) |
+| Characters per search, the 20 that change | 11,771 | 7,279 (-38%) |
+| Answer in the text, those 20, Haiku 5.5 and GPT-6 Luna, two passes each | 20 of 20 | 20 of 20 |
+| Search time, median and p95 | 39.6 / 55.5 ms | 40.9 / 58.1 ms |
+
+- **Tried and dropped, results still in the conversation:** leaving them out made Haiku find an answer in 43 of 54 searches instead of 48 (Luna 44 instead of 42). An agent that searches for something it has seen wants that result.
+- **Tried and dropped, recall for short messages:** for 54 real messages such as "yes" or "proceed", recall was asked with the end of the agent's previous reply plus the message. It would speak on all of them and be useful on 40%, against 75% for longer messages, and no cutoff separates the two.
+- **Limits:** one developer and few searches; the judges read the results, no agent used them. The 300 questions of the layout test above contain no keyed notes and do not change.
