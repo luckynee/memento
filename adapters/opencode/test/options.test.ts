@@ -88,12 +88,12 @@ test("memory hint is enabled only by true", () => {
     expect(resolveOptions({ memoryHint: true }).memoryHint).toBe(true);
 });
 
-test("auto recall is enabled only by true and defaults off", () => {
-    expect(resolveOptions({}).autoRecall).toBe(false);
-    expect(resolveOptions({ autoRecall: true }).autoRecall).toBe(true);
-    for (const autoRecall of [false, null, "true", 1, {}]) {
-        expect(resolveOptions({ autoRecall }).autoRecall).toBe(false);
+test("auto recall is enabled by default and disabled only by false", () => {
+    expect(resolveOptions({}).autoRecall).toBe(true);
+    for (const autoRecall of [undefined, true, null, "false", 0, {}]) {
+        expect(resolveOptions({ autoRecall }).autoRecall).toBe(true);
     }
+    expect(resolveOptions({ autoRecall: false }).autoRecall).toBe(false);
 });
 
 test("record hint is enabled by default and disabled only by false", () => {

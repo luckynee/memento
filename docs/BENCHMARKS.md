@@ -22,6 +22,7 @@
 - **Tool output kept:** On a replay of 53 real OpenCode sessions with the private V6b embedder, keeping up to 8,000 chars of command output and storing shell background results raised top-8 retrieval of facts from the formerly cut output from 32.9% to 68.3% and of background results from 5.9% to 47.1%, while prose fell from 92.7% to 89.9%, which missed the pre-set 2-point bound. See [tool output kept for retrieval](#tool-output-kept-for-retrieval).
 - **Search ranking:** On the same replay (V6b) at the default k=8, lexical phrases without stopwords and the best sibling chunk inside each hit raised top-8 retrieval on specific questions from 75.5% to 86.4% on holdout and from 78.7% to 88.2% on a fresh question set, with prose up from 89.7% to 94.1%. See [search ranking on the same replay](#search-ranking-on-the-same-replay-33).
 - **Real agent queries:** With the private V6b embedder, not the default Arctic Embed S, the 30 real `memory_search` calls from this developer's history, run as typed against the store as it was then, found a judged full or partial answer in the top 8 for 23 of the 26 that had one stored. On the 53-session replay, agent-written queries scored 71.7-78.8% top 8 against 87.9% for questions written from the excerpt, about the same as the developer message itself (78.4%), because agents mostly passed that message through. Judging the misses for reworded answers adds 2-7 points, and with partials counted they reach 84.6-87.7%; tool output stays about 13 points behind. With the default Arctic Embed S on the same tests, agent-written queries scored 66.4-72.4% top 8 (5-6 points below V6b, prose 9-12 points below) and the real calls found a full or partial answer for 23 of 27. See [real agent queries](#real-agent-queries-2026-12-21) and [default embedder on the same tests](#default-embedder-on-the-same-tests-2026-12-22).
+- **Automatic recall:** With the private V6b embedder, adding matching memories to typed messages raised correct replies on messages that depend on stored facts from 47.8% to 64.0% (+16.2, paired 95% interval +12.1 to +20.2; 594 runs per arm, Haiku 5.5 and GPT-6 Luna), with about half the input tokens and no measurable change on unrelated messages. See [automatic recall](#automatic-recall-2026-12-24).
 - **Agents may not search:** In a single-run-per-model test, models skipped memory search on 29 of 60 memory-dependent prompts even with the revised tool description. See [spontaneous memory_search use](#spontaneous-memory_search-use).
 
 The sections below are a detailed experiment log, grouped by topic rather than strictly by date. Each entry records its setup and caveats; comparisons and token totals should not be treated as guarantees or as cost estimates by themselves.
@@ -1011,3 +1012,22 @@ The OpenCode adapter gives a subagent a digest of the parent session. The change
 - **Correct answers:** 50% before, 75% after (+25, paired 95% interval +10 to +42). The other model judged each answer against the stored fact without knowing the arm.
 - **Self-contained tasks:** 8 small tasks, 16 runs per arm: no subagent searched in either arm.
 - **Limits:** small samples, questions that name past work openly, and a fresh parent whose digest held only the question. In real sessions 0 of 57 subagents had searched, mostly because their prompts already held what they needed, so the everyday gain will be smaller.
+
+## Automatic recall (2026-12-24)
+
+The OpenCode adapter calls `POST /v1/recall` once for each message the developer types. When the best project memory is a strong match, up to 4 memories are inserted before the typed text; otherwise nothing is added. No model other than the embedder is involved.
+
+- **Setup:** OpenCode with the v0.8.1 plugin and daemon against the same with recall, both with the project primer, on a copy of the 23,832-segment store (V6b). Haiku 5.5 and GPT-6 Luna (both medium), one run per message, model and arm, 1,652 runs. The other model judged each reply without knowing the arm. The rules for turning recall on by default were written before any reply was scored, the gate and wording were chosen on separate dev messages, and the holdout was run once.
+
+| Holdout messages | Correct, v0.8.1 | Correct, recall | Change (95% interval) | Wrong | Tool calls | Input tokens |
+| --- | --- | --- | --- | --- | --- | --- |
+| Questions about earlier work (150) | 59.0% | 76.3% | +17.3 [+11.3, +23.0] | 20.7% to 12.7% | 3.3 to 0.9 | 76.0k to 31.5k |
+| Work requests that need a stored fact (147) | 36.4% | 51.4% | +15.0 [+9.2, +20.4] | 9.9% to 6.8% | 3.6 to 1.9 | 93.0k to 53.7k |
+| Both | 47.8% | 64.0% | +16.2 [+12.1, +20.2] | 15.3% to 9.8% | 3.4 to 1.4 | 84.4k to 42.5k |
+| Unrelated messages (116) | 57.8% | 58.6% | +0.9 [-7.3, +9.5] | 0.4% to 1.3% | 1.6 to 1.4 | 38.1k to 34.4k |
+
+- **When it adds text:** 87% of the questions, 44% of the work requests, 3.4% of the unrelated messages. On work requests where it stayed silent the change was +3.7 points; where it added text, +29.3.
+- **Real messages:** on 162 real turns it added text to 17%. Two models graded 23 of those: 74% had at least one useful excerpt. The five-word minimum was added after seeing these turns, so this is not an independent check.
+- **Latency:** 31 ms median and 44 ms p95 on the 23,832-segment store on an idle CPU; 46 ms and 68 ms with 10 agents running at once. All 826 calls succeeded.
+- **Default Arctic Embed S, search only:** the fact is in the added text for 66% of 1,422 questions and 37% of 147 work requests (V6b 77% and 33%), and 3.4% of unrelated messages get text. No agent run was done with Arctic.
+- **Limits:** one developer's projects, and test messages written to depend on a stored fact, so everyday gains will be smaller. The interval on unrelated messages is wide, although 224 of those 232 replies got no added text. Recall missed more than half of the work requests: for about 16% of them the fact never reaches the search candidates.
