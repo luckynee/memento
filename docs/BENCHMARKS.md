@@ -1058,3 +1058,30 @@ The OpenCode `memory_search` tool now heads each result with `[n] kind date minu
 - **Second judge:** added after the Haiku result and before any Luna verdict, because judging 169 of the questions a second time had moved the used layout from -3.0 to +0.6 points. With the first verdicts for those 169 it would be at -1.0, on the limit.
 - **Limits:** one answering model, one developer's store, and answers from given results, not agent runs. This shows no measurable loss, not a gain. In at least one reply the model took `[lines shown above]` for missing text.
 - **Not changed:** MCP and `memento search --framed` keep the session id, because `memory_digest` and `memory_continue` take one.
+
+## Recall that speaks up more often (2026-12-24)
+
+Not in a release. v0.9.0 showed the needed fact on 41% of work requests although search had it in the first 4 results for about 62%. Recall now uses a cutoff of 0.05 instead of 0.35 and 6 memories instead of 4, ranks earlier user messages and to-do lists below the agent's own notes, and puts near copies behind other hits. `/v1/search` is unchanged.
+
+- **Setup:** v0.9.0 against this build, same plugin, on a copy of the 23,832-segment store. New work requests (268), unused questions (120) and unrelated messages (150), locked before any tuning result. Settings were chosen on other messages, the rules were written first, and the test was run once.
+- **Fact in the added text** (exact wording):
+
+| Messages | V6b, v0.9.0 | V6b, new | Change (95% interval) | Arctic Embed S, v0.9.0 | Arctic Embed S, new | Change (95% interval) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Work requests (268) | 41.4% | 61.6% | +20.1 [+15.7, +25.0] | 37.3% | 59.7% | +22.4 [+17.2, +27.2] |
+| Other unused questions (1,302) | 76.3% | 85.6% | +9.3 [+7.5, +11.1] | 65.4% | 78.4% | +13.1 [+11.1, +15.1] |
+
+- **Agent replies**, V6b, Haiku 5.5 and GPT-6 Luna (both medium), 1,836 runs, each judged by the other model without knowing the build:
+
+| Messages | Correct, v0.9.0 | Correct, new | Change (95% interval) | Confidently wrong |
+| --- | --- | --- | --- | --- |
+| Work requests (268) | 42.5% | 47.8% | +5.0 [-0.4, +10.4] | 9.0% to 8.7% |
+| Questions (120) | 78.7% | 85.4% | +8.8 [+2.5, +15.4] | 6.7% to 7.3% |
+| Both (388) | 53.8% | 59.6% | +6.2 [+2.1, +10.6] | 8.3% to 8.3% |
+| Unrelated (150) | 64.8% | 66.5% | +0.7 [-8.0, +9.3] | 0.4% to 0.9% |
+
+- **One rule failed:** the change on work requests had to have an interval above zero, and it starts at -0.4. The other rules passed. The gain on work requests is therefore likely but not shown.
+- **Why so little of +20 becomes +5:** only 76 of 391 work request pairs newly got the fact. With the fact in the text, replies are right 59% of the time.
+- **When it adds text:** 86% of the work requests, 99% of the questions and 35% of the unrelated messages (5% before), about 6,900 characters each on the unrelated ones.
+- **Latency:** p95 62 ms against 59 ms on a CPU.
+- **Limits:** one developer's projects; Luna finished 760 of its 1,076 runs because of a usage limit, and counts only where both builds finished; no agent runs with Arctic Embed S; agents could read but not run or edit.
