@@ -26,6 +26,8 @@ pub(crate) struct SessionUpdate {
     pub(crate) require_parent: bool,
     #[serde(default)]
     pub(crate) parent_if_unset: bool,
+    #[serde(default)]
+    pub(crate) moved: bool,
 }
 
 pub(crate) async fn list_sessions(
@@ -68,9 +70,10 @@ pub(crate) async fn merge_session(
     {
         return Ok(existing);
     }
-    if existing
-        .as_ref()
-        .is_some_and(|record| record.project != update.project)
+    if !update.moved
+        && existing
+            .as_ref()
+            .is_some_and(|record| record.project != update.project)
     {
         return Err(ServiceError::CrossProject);
     }
@@ -191,7 +194,9 @@ async fn validate_parent(
     {
         return Err(ServiceError::ParentUnavailable);
     }
-    if parent_record.is_some_and(|parent| parent.project != record.project) {
+    if update.parent.is_some()
+        && parent_record.is_some_and(|parent| parent.project != record.project)
+    {
         return Err(ServiceError::CrossProject);
     }
     validate_link(&child, &parent, links)

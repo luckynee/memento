@@ -364,6 +364,18 @@ export function createIngestor(deps: {
         sessionState(sessionID).registered = true;
     }
 
+    async function rehomeSession(sessionID: string, waitForStartup: boolean): Promise<void> {
+        const identity = { harness: deps.harness, project: deps.project, session: sessionID };
+        await deps.client.putSession({ ...identity, moved: true }, waitForStartup);
+        recordActivity(deps.activity, {
+            level: "info",
+            event: "ownership",
+            session: sessionID,
+            project: deps.project,
+            detail: { outcome: "moved" },
+        });
+    }
+
     function capture(sessionID: string, messages: unknown[]): void {
         const held = captured.get(sessionID) ?? new Map<string, unknown>();
         captured.delete(sessionID);
@@ -510,14 +522,18 @@ export function createIngestor(deps: {
                     ...(fork && !hasClaimedParent ? { parent_harness: deps.harness, parent: fork.sessionID, parent_cutoff: new Date(fork.created).toISOString(), require_parent: true } : {}),
                 }, waitForStartup);
             } catch (error) {
-                if (!fork || hasClaimedParent || !(error instanceof MementoError) || error.code !== "parent_unavailable") {
-                    throw error;
+                if (error instanceof MementoError && error.code === "cross_project") {
+                    await rehomeSession(sessionID, waitForStartup);
+                } else {
+                    if (!fork || hasClaimedParent || !(error instanceof MementoError) || error.code !== "parent_unavailable") {
+                        throw error;
+                    }
+                    if (!deps.storage.remove) {
+                        throw new Error(`Cannot clear fork state for session ${sessionID}`);
+                    }
+                    await deps.storage.remove(`memento/fork/${sessionID}`);
+                    await deps.client.putSession(identity, waitForStartup);
                 }
-                if (!deps.storage.remove) {
-                    throw new Error(`Cannot clear fork state for session ${sessionID}`);
-                }
-                await deps.storage.remove(`memento/fork/${sessionID}`);
-                await deps.client.putSession(identity, waitForStartup);
             }
             recordActivity(deps.activity, { level: "info", event: "register", session: sessionID, project: deps.project });
             if (state.retryClaim) {
@@ -572,7 +588,23 @@ export function createIngestor(deps: {
                 const items = batch.items;
                 if (items.length) {
                     const started = Date.now();
-                    const result = await deps.client.ingest({ harness: deps.harness, project: deps.project, session: sessionID, items, ...(batch.recall.length ? { recall: batch.recall } : {}) }, waitForStartup);
+                    const payload = {
+                        harness: deps.harness,
+                        project: deps.project,
+                        session: sessionID,
+                        items,
+                        ...(batch.recall.length ? { recall: batch.recall } : {}),
+                    };
+                    let result: Awaited<ReturnType<MementoClient["ingest"]>>;
+                    try {
+                        result = await deps.client.ingest(payload, waitForStartup);
+                    } catch (error) {
+                        if (!(error instanceof MementoError) || error.code !== "cross_project") {
+                            throw error;
+                        }
+                        await rehomeSession(sessionID, waitForStartup);
+                        result = await deps.client.ingest(payload, waitForStartup);
+                    }
                     recordActivity(deps.activity, { level: "info", event: "ingest", session: sessionID, project: deps.project, detail: { items: items.length, segments: result.segments, skipped: result.skipped, durationMs: Date.now() - started, ...(batches.length > 1 ? { batch: index + 1, batches: batches.length } : {}) } });
                 }
                 if (index < batches.length - 1 && batch.cursor !== undefined) {

@@ -419,6 +419,238 @@ async fn recalled_assistant_demotes_latest_question_in_window() {
 }
 
 #[tokio::test]
+async fn moved_session_keeps_cross_project_segments_and_collects_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(
+        Store::sqlite(directory.path().join("moved.db"), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    let (address, server) = start_http_server(
+        Config {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            sqlite_path: directory.path().join("moved.db"),
+            token: None,
+            cache_dir: None,
+            duplicate_cosine_threshold: 0.95,
+            duplicate_jaccard_threshold: 0.8,
+            possible_previous_threshold: memento_core::key::POSSIBLE_PREVIOUS_THRESHOLD,
+            stale_secs: 7 * 86_400,
+            stale_sweep_secs: 3600,
+            idle_exit_secs: 0,
+            lock_path: None,
+        },
+        Arc::clone(&store),
+    )
+    .await;
+    let ingest =
+        |project: &'static str, session: &'static str, source: &'static str, text: &'static str| {
+            json!({
+                "harness":"h","project":project,"session":session,
+                "items":[{"source_id":source,"ts":"2026-01-01T00:00:00Z","role":"user","text":text}]
+            })
+        };
+    let parent = request(
+        &address,
+        "POST",
+        "/v1/ingest",
+        None,
+        &ingest(
+            "old",
+            "parent",
+            "parent-fact",
+            "parent fact from the old project",
+        )
+        .to_string(),
+    )
+    .await;
+    assert_eq!(parent.0, 200);
+    assert_eq!(
+        request(
+            &address,
+            "PUT",
+            "/v1/sessions",
+            None,
+            &json!({"harness":"h","project":"old","session":"chat","parent":"parent"}).to_string(),
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        request(
+            &address,
+            "POST",
+            "/v1/ingest",
+            None,
+            &ingest("old", "chat", "old-fact", "unique old project memory").to_string(),
+        )
+        .await
+        .0,
+        200
+    );
+    let rejected_ingest = request(
+        &address,
+        "POST",
+        "/v1/ingest",
+        None,
+        &ingest(
+            "new",
+            "chat",
+            "rejected-fact",
+            "rejected cross project memory",
+        )
+        .to_string(),
+    )
+    .await;
+    assert_eq!(rejected_ingest.1["error"]["code"], "cross_project");
+    let rejected_move = request(
+        &address,
+        "PUT",
+        "/v1/sessions",
+        None,
+        &json!({"harness":"h","project":"new","session":"chat"}).to_string(),
+    )
+    .await;
+    assert_eq!(rejected_move.1["error"]["code"], "cross_project");
+    let moved = request(
+        &address,
+        "PUT",
+        "/v1/sessions",
+        None,
+        &json!({"harness":"h","project":"new","session":"chat","moved":true}).to_string(),
+    )
+    .await;
+    assert_eq!(moved.0, 200);
+    assert_eq!(moved.1["project"], "new");
+    assert_eq!(
+        request(
+            &address,
+            "POST",
+            "/v1/ingest",
+            None,
+            &ingest("new", "chat", "new-fact", "unique new project memory").to_string(),
+        )
+        .await
+        .0,
+        200
+    );
+    let old_ingest = request(
+        &address,
+        "POST",
+        "/v1/ingest",
+        None,
+        &ingest("old", "chat", "old-again", "another old project memory").to_string(),
+    )
+    .await;
+    assert_eq!(old_ingest.1["error"]["code"], "cross_project");
+
+    for (project, expected, unexpected) in [
+        (
+            "old",
+            "unique old project memory",
+            "unique new project memory",
+        ),
+        (
+            "new",
+            "unique new project memory",
+            "unique old project memory",
+        ),
+    ] {
+        let search = request(
+            &address,
+            "POST",
+            "/v1/search",
+            None,
+            &json!({
+                "harness":"h","project":project,"session":"chat",
+                "query":"unique project memory","scope":"project","k":50
+            })
+            .to_string(),
+        )
+        .await;
+        let text = search.1["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| hit["text"].as_str().unwrap_or_default())
+            .collect::<String>();
+        assert!(text.contains(expected));
+        assert!(!text.contains(unexpected));
+    }
+    let digest = request(
+        &address,
+        "GET",
+        "/v1/digest?harness=h&project=new&session=chat",
+        None,
+        "",
+    )
+    .await;
+    assert_eq!(digest.0, 200);
+    assert!(
+        digest.1["text"]
+            .as_str()
+            .unwrap()
+            .contains("unique old project memory")
+    );
+    assert!(
+        digest.1["text"]
+            .as_str()
+            .unwrap()
+            .contains("unique new project memory")
+    );
+    assert!(
+        digest.1["text"]
+            .as_str()
+            .unwrap()
+            .contains("parent fact from the old project")
+    );
+    let session_search = request(
+        &address,
+        "POST",
+        "/v1/search",
+        None,
+        &json!({
+            "harness":"h","project":"new","session":"chat",
+            "query":"unique project memory","scope":"session","k":50
+        })
+        .to_string(),
+    )
+    .await;
+    let text = session_search.1["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["text"].as_str().unwrap_or_default())
+        .collect::<String>();
+    assert!(text.contains("unique old project memory"));
+    assert!(text.contains("unique new project memory"));
+
+    let released = request(
+        &address,
+        "POST",
+        "/v1/sessions/release",
+        None,
+        &json!({"harness":"h","project":"new","session":"chat","reason":"deleted"}).to_string(),
+    )
+    .await;
+    assert_eq!(released.0, 200);
+    let remaining = store
+        .scroll_segments(&mementod::store::ScopeFilter {
+            sessions: Some(vec![memento_core::lineage::SessionKey {
+                harness: "h".into(),
+                session: "chat".into(),
+            }]),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(remaining.is_empty());
+    server.abort();
+}
+
+#[tokio::test]
 async fn shutdown_endpoint_requires_token_and_loopback() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("shutdown.db");

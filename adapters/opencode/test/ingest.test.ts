@@ -64,6 +64,55 @@ function setup(
 }
 
 describe("incremental ingestion", () => {
+    test("re-homes once after cross-project ingest and retries the same payload", async () => {
+        let calls = 0;
+        const fake = setup(undefined, {
+            async ingest() {
+                calls++;
+                if (calls === 1) {
+                    throw new MementoError("moved", "cross_project", 409);
+                }
+                return { segments: 1, skipped: 0 };
+            },
+        });
+        fake.contexts.set("s", [user("message")]);
+        await fake.ingestor.flush("s");
+        expect(fake.puts.filter((value) => Boolean(value && typeof value === "object" && "moved" in value))).toEqual([
+            { harness: "opencode", project: "p", session: "s", moved: true },
+        ]);
+        expect(calls).toBe(2);
+    });
+
+    test("propagates a second cross-project ingest failure", async () => {
+        const fake = setup(undefined, {
+            async ingest() {
+                throw new MementoError("moved", "cross_project", 409);
+            },
+        });
+        fake.contexts.set("s", [user("message")]);
+        await expect(fake.ingestor.flush("s")).rejects.toMatchObject({ code: "cross_project" });
+        expect(fake.puts.filter((value) => Boolean(value && typeof value === "object" && "moved" in value))).toEqual([
+            { harness: "opencode", project: "p", session: "s", moved: true },
+        ]);
+    });
+
+    test("re-homes registration without sending fork parent fields", async () => {
+        let puts = 0;
+        const fake = setup(undefined, {
+            async putSession() {
+                puts++;
+                if (puts === 1) {
+                    throw new MementoError("moved", "cross_project", 409);
+                }
+            },
+        });
+        await fake.ingestor.ensureRegistered("s");
+        expect(fake.puts).toEqual([
+            { harness: "opencode", project: "p", session: "s" },
+            { harness: "opencode", project: "p", session: "s", moved: true },
+        ]);
+    });
+
     test("recovers captured messages removed by compaction before post-compaction messages", async () => {
         const fake = setup();
         const finished = assistant("finished", "answer");

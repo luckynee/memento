@@ -131,6 +131,11 @@ export function createSessionOwnership(deps: {
         sessions.delete(sessionID);
         pending.delete(sessionID);
     };
+    ownsSession.clear = (): void => {
+        sessions.clear();
+        pending.clear();
+        reportedProjectDrift.clear();
+    };
 
     return ownsSession;
 }

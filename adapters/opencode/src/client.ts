@@ -52,6 +52,7 @@ export type SessionIdentity = {
 export const SESSION_IDENTITY_REQUIRED_KEYS = ["harness", "project", "session"] as const;
 
 export type SessionRecord = SessionIdentity & {
+    moved?: boolean;
     parent?: string | null;
     parent_harness?: string | null;
     parent_cutoff?: string | null;
@@ -64,7 +65,7 @@ export type SessionRecord = SessionIdentity & {
     deleted_reason?: string | null;
     collected_at?: string | null;
 };
-export const SESSION_RECORD_OPTIONAL_KEYS = ["parent", "parent_harness", "parent_cutoff", "retention", "title", "created", "last_active_at", "deleted_at", "deleted_reason", "collected_at"] as const;
+export const SESSION_RECORD_OPTIONAL_KEYS = ["moved", "parent", "parent_harness", "parent_cutoff", "retention", "title", "created", "last_active_at", "deleted_at", "deleted_reason", "collected_at"] as const;
 export const SESSION_RECORD_REQUIRED_KEYS = ["harness", "project", "session"] as const;
 export type ProjectPrimerResponse = {
     primer: ProjectPrimer | null;

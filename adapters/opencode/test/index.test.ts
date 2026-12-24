@@ -668,7 +668,7 @@ test("step ended dispatches ingestion and cleanup stops the subscription", async
             check();
         });
         expect(subscriptionTypes).toContain("session.step.ended");
-        expect(subscriptionTypes).toEqual(expect.arrayContaining(["session.inbox.enqueued", "session.inbox.delivered", "session.compaction.ended"]));
+        expect(subscriptionTypes).toEqual(expect.arrayContaining(["session.inbox.enqueued", "session.inbox.delivered", "session.compaction.ended", "session.moved"]));
         expect(ingests).toHaveLength(1);
         expect(hooks).toEqual(["context", "experimental.step", "compaction", "prompt"]);
         if (cleanup) { await cleanup(); }
@@ -830,6 +830,97 @@ test("experimental step hook registration failure does not prevent setup or clea
         await cleanup?.();
         expect(disposed).toEqual(["context", "compaction", "prompt"]);
     } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
+
+test("session moved hands a session to the instance of its new directory", async () => {
+    const values = new Map<string, unknown>();
+    const requests: string[] = [];
+    const originalFetch = globalThis.fetch;
+    let directory = "/foreign";
+    let wakeEvent: ((event: unknown) => void) | undefined;
+    const eventQueue: unknown[] = [];
+    globalThis.fetch = (async (url) => {
+        requests.push(String(url));
+        if (String(url).endsWith("/v1/continuations/claim")) {
+            return Response.json({ claimed: false });
+        }
+        if (String(url).endsWith("/v1/ingest")) {
+            return Response.json({ segments: 1, skipped: 0 });
+        }
+        return Response.json({});
+    }) as typeof fetch;
+    const ctx = {
+        options: { reconcile: false },
+        location: { project: { id: "p" }, directory: "/project" },
+        storage: {
+            async get(key: string) { return values.get(key); },
+            async set(key: string, value: unknown) { values.set(key, value); },
+        },
+        session: {
+            async get() { return { projectID: "other", location: { directory } }; },
+            async context() { return [{ id: `message-in${directory}`, type: "user", time: { created: 1 }, text: "hello" }]; },
+            async hook() { return { async dispose() {} }; },
+            instructions: { entry: { async put() {} } },
+        },
+        tool: { async transform() { return { async dispose() {} }; } },
+        command: { async transform() { return { async dispose() {} }; } },
+        event: {
+            async *subscribe(input: { signal: AbortSignal }) {
+                while (!input.signal.aborted) {
+                    const event = eventQueue.length ? eventQueue.shift() : await new Promise<unknown | undefined>((resolve) => {
+                        wakeEvent = resolve;
+                        input.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+                    });
+                    if (event === undefined) {
+                        return;
+                    }
+                    yield event;
+                }
+            },
+        },
+    } as unknown as Plugin.Context;
+    const send = (event: unknown) => {
+        const wake = wakeEvent;
+        if (wake) {
+            wakeEvent = undefined;
+            wake(event);
+        } else {
+            eventQueue.push(event);
+        }
+    };
+    let cleanup: void | (() => void | Promise<void>) = undefined;
+    try {
+        cleanup = await plugin.setup(ctx);
+        send({ type: "session.execution.succeeded", data: { sessionID: "s" } });
+        await Bun.sleep(5);
+        expect(requests.some((url) => url.endsWith("/v1/ingest"))).toBe(false);
+        directory = "/project";
+        send({ type: "session.moved", data: { sessionID: "s", location: { directory }, projectID: "p", subpath: "" } });
+        send({ type: "session.execution.succeeded", data: { sessionID: "s" } });
+        await new Promise<void>((resolve, reject) => {
+            let attempts = 0;
+            const check = () => {
+                if (requests.some((url) => url.endsWith("/v1/ingest"))) {
+                    resolve();
+                } else if (++attempts >= 1000) {
+                    reject(new Error("moved session was not ingested"));
+                } else {
+                    setTimeout(check, 1);
+                }
+            };
+            check();
+        });
+        await Bun.sleep(5);
+        const savedWhileOwned = requests.filter((url) => url.endsWith("/v1/ingest")).length;
+        directory = "/elsewhere";
+        send({ type: "session.moved", data: { sessionID: "s", location: { directory }, projectID: "other", subpath: "" } });
+        send({ type: "session.execution.succeeded", data: { sessionID: "s" } });
+        await Bun.sleep(20);
+        expect(requests.filter((url) => url.endsWith("/v1/ingest"))).toHaveLength(savedWhileOwned);
+    } finally {
+        await cleanup?.();
         globalThis.fetch = originalFetch;
     }
 });

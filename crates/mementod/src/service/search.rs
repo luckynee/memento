@@ -84,6 +84,10 @@ pub(crate) async fn search_hits_with_limits(
             session: record.session.clone(),
         })
         .collect::<HashSet<_>>();
+    let requested_session_in_project = matches!(request.scope, Scope::Session | Scope::Lineage)
+        && records
+            .iter()
+            .any(|record| record.harness == request.harness && record.session == request.session);
     let mut lineage = lineage;
     if let Some(keys) = &mut lineage {
         keys.retain(|ancestor| !hidden.contains(&ancestor.key));
@@ -100,7 +104,8 @@ pub(crate) async fn search_hits_with_limits(
     }
     let filter = ScopeFilter {
         harness: None,
-        project: (request.scope != Scope::Global).then_some(request.project.clone()),
+        project: (request.scope != Scope::Global && !requested_session_in_project)
+            .then_some(request.project.clone()),
         session: None,
         sessions: None,
         lineage,

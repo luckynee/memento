@@ -36,6 +36,11 @@ pub(crate) async fn render_session_digest(
             })
         })
         .collect::<Vec<_>>();
+    let requested_session_in_project = lineage.first().is_some_and(|requested| {
+        records.iter().any(|record| {
+            record.harness == requested.key.harness && record.session == requested.key.session
+        })
+    });
     if lineage.is_empty() {
         return Ok(render_digest_with_profile(
             &DigestInput {
@@ -51,7 +56,7 @@ pub(crate) async fn render_session_digest(
     let segments = store
         .scroll_segments(&ScopeFilter {
             lineage: Some(lineage.clone()),
-            project: Some(project.to_owned()),
+            project: (!requested_session_in_project).then(|| project.to_owned()),
             ..Default::default()
         })
         .await

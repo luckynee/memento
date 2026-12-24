@@ -4,6 +4,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSessionOwnership } from "../src/session-ownership";
 
+test("clear prevents pending ownership lookups from populating the cache", async () => {
+    let calls = 0;
+    let resolveSession: ((value: { projectID: string }) => void) | undefined;
+    const ownsSession = createSessionOwnership({
+        getSession: async () => {
+            calls++;
+            return new Promise((resolve) => { resolveSession = resolve; });
+        },
+        projectID: "project",
+        directory: "/project",
+        log() {},
+    });
+    const pending = ownsSession("session");
+    await Promise.resolve();
+    ownsSession.clear();
+    resolveSession?.({ projectID: "project" });
+    expect(await pending).toBe(true);
+    const second = ownsSession("session");
+    await Promise.resolve();
+    resolveSession?.({ projectID: "project" });
+    expect(await second).toBe(true);
+    expect(calls).toBe(2);
+});
+
 test("caches owned and foreign sessions and bounds the cache", async () => {
     const calls = new Map<string, number>();
     const ownsSession = createSessionOwnership({

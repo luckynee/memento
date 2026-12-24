@@ -102,6 +102,7 @@ pub(crate) async fn claim_continuation(
             title: None,
             require_parent: false,
             parent_if_unset: false,
+            moved: false,
         },
     )
     .await?;

@@ -110,7 +110,7 @@ pub(crate) async fn collect_project(
             break;
         };
         let key = session_key(&records[index]);
-        delete_collected_segments(store, project, &records[index]).await?;
+        delete_collected_segments(store, &records[index]).await?;
         slots = delete_continuations_of(store, slots, &key).await?;
         records[index].collected_at = Some(now);
         store
@@ -125,16 +125,14 @@ pub(crate) async fn collect_project(
 
 async fn delete_collected_segments(
     store: &Store,
-    project: &str,
     record: &memento_core::protocol::SessionRecord,
 ) -> Result<(), ServiceError> {
     let key = session_key(record);
     let deleted = if is_stale_expiry(record) {
-        store.delete_non_durable_segments(project, &key).await
+        store.delete_non_durable_segments(&key).await
     } else {
         store
             .delete_segments(&ScopeFilter {
-                project: Some(project.to_owned()),
                 sessions: Some(vec![key]),
                 ..Default::default()
             })
@@ -175,7 +173,7 @@ async fn delete_expired_collected(
         let past_retention = record.collected_at.is_some_and(|collected| {
             now.signed_duration_since(collected) > chrono::Duration::days(COLLECTED_RETENTION_DAYS)
         });
-        if past_retention && !holds_retained_segments(store, project, &record).await? {
+        if past_retention && !holds_retained_segments(store, &record).await? {
             expired.push(session_key(&record));
         }
     }
@@ -194,7 +192,6 @@ async fn delete_expired_collected(
 
 async fn holds_retained_segments(
     store: &Store,
-    project: &str,
     record: &memento_core::protocol::SessionRecord,
 ) -> Result<bool, ServiceError> {
     if !is_stale_expiry(record) {
@@ -202,7 +199,6 @@ async fn holds_retained_segments(
     }
     let retained = store
         .count_segments(&ScopeFilter {
-            project: Some(project.to_owned()),
             sessions: Some(vec![session_key(record)]),
             ..Default::default()
         })

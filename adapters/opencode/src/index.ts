@@ -469,9 +469,16 @@ export default Plugin.define({
             while (!controller.signal.aborted) {
                 try {
                     for await (const event of ctx.event.subscribe({
-                        types: ["session.execution.succeeded", "session.step.ended", "session.model.selected", "session.deleted", "session.inbox.enqueued", "session.inbox.delivered", "session.compaction.ended"],
+                        types: ["session.execution.succeeded", "session.step.ended", "session.model.selected", "session.deleted", "session.inbox.enqueued", "session.inbox.delivered", "session.compaction.ended", "session.moved"],
                         signal: controller.signal,
                     })) {
+                        if (event.type === "session.moved") {
+                            ownsSession.clear();
+                            if (!await ownsSession(event.data.sessionID)) {
+                                void ingestor.forget(event.data.sessionID);
+                            }
+                            continue;
+                        }
                         if (event.type === "session.inbox.enqueued") {
                             if (await ownsSession(event.data.sessionID)) {
                                 ingestor.noteQueuedInput(event.data.sessionID, event.data.inboxID, event.data.item);
