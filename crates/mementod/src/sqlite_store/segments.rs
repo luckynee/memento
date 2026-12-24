@@ -54,9 +54,12 @@ impl SqliteStore {
             let stored = stored
                 .get(&segment.id)
                 .filter(|stored| stored.text == segment.text);
-            let vector = stored
-                .filter(|stored| stored.question.as_ref() == question)
-                .map(|stored| stored.vector.clone());
+            let vector = stored.and_then(|stored| match (&stored.question, question) {
+                (Some(_), None) => stored.plain_vector.clone(),
+                (stored_question, _) => {
+                    (stored_question.as_ref() == question).then(|| stored.vector.clone())
+                }
+            });
             if vector.is_none() {
                 let text = match question {
                     Some(question) => question_embedding_text(question, &segment.text),
@@ -115,6 +118,19 @@ impl SqliteStore {
                 })
             })
             .collect()
+    }
+
+    pub async fn plain_vectors(&self, segments: &[Segment]) -> Result<Vec<Vec<f32>>> {
+        let mut vectors = Vec::with_capacity(segments.len());
+        for batch in segments.chunks(64) {
+            vectors.extend(
+                self.batch_vectors(batch, &HashMap::new())
+                    .await?
+                    .into_iter()
+                    .map(|resolved| resolved.vector),
+            );
+        }
+        Ok(vectors)
     }
 
     pub async fn upsert_segments(&self, segments: &[Segment]) -> Result<()> {

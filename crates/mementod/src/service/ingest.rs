@@ -288,7 +288,7 @@ async fn keyed_note_infos(
             .map(|segment| (&segment.harness, &segment.session, &segment.source_id))
             .collect::<HashSet<_>>()
             .len();
-        let replaced_preview = latest_note_text(&earlier).map(|text| preview(&text, 80));
+        let replaced_preview = latest_note(&earlier).map(|note| preview(&note.text, 80));
         let possible_previous = if earlier.is_empty() {
             possible_previous_note(
                 store,
@@ -321,11 +321,10 @@ async fn possible_previous_note(
     written_sources: &HashSet<(&str, &str, &str)>,
     threshold: f32,
 ) -> Result<Option<PossiblePrevious>, ServiceError> {
-    let Some(new_text) = written
+    let Some(new_note) = written
         .iter()
         .filter(|segment| segment.key.as_deref() == Some(key))
         .min_by_key(|segment| segment.chunk_index)
-        .map(|segment| segment.text.clone())
     else {
         return Ok(None);
     };
@@ -345,30 +344,30 @@ async fn possible_previous_note(
     }
     let candidates = by_key
         .into_iter()
-        .filter_map(|(existing_key, group)| {
-            latest_note_text(&group).map(|text| (existing_key, text))
-        })
+        .filter_map(|(existing_key, group)| latest_note(&group).map(|note| (existing_key, note)))
         .collect::<Vec<_>>();
     if candidates.is_empty() {
         return Ok(None);
     }
-    let mut texts = vec![new_text];
-    texts.extend(candidates.iter().map(|(_, text)| text.clone()));
+    let compared = std::iter::once(new_note)
+        .chain(candidates.iter().map(|(_, note)| *note))
+        .cloned()
+        .collect::<Vec<_>>();
     let vectors = store
-        .embed_documents(texts)
+        .plain_vectors(&compared)
         .await
         .map_err(ServiceError::Store)?;
     let Some((new_vector, candidate_vectors)) = vectors.split_first() else {
         return Ok(None);
     };
     let mut best: Option<(f32, &str, &str)> = None;
-    for ((candidate_key, text), vector) in candidates.iter().zip(candidate_vectors) {
+    for ((candidate_key, note), vector) in candidates.iter().zip(candidate_vectors) {
         let score = cosine_similarity(new_vector, vector);
         if score < threshold {
             continue;
         }
         if best.is_none_or(|(best_score, _, _)| score > best_score) {
-            best = Some((score, candidate_key, text));
+            best = Some((score, candidate_key, &note.text));
         }
     }
     Ok(best.map(|(_, candidate_key, text)| PossiblePrevious {
@@ -377,15 +376,15 @@ async fn possible_previous_note(
     }))
 }
 
-fn latest_note_text(segments: &[&Segment]) -> Option<String> {
+fn latest_note<'a>(segments: &[&'a Segment]) -> Option<&'a Segment> {
     let latest = latest_per_key(segments.iter().copied())
         .into_values()
         .next()?;
     segments
         .iter()
+        .copied()
         .filter(|segment| latest.is_same_note(segment))
         .min_by_key(|segment| segment.chunk_index)
-        .map(|segment| segment.text.clone())
 }
 
 #[cfg(test)]
@@ -393,7 +392,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn latest_note_text_returns_first_chunk_of_current_version() {
+    fn latest_note_is_the_first_chunk_of_the_current_version() {
         let base = Segment {
             id: uuid::Uuid::from_u128(1),
             harness: "h".into(),
@@ -420,7 +419,7 @@ mod tests {
         later_chunk.chunk_index = 1;
         later_chunk.text = "second chunk".into();
         assert_eq!(
-            latest_note_text(&[&base, &later_chunk, &latest]).as_deref(),
+            latest_note(&[&base, &later_chunk, &latest]).map(|note| note.text.as_str()),
             Some("first chunk")
         );
     }

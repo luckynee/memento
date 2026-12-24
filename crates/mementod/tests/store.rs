@@ -1048,6 +1048,45 @@ async fn fake_vector(text: &str) -> Vec<f32> {
 }
 
 #[tokio::test]
+async fn sqlite_plain_vectors_embed_only_texts_without_a_stored_vector() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("plain-vectors.db");
+    let embedder = CountingEmbedder::new("memento/counting-test");
+    let store = Store::sqlite(path, embedder.clone()).await.unwrap();
+    store.ensure_schema().await.unwrap();
+    let plain = assistant_chunk("plain", 0, "a note without a question");
+    let answer = assistant_chunk("answer", 0, "a note after a question");
+    let unsaved = assistant_chunk("unsaved", 0, "a note that is not stored yet");
+    let stored = vec![plain.clone(), answer.clone()];
+    let questions = std::collections::HashMap::from([(answer.id, "which note?".to_owned())]);
+    store
+        .ingest_segments(
+            &stored,
+            &questions,
+            &assistant_roles(&stored),
+            &reuse_lineage(),
+            0.95,
+            0.8,
+        )
+        .await
+        .unwrap();
+    embedder.take_embedded();
+
+    let compared = [unsaved, plain, answer];
+    let vectors = store.plain_vectors(&compared).await.unwrap();
+
+    assert_eq!(
+        embedder.take_embedded(),
+        vec!["a note that is not stored yet"]
+    );
+    let texts = compared
+        .iter()
+        .map(|segment| segment.text.clone())
+        .collect();
+    assert_eq!(vectors, FakeEmbedder.embed_documents(texts).await.unwrap());
+}
+
+#[tokio::test]
 async fn sqlite_ingest_reuses_stored_vectors_for_unchanged_chunks() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("reuse-ingest.db");
