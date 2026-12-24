@@ -4,9 +4,9 @@ use crate::{
     reference::neutralize,
 };
 
-pub const DEFAULT_RECALL_LIMIT: usize = 4;
+pub const DEFAULT_RECALL_LIMIT: usize = 6;
 pub const MAX_RECALL_LIMIT: usize = 12;
-pub const MIN_RECALL_CONFIDENCE: f32 = 0.35;
+pub const MIN_RECALL_CONFIDENCE: f32 = 0.05;
 pub const MIN_RECALL_TERMS: usize = 5;
 pub const RECALL_KIND_DEMOTION: f32 = -2.0;
 pub const RECALL_DUPLICATE_SIMILARITY: f32 = 0.97;

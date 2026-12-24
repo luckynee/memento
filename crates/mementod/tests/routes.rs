@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use memento_core::recall::MIN_RECALL_CONFIDENCE;
 use mementod::{
     config::Config,
     embed::FakeEmbedder,
@@ -2856,7 +2857,7 @@ async fn recall_returns_strong_matches_and_leaves_out_what_the_agent_still_sees(
 
     let (status, compacted) = recall(json!({"visible_since":"2026-01-03T00:00:00Z"})).await;
     assert_eq!(status, 200);
-    assert!(compacted["confidence"].as_f64().unwrap() >= 0.35);
+    assert!(compacted["confidence"].as_f64().unwrap() >= f64::from(MIN_RECALL_CONFIDENCE));
     let text = compacted["recall"]["text"].as_str().unwrap();
     assert!(text.starts_with("<memento-recall>\n"));
     assert!(text.ends_with("\n</memento-recall>"));
@@ -2881,7 +2882,7 @@ async fn recall_returns_strong_matches_and_leaves_out_what_the_agent_still_sees(
         .await
         .1;
     assert!(nothing_left["recall"].is_null());
-    assert!(nothing_left["confidence"].as_f64().unwrap() < 0.35);
+    assert!(nothing_left["confidence"].as_f64().unwrap() < f64::from(MIN_RECALL_CONFIDENCE));
 
     let short = recall(json!({"message":"Invoice exporter ledger timezone"}))
         .await
