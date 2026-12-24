@@ -163,7 +163,9 @@ export function createAutoRecallController(deps: {
         if (unresolved.length) {
             await resolveMessages(sessionID, unresolved, present, state);
         }
-        stale.forEach((id) => state.delete(id));
+        for (const id of stale) {
+            state.delete(id);
+        }
         if (stale.length || unresolved.some((id) => state.has(id))) {
             await deps.storage.set(`memento/recall/${sessionID}`, JSON.stringify(Object.fromEntries(state)));
         }
