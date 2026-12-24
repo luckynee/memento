@@ -402,14 +402,14 @@ describe("snapshot rewriting", () => {
     });
 
     test("clones OpenCode Message instances with new content", () => {
-        const original = new Message({ id: "m", role: "user", content: [{ type: "text", text: "before" }] });
+        const original = Message.make({ id: "m", role: "user", content: [{ type: "text", text: "before" }] });
         const clone = cloneMessage(original, [{ type: "text", text: "after" }]);
-        expect(clone).toBeInstanceOf(Message);
+        expect(clone).toBeInstanceOf(original.constructor);
         expect(clone.id).toBe("m");
         expect(clone.content).toEqual([{ type: "text", text: "after" }]);
         expect(original.content).toEqual([{ type: "text", text: "before" }]);
         const result = rewriteForSwitch({ system: system(), messages: [original] }, { cutMessageID: "m", digest: "d" }, options);
-        expect(result.messages[0]).toBeInstanceOf(Message);
+        expect(result.messages[0]).toBeInstanceOf(original.constructor);
         expect(result.messages[0].content).toEqual([{ type: "text", text: buildDigestText("d") }, ...original.content]);
         expect(original.content).toEqual([{ type: "text", text: "before" }]);
     });

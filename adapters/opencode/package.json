@@ -13,10 +13,10 @@
         "lint": "biome lint --error-on-warnings src test"
     },
     "dependencies": {
-        "@opencode/plugin": "2.2.5"
+        "@opencode/plugin": "2.6.7"
     },
     "devDependencies": {
-        "@opencode/ai": "2.2.5",
+        "@opencode/ai": "2.6.7",
         "@biomejs/biome": "2.6.9",
         "@types/bun": "latest",
         "typescript": "^5.9.3"
