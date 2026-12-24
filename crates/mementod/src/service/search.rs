@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use memento_core::{
-    key::KeyLatest,
+    digest::merge_chunks_with_memory_policy,
+    key::{KeyLatest, MAX_KEY_LEN},
     lineage::{Ancestor, SessionKey},
     protocol::{DEFAULT_SEARCH_LIMIT, Kind, Scope, SearchHit, SearchRequest},
     recall::defer_near_duplicates,
@@ -14,6 +15,9 @@ use crate::{
     service::{ServiceError, is_stale_expiry},
     store::{ScopeFilter, VisibleTail},
 };
+
+const MAX_KEY_LIKE_WORDS: usize = 32;
+const MAX_NAMED_NOTES: usize = 3;
 
 pub(crate) async fn search_hits(
     store: &crate::store::Store,
@@ -32,6 +36,7 @@ pub(crate) struct SearchLimits {
     pub reorder_block: usize,
     pub kind_factor: fn(Kind) -> f32,
     pub duplicate_deferral: Option<DuplicateDeferral>,
+    pub named_notes_first: bool,
 }
 
 pub(crate) struct DuplicateDeferral {
@@ -47,6 +52,7 @@ impl Default for SearchLimits {
             reorder_block: DEFAULT_SEARCH_LIMIT,
             kind_factor: |_| 1.0,
             duplicate_deferral: None,
+            named_notes_first: true,
         }
     }
 }
@@ -172,10 +178,101 @@ pub(crate) async fn search_hits_with_limits(
     };
     distinct_first.truncate(window);
     let current_first = defer_edit_superseded(store, distinct_first, limits.reorder_block).await?;
+    let named = if limits.named_notes_first {
+        let best_score = current_first
+            .iter()
+            .map(|hit| hit.score)
+            .fold(0.0, f32::max);
+        named_notes(store, request, &hidden, &excluded_sources, best_score).await?
+    } else {
+        Vec::new()
+    };
+    let others = current_first
+        .into_iter()
+        .filter(|hit| hit.superseded || !named.iter().any(|note| note.key == hit.key))
+        .collect::<Vec<_>>();
     Ok((
-        current_first.into_iter().take(request.k).collect(),
+        named.into_iter().chain(others).take(request.k).collect(),
         candidate_scores,
     ))
+}
+
+fn key_like_words(query: &str) -> Vec<String> {
+    let lowercase = query.to_ascii_lowercase();
+    let mut seen = HashSet::new();
+    lowercase
+        .split(|character: char| {
+            !(character.is_ascii_alphanumeric() || matches!(character, '.' | '-'))
+        })
+        .map(|word| word.trim_matches('.'))
+        .filter(|word| word.contains(['.', '-']) && word.len() <= MAX_KEY_LEN)
+        .filter(|word| seen.insert(*word))
+        .take(MAX_KEY_LIKE_WORDS)
+        .map(str::to_owned)
+        .collect()
+}
+
+async fn named_notes(
+    store: &crate::store::Store,
+    request: &SearchRequest,
+    hidden: &HashSet<SessionKey>,
+    excluded_sources: &HashSet<&str>,
+    score: f32,
+) -> Result<Vec<SearchHit>, ServiceError> {
+    if !matches!(request.scope, Scope::Project | Scope::Global) {
+        return Ok(Vec::new());
+    }
+    let words = key_like_words(&request.query);
+    let mut segments = store
+        .keyed_segments(&request.project, Some(&words))
+        .await
+        .map_err(ServiceError::Store)?;
+    segments.retain(|segment| {
+        !hidden.contains(&segment_session_key(segment))
+            && !is_excluded_source(segment, request, excluded_sources)
+    });
+    let latest = memento_core::key::latest_per_key(&segments);
+    let wanted_kind = |kind: Kind| {
+        request
+            .kinds
+            .as_ref()
+            .is_none_or(|kinds| kinds.contains(&kind))
+    };
+    Ok(words
+        .iter()
+        .filter_map(|word| {
+            let current = latest.get(word)?;
+            let mut chunks = segments
+                .iter()
+                .filter(|segment| segment.key.as_ref() == Some(word))
+                .filter(|segment| current.is_same_note(segment))
+                .collect::<Vec<_>>();
+            chunks.sort_by_key(|segment| segment.chunk_index);
+            whole_note(&chunks, score).filter(|note| wanted_kind(note.kind))
+        })
+        .take(MAX_NAMED_NOTES)
+        .collect())
+}
+
+fn whole_note(chunks: &[&Segment], score: f32) -> Option<SearchHit> {
+    let first = chunks.first()?;
+    let texts = chunks
+        .iter()
+        .map(|chunk| chunk.text.as_str())
+        .collect::<Vec<_>>();
+    Some(SearchHit {
+        id: first.id,
+        score,
+        kind: first.kind,
+        text: merge_chunks_with_memory_policy(&texts, &MemoryPolicy::default()),
+        harness: first.harness.clone(),
+        session: first.session.clone(),
+        ts: first.ts,
+        path: first.path.clone(),
+        key: first.key.clone(),
+        superseded: false,
+        explain: None,
+    })
 }
 
 fn search_k_window(k: usize, reorder_block: usize) -> usize {

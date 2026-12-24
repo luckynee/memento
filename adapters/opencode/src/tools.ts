@@ -9,6 +9,8 @@ function keyLabel(hit: Pick<SearchHit, "key" | "superseded">): string {
 }
 
 const SEARCH_HIT_LIMIT = 12;
+const HITS_BESIDE_NAMED_NOTES = 3;
+const SUPERSEDED_TEXT_CHARS = 200;
 const MIN_REPEATED_LINE_CHARS = 40;
 const REPEATED_LINES = "[lines shown above]";
 
@@ -31,8 +33,30 @@ function withoutRepeatedLines(texts: string[]): string[] {
     });
 }
 
+function namesNote(query: string, hit: SearchHit): boolean {
+    if (!hit.key || hit.superseded || !/[.-]/.test(hit.key)) {
+        return false;
+    }
+    const key = hit.key.replaceAll(".", "\\.");
+    return new RegExp(`(?<![a-z0-9.-])${key}(?![a-z0-9-]|\\.[a-z0-9])`).test(query.toLowerCase());
+}
+
+function withNamedNotesFirst(hits: readonly SearchHit[], query: string): readonly SearchHit[] {
+    const named = hits.filter((hit) => namesNote(query, hit));
+    if (!named.length) {
+        return hits;
+    }
+    return [...named, ...hits.filter((hit) => !named.includes(hit)).slice(0, HITS_BESIDE_NAMED_NOTES)];
+}
+
+function shownText(hit: SearchHit): string {
+    return hit.superseded && hit.text.length > SUPERSEDED_TEXT_CHARS
+        ? `${hit.text.slice(0, SUPERSEDED_TEXT_CHARS)}...`
+        : hit.text;
+}
+
 function formatHits(hits: readonly SearchHit[]): string {
-    const texts = withoutRepeatedLines(hits.map((hit) => hit.text));
+    const texts = withoutRepeatedLines(hits.map(shownText));
     return hits.map((hit, index) => {
         const minute = hit.ts.slice(0, 16).replace("T", " ");
         const path = hit.path ? ` ${hit.path}` : "";
@@ -100,7 +124,7 @@ export function createMemorySearchTool(deps: {
                     k: SEARCH_HIT_LIMIT,
                     ...(excludeSources.length ? { exclude_sources: excludeSources } : {}),
                 }, context.signal);
-                const hits = result.hits;
+                const hits = withNamedNotesFirst(result.hits, query);
                 if (!hits.length) {
                     recalledText = `No relevant memories found for "${query}".`;
                     return { content: recalledText };

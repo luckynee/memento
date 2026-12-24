@@ -65,6 +65,7 @@ pub(crate) async fn recall_with_state(
             excluded_ids: request.exclude_ids.iter().copied().collect(),
             reorder_block: limit,
             kind_factor: recall_kind_factor,
+            named_notes_first: false,
             duplicate_deferral: Some(DuplicateDeferral {
                 similarity: RECALL_DUPLICATE_SIMILARITY,
                 window: RECALL_ORDER_WINDOW,

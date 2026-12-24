@@ -2302,6 +2302,62 @@ async fn sqlite_keyed_notes_route_workflow() {
 }
 
 #[tokio::test]
+async fn search_puts_a_note_named_by_its_key_first_and_whole() {
+    let store = Arc::new(
+        Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))
+            .await
+            .unwrap(),
+    );
+    store.ensure_schema().await.unwrap();
+    let config = key_test_config("127.0.0.1:0".parse().unwrap());
+    let (address, server) = start_http_server(config, store).await;
+    let long = (0..120)
+        .map(|step| format!("Step {step} of the rollout is number {}.", step * 7))
+        .collect::<Vec<_>>()
+        .join(" ");
+    for (source, hour, key, text) in [
+        ("old", 0, Some("deploy.window"), "The earlier rollout rule."),
+        ("new", 1, Some("deploy.window"), long.as_str()),
+        ("other", 2, Some("deploy.window.owner"), "Ana owns it."),
+        ("plain", 3, None, "zebra zebra zebra"),
+    ] {
+        let time = format!("2026-01-01T0{hour}:00:00Z");
+        let (status, _) = note(&address, source, &time, "decision", key, text).await;
+        assert_eq!(status, 200);
+    }
+
+    let hits = search(&address, "zebra, see Deploy.Window.", 3, None).await;
+    assert_eq!(hits[0]["key"], "deploy.window");
+    assert_eq!(hits[0]["text"], long);
+    assert!(hits[0].get("superseded").is_none());
+    let current = hits
+        .iter()
+        .filter(|hit| hit["key"] == "deploy.window" && hit.get("superseded").is_none());
+    assert_eq!(current.count(), 1);
+
+    let only = search(&address, "zebra deploy.window", 1, None).await;
+    assert_eq!((only.len(), &only[0]["text"]), (1, &json!(long)));
+
+    let longer_key = search(&address, "zebra deploy.window.owner", 1, None).await;
+    assert_eq!(longer_key[0]["text"], "Ana owns it.");
+
+    for (query, kinds) in [
+        ("zebra zebra zebra deploy window", None),
+        ("zebra zebra zebra deploy.window.old", None),
+    ] {
+        let hits = search(&address, query, 1, kinds).await;
+        assert_eq!(hits[0]["text"], "zebra zebra zebra", "{query}");
+    }
+    let filtered = search(&address, "deploy.window", 5, Some(json!(["command"]))).await;
+    assert!(filtered.is_empty());
+
+    let body = json!({"harness":"h","project":"p","session":"elsewhere","query":"deploy.window","scope":"session","k":5});
+    let (_, response) = request(&address, "POST", "/v1/search", None, &body.to_string()).await;
+    assert_eq!(response["hits"], json!([]));
+    server.abort();
+}
+
+#[tokio::test]
 async fn possible_previous_uses_custom_similarity_threshold() {
     let store = Arc::new(
         Store::sqlite(":memory:".into(), Arc::new(FakeEmbedder))

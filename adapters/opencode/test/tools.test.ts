@@ -113,6 +113,43 @@ describe("memory search", () => {
         expect(result.content.endsWith("different wording.\n\n[1] decision 2026-12-24 01:55\nreject\n\n[2] file_change 2026-12-23 20:51 src/a b.ts\nfile")).toBe(true);
     });
 
+    describe("notes with a key", () => {
+        const many = (count: number, change: (index: number) => Partial<SearchHit>): SearchHit[] =>
+            Array.from({ length: count }, (_, index) => ({
+                id: `${index}`, score: 1, kind: "command", text: `hit-${index}.`, session: "other", ts: "2026-12-24T09:00:00.000Z", ...change(index),
+            }));
+        const search = async (found: SearchHit[], query = "q") => {
+            const tool = createMemorySearchTool({
+                client: { async search() { return { hits: found }; } },
+                harness: "h", project: "p",
+            });
+            return (await tool.execute({ query }, context)).content;
+        };
+
+        test("puts a note named by its key first with three other results", async () => {
+            const content = await search(
+                many(12, (index) => index === 7 ? { key: "release.steps" } : {}),
+                "What does Release.Steps say about tags?",
+            );
+            expect(content).toContain("[1] command 2026-12-24 09:00 [key: release.steps]\nhit-7.");
+            expect(content).toContain("[4] command 2026-12-24 09:00\nhit-2.");
+            expect(content).not.toContain("[5]");
+        });
+
+        test("ignores replaced notes, longer keys and plain words when looking for a named note", async () => {
+            const keyed = [{ key: "release.steps", superseded: true }, { key: "release" }, { key: "steps.old" }];
+            const content = await search(many(12, (index) => keyed[index] ?? {}), "release.steps.old or release.steps for the release");
+            expect(content).toContain("[12]");
+        });
+
+        test("shortens notes that a newer note replaced", async () => {
+            const text = "x".repeat(500);
+            const content = await search(many(2, (index) => ({ text, key: "a.b", superseded: index === 0 })));
+            expect(content).toContain(`exists]\n${"x".repeat(200)}...\n\n[2]`);
+            expect(content).toEndWith(text);
+        });
+    });
+
     test("replaces long lines that an earlier hit already showed", async () => {
         const long = "cargo test --workspace finished with 412 passed and 0 failed";
         const other = "the release workflow needs the tag before the archive upload";
