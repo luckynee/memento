@@ -1170,3 +1170,18 @@ The first test left two questions open: does a primer help in every new chat, an
 
 - **Top 8 difference:** -52.8 points [-65.3, -40.3]. The default Arctic Embed S and agent-written queries were not tested.
 - **Same language on both sides:** on 97 older questions about sandbox sessions, the labelled source was in the top 8 for 20 of 21 English, 24 of 28 mixed and 32 of 48 Indonesian questions. The questions differ per language, so this only describes the set.
+
+## How often agents need stored command output (2026-12-26)
+
+Command output is the weakest search area. This check sizes how much that matters in use.
+
+- **Setup:** 109 of the 111 `memory_search` calls that agents (Haiku 5.5 high) made in seven generated projects; two returned no results that could be parsed. Gemini 4 Neon and Haiku judged separately which results the final reply took a fact from, and which of those were the only result with that fact.
+
+| Searches (109) | Gemini | Haiku | Both |
+| --- | --- | --- | --- |
+| Used a command result | 58 | 55 | 51 |
+| A command result was the only source | 32 | 30 | 24 |
+
+- **By hand, on the 24 that both judges picked:** in 16 the result was repository state (git status, commits, source code) that the agent can look up again. In 8 it was the output of a run, such as a measurement. That is about 7% of all searches.
+- **Reading:** command results are used often but are rarely the only place for something that can't be checked again. Better ranking for command output is low priority.
+- **Caveats:** one reader sorted the 24. The judges saw the first 1,100 characters of each result, so "only source" is likely too high. Facts that search missed are not counted, which makes the real need larger. The share varies by project (95% interval of the Gemini share, resampling projects: 18% to 40%).
