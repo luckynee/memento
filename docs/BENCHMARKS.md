@@ -1134,3 +1134,39 @@ Does the project primer add anything when automatic recall is already on?
 - **Recall and "continue":** automatic recall inserted nothing for any of the 12 "continue" openers, since such a message has nothing to search for. It inserted text for 15 of the 36 fact questions.
 - **Cost:** mean input per chat was 38.9k tokens with both and 39.0k with recall only.
 - **Caveats:** Twelve messages per type is too few for conclusions per type. The agent had no shell, so memento off could not read the Git history. One changed-fact question was ambiguous (the project has two iteration caps); without it, both minus recall is +14.9 [+4.2, +25.0], which was found after the run and does not count for the rule. Eleven chats whose recall took over 1.3 s on the busy machine were rerun one at a time before scoring. The projects are generated, not real work.
+
+### Second test: primer for every chat or only for "continue" (2026-12-26)
+
+The first test left two questions open: does a primer help in every new chat, and does it help when a chat opens with "continue"?
+
+- **Setup:** as above, with 36 new points between chats in six generated projects (warung, struk, jadwalin, kelaskuis, panenku, kilat), 180 new messages, and only two setups: recall only, and primer with recall. 360 one-message chats. None of the first 12 points were reused.
+- **Rules, fixed before the run:** A, the primer helps in every new chat if the 95% interval of the difference is above 0 on the 144 memory messages and unrelated requests lose at most 2 of 36. B, it helps for "continue" openers if the interval is above 0 on those 36 messages.
+- **Scoring:** Gemini 4 Neon, blind, is the headline. Haiku agreed on "correct" for 352 of 360 replies. Six messages with a recall over 1.3 s were rerun before scoring.
+
+| Correct | Recall only | Primer and recall | Difference (95% interval) |
+| --- | --- | --- | --- |
+| "Continue" openers (36) | 11 | 29 | +50.0 [+30.6, +69.4] |
+| Fact from the last chat (36) | 33 | 34 | +2.8 [-8.3, +13.9] |
+| Older fact (49) | 43 | 33 | -20.4 [-32.1, -8.7] |
+| Changed fact (23) | 23 | 23 | 0.0 |
+| All memory messages (144) | 110 | 119 | +6.2 [-0.7, +12.5] |
+| Unrelated request (36) | 36 | 36 | 0.0 |
+
+- **Rule A failed, rule B passed.** The Haiku judge puts A at +7.6 [+0.7, +14.6] and B at the same +50.0 [+30.6, +69.4].
+- **Why older facts got worse:** with a primer the agent searches memory less. It searched on 19 of 49 older-fact questions, against 28 without a primer. In 10 of the 11 questions that were lost, the run without a primer had searched; with a primer 3 of those 11 did. There was no rule for this group, so treat its size as an estimate; both judges give the same numbers.
+- **Cost:** mean input per chat was 43.1k tokens with the primer and 43.5k without.
+- **Decision:** the primer should not be on for every new chat. Adding it only when a chat opens with "continue" fits the evidence.
+- **Caveats:** generated projects and one model. The six projects are the real source of variety, not the 36 points. The agent could not run commands and saw a one-commit copy of the project, and some replies refused to continue for that reason.
+
+## Asking in another language (2026-12-26)
+
+- **Setup:** the 72 older and changed facts of the test above, asked once in English and once in casual Indonesian against the same English memories. Private V6b embedder, project scope, raw message as the query, exact answer text. This is the worst case, since agents usually rewrite the query.
+
+| Answer found | English | Indonesian |
+| --- | --- | --- |
+| First result | 33 of 72 | 8 of 72 |
+| Top 8 | 63 of 72 | 25 of 72 |
+| Automatic recall held the answer | 6 of 72 | 0 of 72 |
+
+- **Top 8 difference:** -52.8 points [-65.3, -40.3]. The default Arctic Embed S and agent-written queries were not tested.
+- **Same language on both sides:** on 97 older questions about sandbox sessions, the labelled source was in the top 8 for 20 of 21 English, 24 of 28 mixed and 32 of 48 Indonesian questions. The questions differ per language, so this only describes the set.
