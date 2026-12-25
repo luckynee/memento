@@ -1103,3 +1103,34 @@ Not in a release. All real `memory_search` calls outside test folders on one dev
 - **Tried and dropped, results still in the conversation:** leaving them out made Haiku find an answer in 43 of 54 searches instead of 48 (Luna 44 instead of 42). An agent that searches for something it has seen wants that result.
 - **Tried and dropped, recall for short messages:** for 54 real messages such as "yes" or "proceed", recall was asked with the end of the agent's previous reply plus the message. It would speak on all of them and be useful on 40%, against 75% for longer messages, and no cutoff separates the two.
 - **Limits:** one developer and few searches; the judges read the results, no agent used them. The 300 questions of the layout test above contain no keyed notes and do not change.
+
+## Project primer with automatic recall in new chats (2026-12-25)
+
+Does the project primer add anything when automatic recall is already on?
+
+- **Date and environment:** 2026-12-25; OpenCode with the v0.9.0 plugin, daemon built from `1719c284a2cf`, V6b embedder (private, not released). `claude-agent/haiku#high`, 300 one-message chats, one run each. Harness: `feedback/primer_bench.py` in my-embedder.
+- **Data:** Four generated projects (panenku, kelaskuis, struk, jadwalin), built by Haiku agents and a simulated developer. Three points in time per project, always between two chats, gave 12 situations. The store and the repository were rolled back to each point.
+- **Messages:** 60, written by the maintainer's agent before any run. Per situation: one "continue" opener, one fact from the last chat, one older fact, one fact that had changed, and one unrelated request.
+- **Setups:** primer only, recall only, both, neither (`memory_search` and the memory hint still available), and memento off. The agent could read files and search memory, but not edit or run commands.
+- **Scoring:** Judged blind by Gemini 4 Neon and separately by Haiku. They agreed on "correct" for 298 of 300 replies. The rule was fixed before the run: the primer helps only if the 95% interval of both minus recall is above 0 on the 48 memory messages. Intervals resample the 12 situations.
+
+| Correct (Gemini judge) | Primer | Recall | Both | Neither | Off |
+| --- | --- | --- | --- | --- | --- |
+| "Continue" openers (12) | 8 | 4 | 9 | 5 | 1 |
+| Fact from the last chat (12) | 12 | 9 | 11 | 10 | 3 |
+| Older fact (12) | 10 | 10 | 10 | 11 | 5 |
+| Changed fact (12) | 10 | 12 | 11 | 10 | 10 |
+| All memory messages (48) | 40 | 35 | 41 | 36 | 19 |
+| Unrelated request (12) | 12 | 12 | 12 | 12 | 12 |
+
+| Difference on the 48 memory messages | Points | 95% interval |
+| --- | --- | --- |
+| Both minus recall | +12.5 | [+0.0, +25.0] |
+| Primer minus neither | +8.3 | [-4.2, +20.8] |
+| Recall minus neither | -2.1 | [-12.5, +8.3] |
+| Neither minus off | +35.4 | [+22.9, +50.0] |
+
+- **Verdict:** Not proven by the rule, because the interval touches 0 (Haiku judge: +10.4 [-2.1, +22.9]). The primer stays opt-in. The gain sits in "continue" openers and last-chat facts, and there was none for older or changed facts.
+- **Recall and "continue":** automatic recall inserted nothing for any of the 12 "continue" openers, since such a message has nothing to search for. It inserted text for 15 of the 36 fact questions.
+- **Cost:** mean input per chat was 38.9k tokens with both and 39.0k with recall only.
+- **Caveats:** Twelve messages per type is too few for conclusions per type. The agent had no shell, so memento off could not read the Git history. One changed-fact question was ambiguous (the project has two iteration caps); without it, both minus recall is +14.9 [+4.2, +25.0], which was found after the run and does not count for the rule. Eleven chats whose recall took over 1.3 s on the busy machine were rerun one at a time before scoring. The projects are generated, not real work.
