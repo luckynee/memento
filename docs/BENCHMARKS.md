@@ -24,6 +24,7 @@
 - **Real agent queries:** With the private V6b embedder, not the default Arctic Embed S, the 30 real `memory_search` calls from this developer's history, run as typed against the store as it was then, found a judged full or partial answer in the top 8 for 23 of the 26 that had one stored. On the 53-session replay, agent-written queries scored 71.7-78.8% top 8 against 87.9% for questions written from the excerpt, about the same as the developer message itself (78.4%), because agents mostly passed that message through. Judging the misses for reworded answers adds 2-7 points, and with partials counted they reach 84.6-87.7%; tool output stays about 13 points behind. With the default Arctic Embed S on the same tests, agent-written queries scored 66.4-72.4% top 8 (5-6 points below V6b, prose 9-12 points below) and the real calls found a full or partial answer for 23 of 27. See [real agent queries](#real-agent-queries-2026-12-21) and [default embedder on the same tests](#default-embedder-on-the-same-tests-2026-12-22).
 - **Automatic recall:** Adding matching memories to typed messages raised correct replies on messages that depend on stored facts from 51.7% to 62.5% with the default Arctic Embed S (+10.8, paired 95% interval +6.4 to +15.2) and from 47.8% to 64.0% with the private V6b embedder (+16.2, +12.1 to +20.2), each on 594 runs per arm with Haiku 5.5 and GPT-6 Luna. Input tokens fell by about half and unrelated messages did not measurably change. See [automatic recall](#automatic-recall-2026-12-24).
 - **Shorter search results:** The OpenCode `memory_search` text is 14.7% shorter with no measurable change in answers on 300 questions. See [shorter search results](#shorter-search-results-2026-12-24).
+- **Whole projects:** Five generated projects built once with and once without memento (Haiku 5.5, V6b): 46 against 30 of 54 memory questions correct (+29.6 [+16.0, +44.8]), with the gain in facts only said in chat, at about the same total cost ($42.23 against $43.97). The two versions got unequal follow-up messages, so cost is not a fair comparison. See [whole projects with and without memento](#whole-projects-with-and-without-memento-2026-12-26).
 - **Agents may not search:** In a single-run-per-model test, models skipped memory search on 29 of 60 memory-dependent prompts even with the revised tool description. See [spontaneous memory_search use](#spontaneous-memory_search-use).
 
 The sections below are a detailed experiment log, grouped by topic rather than strictly by date. Each entry records its setup and caveats; comparisons and token totals should not be treated as guarantees or as cost estimates by themselves.
@@ -1185,3 +1186,44 @@ Command output is the weakest search area. This check sizes how much that matter
 - **By hand, on the 24 that both judges picked:** in 16 the result was repository state (git status, commits, source code) that the agent can look up again. In 8 it was the output of a run, such as a measurement. That is about 7% of all searches.
 - **Reading:** command results are used often but are rarely the only place for something that can't be checked again. Better ranking for command output is low priority.
 - **Caveats:** one reader sorted the 24. The judges saw the first 1,100 characters of each result, so "only source" is likely too high. Facts that search missed are not counted, which makes the real need larger. The share varies by project (95% interval of the Gemini share, resampling projects: 18% to 40%).
+
+## Whole projects with and without memento (2026-12-26)
+
+Five generated projects were built with memento and then built again without it, from the same task list. Does the agent remember more, and what does the whole run cost?
+
+- **Setup:** OpenCode 2.6.7 with the plugin and daemon from `1719c284a2cf`, V6b embedder (private, not released), automatic recall on, idle resume and memento compaction on, project primer only through `/memento-new`. `claude-agent/haiku#high` as orchestrator and `#low` for subagents. A simulated developer wrote the messages. One run per project and version.
+- **Order:** the memento version ran first with a free simulated developer. The version without memento followed its script: the same tasks, decided values and memory questions, with work messages adapted to the other agent's replies.
+- **Memory questions:** 54 pairs about 40 decided facts, with identical wording and expected value, asked inside the running projects. Two questions that did not ask for the expected fact were dropped before scoring. Judged blind by Gemini 4 Neon (headline) and by Haiku (+25.9 [+11.3, +41.8] over all pairs). Intervals resample projects and facts together.
+
+| Correct (Gemini judge) | With | Without | Difference (95% interval) |
+| --- | ---: | ---: | --- |
+| All memory questions (54) | 46 | 30 | +29.6 [+16.0, +44.8] |
+| Fact only said in chat (29) | 24 | 10 | +48.3 [+27.6, +70.4] |
+| Fact also visible in the project files (25) | 22 | 20 | +8.0 [+0.0, +20.8] |
+
+Whole-run cost at Haiku 5.5 list prices, including subagents and compactions:
+
+| Project | With | Without | Requests, with / without |
+| --- | ---: | ---: | ---: |
+| struk | $2.41 | $1.11 | 1.43 |
+| jadwalin | $3.67 | $2.75 | 1.17 |
+| kelaskuis | $17.29 | $21.50 | 0.88 |
+| panenku | $10.77 | $12.62 | 0.94 |
+| kilat | $8.09 | $6.00 | 1.39 |
+| **Total** | **$42.23** | **$43.97** | 1.03 |
+
+- **Cost verdict:** a tie. Resampling the projects gives -16% to +48%, and the same tokens at Opus 5.6 or Sonnet 5.6 prices would cost 6.5% more with memento. The cost of a run follows its number of requests; per turn, the two differences correlate at 0.81-0.93.
+- **What memento adds and saves:** about $1.20 for memory-only requests, the text at the start of a chat, and search results carried along (recall text not counted), against $0.46 less for compaction summaries.
+- **Steps by kind of message:**
+
+| Kind of message | Messages, with / without | Requests, with | Requests, without |
+| --- | ---: | ---: | ---: |
+| Memory questions (identical) | 60 / 60 | 218 | 326 |
+| Work and other scripted messages | 285 / 285 | 7,708 | 7,893 |
+| Follow-ups ("yes", "proceed") | 62 / 38 | 1,461 | 789 |
+| Restart after a stall | 0 / 1 | 0 | 96 |
+
+- **Unequal follow-ups:** the copy skipped follow-ups that no longer fit the other agent's reply, so the memento version got 24 more messages that can start work. Cost and anything built are therefore not a fair comparison. Leaving out follow-ups and the restart gives $36.24 against $39.58, but that cut was chosen after the run.
+- **Not tested:** the versions without memento had no planned long breaks (kilat with memento had three of 65 minutes) and neither version switched models or harnesses. The simulated developer often repeated decided values in work messages. How often a real user has to repeat something was not counted.
+- **Old plugin:** these runs predate the prompt cache fix for subagent summaries, which wasted roughly 1% of the cost with memento.
+- **Search accuracy is not claimed here:** a wrong answer can come from an agent that never searched, a fact that was never stored, or a correct hit that was used badly.
