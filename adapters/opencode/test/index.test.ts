@@ -1214,6 +1214,44 @@ test("resume prompt hook compacts owned primary sessions after idle time", async
     }
 });
 
+test("resume step hook compacts an idle first step only once for owned sessions", async () => {
+    const values = new Map<string, unknown>([["memento/resume/owned", { lastRequestAt: Date.now() - 120000 }]]);
+    const hooks = new Map<string, (event: any) => Promise<void>>();
+    const calls: unknown[] = [];
+    const registration = () => ({ async dispose() {} });
+    const ctx = {
+        options: { reconcile: false, resume: { idleMinutes: 1, minContextTokens: 1 } },
+        location: { project: { id: "p" } },
+        storage: {
+            async get(key: string) { return values.get(key); },
+            async set(key: string, value: unknown) { values.set(key, value); },
+        },
+        session: {
+            async get({ sessionID }: { sessionID: string }) {
+                return { projectID: sessionID === "owned" ? "p" : "other" };
+            },
+            async context() { return [{ type: "user", text: "1234" }]; },
+            async compact(input: unknown) { calls.push(input); },
+            async hook(name: string, handler: (event: any) => Promise<void>) { hooks.set(name, handler); return registration(); },
+            instructions: { entry: { async put() {} } },
+        },
+        tool: { async transform() { return registration(); } },
+        command: { async transform() { return registration(); } },
+        event: { async *subscribe(input: { signal: AbortSignal }) { await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true })); } },
+    } as unknown as Plugin.Context;
+    const cleanup = await plugin.setup(ctx);
+    try {
+        const step = hooks.get("experimental.step")!;
+        await step({ sessionID: "owned", first: true, messages: [] });
+        await step({ sessionID: "owned", first: true, messages: [] });
+        await step({ sessionID: "owned", first: false, messages: [] });
+        await step({ sessionID: "foreign", first: true, messages: [] });
+        expect(calls).toEqual([{ sessionID: "owned", delivery: "steer" }]);
+    } finally {
+        await cleanup?.();
+    }
+});
+
 test("subagents skip session processing while search uses the root and forks remain enabled", async () => {
     const values = new Map<string, unknown>();
     const requests: { path: string; body: any }[] = [];

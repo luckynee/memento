@@ -107,7 +107,7 @@ export function createResumeController(deps: {
         return serialize(sessionID, () => persist(sessionID, deps.now()));
     }
 
-    function onPrompt(sessionID: string): Promise<void> {
+    function compactIfIdle(sessionID: string): Promise<void> {
         if (!deps.options) {
             return Promise.resolve();
         }
@@ -150,5 +150,5 @@ export function createResumeController(deps: {
         deps.compactionTrigger?.clear(sessionID);
     }
 
-    return { onContext, onPrompt, forget };
+    return { onContext, compactIfIdle, forget };
 }

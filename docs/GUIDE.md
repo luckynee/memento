@@ -62,7 +62,7 @@ Native setup records its daemon URL. Automatic startup and `memento daemon up` o
 
 For OpenCode, setup also accepts:
 
-- `--resume on|off`: enable or disable resume compaction. By default, it triggers after more than 60 minutes idle when context is at least approximately 100,000 tokens, keeping the first post-idle request smaller.
+- `--resume on|off`: enable or disable resume compaction. By default, it triggers when you or a background result continue the chat after more than 60 minutes idle and the context is at least approximately 100,000 tokens, keeping the first post-idle request smaller.
 - `--primer on|off`: enable or disable the project primer for every new session; `/memento-new` requests it for one chat either way.
 - `--compaction memento|native`: choose memento's digest-based same-model compaction to avoid a model summarisation request, or use native compaction.
 

@@ -368,12 +368,21 @@ export default Plugin.define({
         let experimentalStepRegistration: { dispose(): Promise<void> } | undefined;
         try {
             experimentalStepRegistration = await ctx.session.hook("experimental.step", async (event) => {
+                const owned = await ownsSession(event.sessionID);
+                if (!owned) {
+                    return;
+                }
                 try {
-                    if (await ownsSession(event.sessionID)) {
-                        ingestor.capture(event.sessionID, await loadContextWithFallback(event.sessionID));
-                    }
+                    ingestor.capture(event.sessionID, await loadContextWithFallback(event.sessionID));
                 } catch (error) {
                     log(`Failed to capture messages for session ${event.sessionID}`, error);
+                }
+                if (options.resume && event.first) {
+                    try {
+                        await resumeController.compactIfIdle(event.sessionID);
+                    } catch (error) {
+                        log(`Failed to process resume step for session ${event.sessionID}`, error);
+                    }
                 }
             });
         } catch (error) {
@@ -395,7 +404,7 @@ export default Plugin.define({
             }
             try {
                 if (options.resume && await ownsSession(event.sessionID)) {
-                    await resumeController.onPrompt(event.sessionID);
+                    await resumeController.compactIfIdle(event.sessionID);
                 }
             } catch (error) {
                 log(`Failed to process resume prompt for session ${event.sessionID}`, error);

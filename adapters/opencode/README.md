@@ -37,7 +37,7 @@ Alternatively, add the checkout plugin to `opencode.jsonc` manually:
 | `compactionTailCharBudget` | `24000` | Strict character cap for each same-model compaction segment; integers below 512 fall back to the default |
 | `digestBudget` | `12000` | Digest character budget |
 | `compaction` | `"native"` | `"memento"` replaces same-model compaction with the memento digest plus a recent tail and current-turn context at zero model cost; falls back to native on errors |
-| `resume` | disabled | `true` or `{ idleMinutes, minContextTokens }` compacts before a resumed prompt after more than 60 idle minutes and at least 100000 context tokens (provider-reported when available, otherwise estimated) by default; enable with `memento setup --harness opencode --resume on --compaction memento`; `compaction: "memento"` avoids model summarisation cost |
+| `resume` | disabled | `true` or `{ idleMinutes, minContextTokens }` compacts before a resumed prompt or a background result after more than 60 idle minutes and at least 100000 context tokens (provider-reported when available, otherwise estimated) by default; enable with `memento setup --harness opencode --resume on --compaction memento`; `compaction: "memento"` avoids model summarisation cost |
 | `memoryHint` | `false` | Add a constant memory search instruction to every owned primary session request |
 | `autoRecall` | `true` | Search project memory for each message you type and add strong matches to the request before the agent answers; set to `false` to disable |
 | `recordHint` | `true` | Add a constant instruction to record project decisions, constraints, and preferences with `memory_note` to every owned primary session request; set to `false` to disable |

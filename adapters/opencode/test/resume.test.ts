@@ -42,22 +42,22 @@ test("resume controller persists context activity and compacts once on a qualify
         activity: { record(entry) { activity.push(entry); } },
         log: (message) => logs.push(message),
     });
-    await controller.onPrompt("new");
+    await controller.compactIfIdle("new");
     expect(loads).toBe(0);
     await controller.onContext("s");
     expect(values.get("memento/resume/s")).toEqual({ lastRequestAt: 1000 });
     now = 31000;
-    await controller.onPrompt("s");
+    await controller.compactIfIdle("s");
     expect(loads).toBe(0);
     now++;
-    await Promise.all([controller.onPrompt("s"), controller.onPrompt("s")]);
+    await Promise.all([controller.compactIfIdle("s"), controller.compactIfIdle("s")]);
     expect(calls).toEqual([{ sessionID: "s", delivery: "steer" }]);
     expect(values.get("memento/resume/s")).toEqual({ lastRequestAt: 31001 });
     expect(logs).toEqual(["resume compaction for s after 0 min idle, ~10 tokens (source: estimate)"]);
     expect(activity).toEqual([{ level: "info", event: "resume", session: "s", project: "p", detail: { idleMinutes: 30001 / 60000, estimatedTokens: 10, source: "estimate" } }]);
     await controller.forget("s");
     now += 30001;
-    await controller.onPrompt("s");
+    await controller.compactIfIdle("s");
     expect(calls).toHaveLength(2);
 });
 
@@ -81,13 +81,13 @@ test("resume controller uses current provider input and cache tokens instead of 
         activity: { record(entry) { activity.push(entry); } },
         log: (message) => logs.push(message),
     });
-    await controller.onPrompt("s");
+    await controller.compactIfIdle("s");
     expect(calls).toBe(0);
     messages = [
         { type: "assistant", tokens: { input: 10, output: 0, reasoning: 0, cache: { read: 20, write: 30 } }, content: [] },
         { role: "assistant", tokens: { input: 40, output: 0, reasoning: 0, cache: { read: 30, write: 30 } }, content: [] },
     ];
-    await controller.onPrompt("s");
+    await controller.compactIfIdle("s");
     expect(calls).toBe(1);
     expect(logs).toEqual(["resume compaction for s after 1 min idle, ~100 tokens (source: provider)"]);
     expect(activity[0]?.detail).toEqual({ idleMinutes: 100000 / 60000, estimatedTokens: 100, source: "provider" });
@@ -112,18 +112,18 @@ test("resume controller falls back when provider tokens are stale or unavailable
     });
     const tokens = { input: 1000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
     messages = [{ type: "assistant", tokens, content: [] }, { type: "compaction", summary: "summary" }, { type: "user", text: "small" }];
-    await controller.onPrompt("s");
+    await controller.compactIfIdle("s");
     expect(calls).toBe(0);
     messages = [{ type: "assistant", tokens, content: [] }, { role: "summary" }, { type: "user", text: "x".repeat(40) }];
-    await controller.onPrompt("s");
+    await controller.compactIfIdle("s");
     expect(calls).toBe(1);
     expect(activity[0]?.detail).toEqual({ idleMinutes: 100000 / 60000, estimatedTokens: 10, source: "estimate" });
     now = 200000;
     messages = [{ type: "assistant", content: [{ type: "reasoning", text: "x".repeat(4000) }, { type: "text", text: "small" }] }];
-    await controller.onPrompt("s");
+    await controller.compactIfIdle("s");
     expect(calls).toBe(1);
     messages = [{ type: "assistant", tokens: { ...tokens, input: Infinity }, content: [{ type: "text", text: "x".repeat(40) }] }];
-    await controller.onPrompt("s");
+    await controller.compactIfIdle("s");
     expect(calls).toBe(2);
     expect(activity[1]?.detail).toEqual({ idleMinutes: 100000 / 60000, estimatedTokens: 10, source: "estimate" });
 });
@@ -142,9 +142,9 @@ test("resume controller skips small contexts and disabled prompts", async () => 
         now: () => 100000,
         log() {},
     };
-    await createResumeController(deps).onPrompt("s");
+    await createResumeController(deps).compactIfIdle("s");
     expect(loads).toBe(0);
-    await createResumeController({ ...deps, options: { idleMinutes: 1, minContextTokens: 10 } }).onPrompt("s");
+    await createResumeController({ ...deps, options: { idleMinutes: 1, minContextTokens: 10 } }).compactIfIdle("s");
     expect(loads).toBe(1);
     expect(calls).toBe(0);
     expect(values.get("memento/resume/s")).toEqual({ lastRequestAt: 0 });
@@ -167,7 +167,7 @@ test("resume controller logs and swallows storage, context, and compaction error
         if (failing === "set") {
             await controller.onContext("s");
         } else {
-            await controller.onPrompt("s");
+            await controller.compactIfIdle("s");
         }
         expect(errors).toHaveLength(1);
         expect(String(errors[0])).toContain(failing);
@@ -196,11 +196,11 @@ test("resume requests mark before compact and clear the marker on failure", asyn
         now: () => now,
         log() {},
     });
-    await controller.onPrompt("s");
+    await controller.compactIfIdle("s");
     expect(compactionTrigger.consume("s")).toBe(true);
     now = 200001;
     fail = true;
-    await controller.onPrompt("s");
+    await controller.compactIfIdle("s");
     expect(compactionTrigger.consume("s")).toBe(true);
 });
 
@@ -218,6 +218,6 @@ test("a failed resume request clears its own marker", async () => {
         now: () => 100000,
         log() {},
     });
-    await controller.onPrompt("s");
+    await controller.compactIfIdle("s");
     expect(compactionTrigger.consume("s")).toBe(false);
 });
