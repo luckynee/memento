@@ -253,6 +253,91 @@ test("context claims inject once, preserve existing continuation, and coexist wi
     }
 });
 
+test("native compaction reuses stored context injection without recalling", async () => {
+    const values = new Map<string, unknown>([
+        ["memento/claimed/s", true],
+        ["memento/primer/s", "<memento-project-primer>primer</memento-project-primer>"],
+        ["memento/recall/s", JSON.stringify({ u: { text: "<memento-recall>fact</memento-recall>", ids: ["memory"] } })],
+    ]);
+    const hooks = new Map<string, (event: any) => Promise<void>>();
+    let recallCalls = 0;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (url) => {
+        if (new URL(String(url)).pathname === "/v1/recall") {
+            recallCalls++;
+            return Response.json({ recall: null, confidence: 0 });
+        }
+        return Response.json({});
+    }) as typeof fetch;
+    const registration = () => ({ async dispose() {} });
+    const ctx = {
+        options: { reconcile: false, memoryHint: true, recordHint: true, projectPrimer: true, compaction: "native" },
+        location: { project: { id: "p" } },
+        storage: {
+            async get(key: string) { return values.get(key); },
+            async set(key: string, value: unknown) { values.set(key, value); },
+        },
+        session: {
+            async get() { return { projectID: "p", time: { created: 0 } }; },
+            async context() { return []; },
+            async hook(name: string, handler: (event: any) => Promise<void>) { hooks.set(name, handler); return registration(); },
+            instructions: { entry: { async put() {} } },
+        },
+        tool: { async transform() { return registration(); } },
+        command: { async transform() { return registration(); } },
+        event: { async *subscribe(input: { signal: AbortSignal }) { if (!input.signal.aborted) { await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true })); } } },
+    } as unknown as Plugin.Context;
+    let cleanup: void | (() => void | Promise<void>) = undefined;
+    try {
+        cleanup = await plugin.setup(ctx);
+        const raw = {
+            id: "u",
+            role: "user",
+            content: [{ type: "text", text: "hello" }],
+        };
+        const contextEvent: any = { sessionID: "s", model: { providerID: "p", id: "m" }, system: [] as unknown[], messages: [raw] };
+        const compactionEvent: any = { ...contextEvent, system: [], messages: [raw] };
+        await hooks.get("context")!(contextEvent);
+        await hooks.get("compaction")!(compactionEvent);
+        expect(compactionEvent.system).toEqual(contextEvent.system);
+        expect(compactionEvent.messages).toEqual(contextEvent.messages);
+        expect(compactionEvent.result).toBeUndefined();
+        expect(recallCalls).toBe(0);
+    } finally {
+        await cleanup?.();
+        globalThis.fetch = originalFetch;
+    }
+});
+
+test("memento compaction leaves native messages unchanged", async () => {
+    const hooks = new Map<string, (event: any) => Promise<void>>();
+    const registration = () => ({ async dispose() {} });
+    const ctx = {
+        options: { reconcile: false, compaction: "memento" },
+        location: { project: { id: "p" } },
+        storage: { async get() { return undefined; }, async set() {} },
+        session: {
+            async get() { return { projectID: "p", time: { created: 0 } }; },
+            async context() { return []; },
+            async hook(name: string, handler: (event: any) => Promise<void>) { hooks.set(name, handler); return registration(); },
+            instructions: { entry: { async put() {} } },
+        },
+        tool: { async transform() { return registration(); } },
+        command: { async transform() { return registration(); } },
+        event: { async *subscribe(input: { signal: AbortSignal }) { if (!input.signal.aborted) { await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true })); } } },
+    } as unknown as Plugin.Context;
+    const cleanup = await plugin.setup(ctx);
+    try {
+        const messages = [{ id: "u", role: "user", content: [{ type: "text", text: "hello" }] }];
+        const event: any = { sessionID: "s", model: { providerID: "p", id: "m" }, system: [], messages };
+        await hooks.get("compaction")!(event);
+        expect(event.result).toBeDefined();
+        expect(event.messages).toBe(messages);
+    } finally {
+        await cleanup?.();
+    }
+});
+
 test("context load errors are logged once per session and return an empty history", async () => {
     const values = new Map<string, unknown>();
     const hooks = new Map<string, (event: any) => Promise<void>>();
@@ -1247,6 +1332,43 @@ test("resume step hook compacts an idle first step only once for owned sessions"
         await step({ sessionID: "owned", first: false, messages: [] });
         await step({ sessionID: "foreign", first: true, messages: [] });
         expect(calls).toEqual([{ sessionID: "owned", delivery: "steer" }]);
+    } finally {
+        await cleanup?.();
+    }
+});
+
+test("subagent compaction receives the same frozen digest injection as context", async () => {
+    const values = new Map<string, unknown>([["memento/subagent/child", "<memento-parent-memory>parent</memento-parent-memory>"]]);
+    const hooks = new Map<string, (event: any) => Promise<void>>();
+    const registration = () => ({ async dispose() {} });
+    const ctx = {
+        options: { reconcile: false, subagentMemory: "digest" },
+        location: { project: { id: "p" } },
+        storage: {
+            async get(key: string) { return values.get(key); },
+            async set(key: string, value: unknown) { values.set(key, value); },
+        },
+        session: {
+            async get({ sessionID }: { sessionID: string }) {
+                return sessionID === "child" ? { projectID: "p", parentID: "parent" } : { projectID: "p" };
+            },
+            async context() { return []; },
+            async hook(name: string, handler: (event: any) => Promise<void>) { hooks.set(name, handler); return registration(); },
+            instructions: { entry: { async put() {} } },
+        },
+        tool: { async transform() { return registration(); } },
+        command: { async transform() { return registration(); } },
+        event: { async *subscribe(input: { signal: AbortSignal }) { await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true })); } },
+    } as unknown as Plugin.Context;
+    const cleanup = await plugin.setup(ctx);
+    try {
+        const raw = { id: "u", role: "user", content: [{ type: "text", text: "hello" }] };
+        const contextEvent: any = { sessionID: "child", model: { providerID: "p", id: "m" }, system: [] as unknown[], messages: [raw] };
+        const compactionEvent: any = { ...contextEvent, system: [], messages: [raw] };
+        await hooks.get("context")!(contextEvent);
+        await hooks.get("compaction")!(compactionEvent);
+        expect(compactionEvent.messages).toEqual(contextEvent.messages);
+        expect(compactionEvent.result).toBeUndefined();
     } finally {
         await cleanup?.();
     }

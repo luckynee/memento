@@ -179,3 +179,17 @@ test("writes storage only when the stored recalls change", async () => {
     await f.controller.onContext(f.event([user("u2", "second")]));
     expect(JSON.parse(String(f.values.get("memento/recall/session")))).toEqual({ u2: { text: "", ids: [] } });
 });
+
+test("injectStored preserves recalls when a partial compaction event omits their messages", async () => {
+    const f = fixture([typed("u1", "first")]);
+    await f.controller.onContext(f.event([user("u1", "first")]));
+    const partial = f.event([]);
+    await f.controller.injectStored(partial);
+    expect(f.values.get("memento/recall/session")).toBe(JSON.stringify({
+        u1: { text: "<memento-recall>fact</memento-recall>", ids: ["memory-1"] },
+    }));
+    const later = f.event([user("u1", "first")]);
+    await f.controller.onContext(later);
+    expect(texts(later.messages[0])[0]).toBe("<memento-recall>fact</memento-recall>");
+    expect(f.calls).toHaveLength(1);
+});

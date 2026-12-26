@@ -337,6 +337,14 @@ export default Plugin.define({
                 log(`Failed to register session ${sessionID}`, error);
             }
         };
+        const injectHints = (event: { system: SystemText[]; messages: ConversationMessage[] }) => {
+            if (options.memoryHint) {
+                injectMemoryHint(event);
+            }
+            if (options.recordHint) {
+                injectRecordHint(event);
+            }
+        };
         const hookRegistration = await ctx.session.hook("context", async (event) => {
             if (!await ownsSession(event.sessionID)) {
                 await subagentMemory.onContext(event);
@@ -358,12 +366,7 @@ export default Plugin.define({
             if (injectionHash) {
                 ingestor.noteInjection(event.sessionID, injectionHash, injectedMemoryText(event));
             }
-            if (options.memoryHint) {
-                injectMemoryHint(event);
-            }
-            if (options.recordHint) {
-                injectRecordHint(event);
-            }
+            injectHints(event);
         });
         let experimentalStepRegistration: { dispose(): Promise<void> } | undefined;
         try {
@@ -390,9 +393,24 @@ export default Plugin.define({
         }
         const compactionRegistration = await ctx.session.hook("compaction", async (event) => {
             if (!await ownsSession(event.sessionID)) {
+                await subagentMemory.onContext(event);
                 return;
             }
             await switchController.onCompaction(event);
+            if (event.result) {
+                return;
+            }
+            try {
+                const continuation = await ensureRegistered(event.sessionID);
+                if (continuation) {
+                    injectContinuation(event, continuation);
+                }
+                await projectPrimer.onContext(event);
+                await autoRecall.injectStored(event);
+                injectHints(event);
+            } catch (error) {
+                log(`Failed to add memento context to compaction for session ${event.sessionID}`, error);
+            }
         });
         const promptRegistration = await ctx.session.hook("prompt", async (event) => {
             if (await ownsSession(event.sessionID)) {

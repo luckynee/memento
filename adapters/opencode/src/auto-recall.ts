@@ -190,6 +190,18 @@ export function createAutoRecallController(deps: {
         injectRecalls(event, states.get(sessionID) ?? new Map());
     }
 
+    async function injectStored<M extends ConversationMessage>(event: { sessionID: string; messages: M[] }): Promise<void> {
+        if (!deps.enabled) {
+            return;
+        }
+        try {
+            await pending.get(event.sessionID)?.catch(() => undefined);
+            injectRecalls(event, await stateFor(event.sessionID));
+        } catch (error) {
+            logOnce(event.sessionID, error);
+        }
+    }
+
     async function forget(sessionID: string): Promise<void> {
         await pending.get(sessionID)?.catch(() => undefined);
         states.delete(sessionID);
@@ -197,5 +209,5 @@ export function createAutoRecallController(deps: {
         failedSessions.delete(sessionID);
     }
 
-    return { onContext, forget };
+    return { onContext, injectStored, forget };
 }
