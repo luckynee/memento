@@ -2,6 +2,7 @@ use crate::{
     key::key_annotation,
     protocol::{Kind, SearchHit},
     reference::neutralize,
+    rerank::relevance::query_terms,
 };
 
 pub const DEFAULT_RECALL_LIMIT: usize = 6;
@@ -17,6 +18,12 @@ pub const FALLBACK_SAID_LIMIT: usize = 5;
 pub const FALLBACK_TEXT_CHARS: usize = 600;
 pub const FALLBACK_SEARCH_DEPTH: usize = 12;
 pub const MIN_FALLBACK_SCORE: f32 = 0.01;
+const MIN_MEANINGFUL_TERMS: usize = 3;
+const TODO_ITEM_PREFIX: &str = "- [";
+const CHAT_FILLER_TERMS: [&str; 14] = [
+    "btw", "go", "lets", "let", "now", "ok", "okay", "please", "sure", "thanks", "ya", "yeah",
+    "yep", "yes",
+];
 pub const SAID_BY_USER_KINDS: [Kind; 4] = [
     Kind::UserRequest,
     Kind::Decision,
@@ -145,17 +152,37 @@ fn truncate_text(text: &str, limit: usize) -> String {
 
 pub fn merge_fallback(said: Vec<SearchHit>, any: Vec<SearchHit>, limit: usize) -> Vec<SearchHit> {
     let mut merged = Vec::<SearchHit>::with_capacity(limit);
-    let relevant = |hit: &SearchHit| hit.score >= MIN_FALLBACK_SCORE;
+    let relevant = |hit: &SearchHit| hit.score >= MIN_FALLBACK_SCORE && !is_small_talk(hit);
     let said = said.into_iter().filter(relevant).take(FALLBACK_SAID_LIMIT);
     for hit in said.chain(any.into_iter().filter(relevant)) {
         if merged.len() == limit {
             break;
         }
-        if !merged.iter().any(|existing| existing.id == hit.id) {
+        let repeated = merged.iter().any(|existing| existing.id == hit.id);
+        let another_todo_list = is_todo_list(&hit) && merged.iter().any(is_todo_list);
+        if !repeated && !another_todo_list {
             merged.push(hit);
         }
     }
     merged
+}
+
+fn is_small_talk(hit: &SearchHit) -> bool {
+    hit.kind == Kind::UserRequest
+        && query_terms(&hit.text)
+            .iter()
+            .filter(|term| carries_meaning(term))
+            .count()
+            < MIN_MEANINGFUL_TERMS
+}
+
+fn carries_meaning(term: &str) -> bool {
+    let single_letter = term.len() == 1 && term.chars().all(|letter| letter.is_ascii_alphabetic());
+    !single_letter && !CHAT_FILLER_TERMS.contains(&term)
+}
+
+fn is_todo_list(hit: &SearchHit) -> bool {
+    hit.kind == Kind::Task && hit.text.starts_with(TODO_ITEM_PREFIX)
 }
 
 #[cfg(test)]
@@ -300,6 +327,60 @@ mod tests {
                 .map(|hit| hit.text.as_str())
                 .collect::<Vec<_>>(),
             ["said 1", "said 3", "said 4", "said 5", "said 6", "other"]
+        );
+    }
+
+    fn numbered_hits(entries: &[(Kind, &str)]) -> Vec<SearchHit> {
+        entries
+            .iter()
+            .zip(1..)
+            .map(|((kind, text), number)| SearchHit {
+                id: Uuid::from_u128(number),
+                kind: *kind,
+                ..hit(text, None, false, None)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn fallback_drops_small_talk_but_keeps_short_facts() {
+        let said = numbered_hits(&[
+            (Kind::UserRequest, "ok let's push"),
+            (Kind::UserRequest, "yes"),
+            (Kind::UserRequest, "btw gpg is unlocked"),
+            (Kind::UserRequest, "max 2 nights"),
+            (Kind::Decision, "Use teal"),
+            (Kind::UserRequest, "reports go to Hendra on Friday"),
+        ]);
+        let merged = merge_fallback(said, Vec::new(), FALLBACK_LIMIT);
+        assert_eq!(
+            merged
+                .iter()
+                .map(|hit| hit.text.as_str())
+                .collect::<Vec<_>>(),
+            ["max 2 nights", "Use teal", "reports go to Hendra on Friday"]
+        );
+    }
+
+    #[test]
+    fn fallback_keeps_only_the_best_todo_list_and_every_saved_task() {
+        let entries = numbered_hits(&[
+            (Kind::Task, "- [pending] Build the parser"),
+            (Kind::Task, "- [completed] Build the parser"),
+            (Kind::Task, "Ask Hendra about the printer"),
+            (Kind::Task, "- [pending] Write the guide"),
+        ]);
+        let (said, any) = entries.split_at(3);
+        let merged = merge_fallback(said.to_vec(), any.to_vec(), FALLBACK_LIMIT);
+        assert_eq!(
+            merged
+                .iter()
+                .map(|hit| hit.text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "- [pending] Build the parser",
+                "Ask Hendra about the printer"
+            ]
         );
     }
 }
