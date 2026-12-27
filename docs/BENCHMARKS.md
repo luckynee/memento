@@ -9,11 +9,13 @@ What memento changes in practice, how it was measured, and where the numbers sto
 | Is it cheaper? | 21% fewer tokens and 41% lower cost with Claude Haiku 5.5, or 17% at a flat token price |
 | Does switching models cost less? | The first request after a switch took 39,000 tokens instead of 177,000, and no known fact was lost |
 | Does it write better code? | No measurable difference |
+| Does it say fewer false things? | No measurable difference: 7% of replies against 9% |
 | Does search find the right memory? | In the first 8 results for 82% of the searches agents wrote |
 | Is it fast? | 30 ms for a typical search through 23,832 memories on a laptop CPU |
 
 - [The same apps, built with and without memento](#the-same-apps-built-with-and-without-memento)
 - [Switching models in the middle of a chat](#switching-models-in-the-middle-of-a-chat)
+- [False statements](#false-statements)
 - [Finding the right memory](#finding-the-right-memory)
 - [Automatic recall](#automatic-recall)
 - [Speed and size](#speed-and-size)
@@ -98,6 +100,22 @@ Each row points the same way in all three pairs. The total working time after th
 **Nothing was forgotten.** Nine facts per chat were said before the switch and needed after it. The agent used all of them correctly in both versions, 27 of 27 each. All 30 tasks after the switch worked in both versions. The judge, Gemini 4 Neon, did not know which version it was reading.
 
 **Limits:** one small app, one pair of models, three runs per version. The chats had 93,000 to 125,000 tokens at the switch, as GPT-6 Luna counts them; Haiku counts the same text as more tokens. A shorter chat saves less. No chat came close to the new model's limit after the switch.
+
+## False statements
+
+Does the agent tell you things that are not true? We checked all 612 final replies of the two tests above, 306 per version, against the code, the commands that ran and the chat.
+
+| Replies with | Without memento | With memento | Difference |
+| --- | ---: | ---: | --- |
+| At least one false statement | 28 (9.2%) | 22 (7.2%) | -2.0 points [-6.5, +2.2] |
+| A false statement about what the user said or decided | 10 (3.3%) | 2 (0.7%) | -2.6 points [-4.7, 0.0] |
+| A false statement about how the code behaves | 4 (1.3%) | 7 (2.3%) | +1.0 points [-2.1, +4.3] |
+
+That is no measurable difference overall. The replies about what the user said point in memento's favor, but the range touches zero. memento does nothing about false statements on code or test results, because those don't come from forgetting.
+
+GPT-6.1 Terra read every reply and flagged suspicious statements. A second AI model then checked each of the 181 flags in the full session, without knowing which version it was.
+
+**Limits:** Terra also flagged true statements in its trial runs, which is why every flag was checked again. It found 59 of 60 planted false statements, but real ones are harder to spot, so the true numbers are probably higher in both versions. Two of the ten false statements about the user without memento concern text that OpenCode added to the message, not something forgotten. Very long chats are not covered.
 
 ## Finding the right memory
 
