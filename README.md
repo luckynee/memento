@@ -19,13 +19,15 @@ https://github.com/user-attachments/assets/db553aa3-a786-4887-8c0c-f3c0387be2dc
 
 ## Why memento
 
-- **Say it once.** Decisions, preferences and small facts from earlier chats come back on their own. No more explaining your project again.
-- **Finds the right memory.** When an agent looks something up, the right memory is in the first 8 results for **82%** of searches, measured on [790 questions about real sessions of one developer](docs/BENCHMARKS.md#finding-the-right-memory).
-- **Switch models mid-task.** The new model gets a short summary and your latest messages, not the whole transcript.
-- **Come back without the bill.** After a long break, memento shortens the chat before your next message is sent, so you don't pay to load all of it again. In our test, the first messages after a break cost [$0.91 instead of $3.07](docs/BENCHMARKS.md#coming-back-after-a-break).
-- **Compact in an instant.** Summaries are built locally from what memento already stored, with no model call and no tokens spent.
-- **Take your memory anywhere.** Start in OpenCode and carry on in Claude Code, Codex or agy. Subagents get the context of the main chat too.
-- **Keep it local.** One small service and one SQLite file. No account, no cloud service, no Docker.
+When a chat ends, your agent forgets it. So you explain the project again, repeat the same decisions, and pay to load the same context one more time. With memento you don't:
+
+- **Say it once.** Mention a decision, a preference or a small detail, and your agent still knows it in the next chat.
+- **Find it again.** When your agent looks something up, the right memory is in the first 8 results **82%** of the time ([790 questions about one developer's sessions](docs/BENCHMARKS.md#finding-the-right-memory)).
+- **Change models at any point.** The new model starts from a short summary and your latest messages. It doesn't have to read the whole chat again.
+- **Take a break without paying twice.** When you come back, memento shortens the chat first, so your next message doesn't load all of it again.
+- **Keep long chats going.** memento writes the summary on your machine, right away, without a model call or extra tokens.
+- **Use one memory everywhere.** Start in OpenCode, carry on in Claude Code, Codex or agy. Subagents know the context too.
+- **Keep it local.** Your memories are stored in one file on your own machine. No account, no cloud, no Docker.
 
 ## What you get
 
