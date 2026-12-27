@@ -6,6 +6,14 @@ import { cloneMessage, dedupeCompactionSummary, forkNoticeText, isUserTurn, part
 
 const SNAPSHOT_CACHE_TTL_MS = 300000;
 
+function settlePreparedCompaction(snapshot: SwitchSnapshot, messages: ReadonlyArray<ConversationMessage>): SwitchSnapshot {
+    const prepared = snapshot.preparedCompaction;
+    if (!prepared || messages.some((message) => message.id === prepared.firstMessageID)) {
+        return snapshot;
+    }
+    return { cutMessageID: null, digest: prepared.digest, compacted: true };
+}
+
 type Storage = {
     get(key: string): Promise<unknown>;
     set(key: string, value: SwitchState): Promise<unknown>;
@@ -282,12 +290,19 @@ export function createSwitchController(deps: {
                 tailUserTurns: deps.tailUserTurns,
                 tailCharBudget: deps.compactionTailCharBudget,
             });
+            const firstMessageID = messages.find((message) => typeof message.id === "string")?.id;
+            const current = state.snapshots[modelKey]
+                ? settlePreparedCompaction(state.snapshots[modelKey], messages)
+                : undefined;
+            const snapshot = current && !current.compacted && firstMessageID
+                ? { ...current, preparedCompaction: { firstMessageID, digest: digest.text } }
+                : { cutMessageID: null, digest: digest.text, compacted: true };
             try {
                 await persist(event.sessionID, {
                     ...state,
                     origin: state.origin ?? previous ?? model,
                     lastModel: model,
-                    snapshots: { ...state.snapshots, [modelKey]: { cutMessageID: null, digest: digest.text, compacted: true } },
+                    snapshots: { ...state.snapshots, [modelKey]: snapshot },
                     ...(pendingForkNotice ? { pendingForkNotice } : {}),
                 });
             } catch (error) {
@@ -317,6 +332,12 @@ export function createSwitchController(deps: {
         return serialize(event.sessionID, async () => {
             event.messages = dedupeCompactionSummary(event.messages);
             let state = await load(event.sessionID);
+            const modelKey = `${event.model.providerID}/${event.model.id}`;
+            let snapshot = state.snapshots[modelKey];
+            if (snapshot) {
+                snapshot = settlePreparedCompaction(snapshot, event.messages);
+                state = { ...state, snapshots: { ...state.snapshots, [modelKey]: snapshot } };
+            }
             if (state.pendingForkNotice) {
                 event.messages = injectPendingForkNotice(event.messages, state.pendingForkNotice.text);
             }
@@ -341,8 +362,6 @@ export function createSwitchController(deps: {
                 }
                 return;
             }
-            const modelKey = `${event.model.providerID}/${event.model.id}`;
-            let snapshot = state.snapshots[modelKey];
             const now = (deps.now ?? Date.now)();
             const switched = !sameModel(event.model, previousModel);
             let reused = true;
@@ -382,7 +401,11 @@ export function createSwitchController(deps: {
                         }
                     }
                 }
-                snapshot = { cutMessageID, digest: digest.text };
+                snapshot = {
+                    cutMessageID,
+                    digest: digest.text,
+                    ...(snapshot?.preparedCompaction ? { preparedCompaction: snapshot.preparedCompaction } : {}),
+                };
             }
             let lastMessageID: string | undefined;
             for (const message of event.messages) {

@@ -71,7 +71,7 @@
 
 - `memento/ingest/<sessionID>`: ingest cursor
 - `memento/registered/<sessionID>`: session registered with the daemon
-- `memento/switch/<sessionID>`: `{ origin, lastModel, snapshots: { "<provider>/<id>": { cutMessageID, digest, compacted?, lastMessageID?, lastRequestAt? } } }`
+- `memento/switch/<sessionID>`: `{ origin, lastModel, snapshots: { "<provider>/<id>": { cutMessageID, digest, compacted?, lastMessageID?, lastRequestAt?, preparedCompaction? } } }`
 - `memento/subagent/<childID>`: frozen framed parent digest for a child session (`subagentMemory: "digest"`); `""` when the parent digest had zero segments
 - `memento/primer/<sessionID>`: frozen project primer or `""` when none qualifies
 
@@ -125,6 +125,7 @@ Facts about the harnesses and the store that the code relies on, checked against
 ### OpenCode: compaction
 
 - An automatic compaction is prepared while the request that will overflow is still running and is applied after a later step ends. OpenCode can also discard a prepared compaction, so the hook running does not mean that a compaction happened.
+- A snapshot rewriting a switched chat stays in use after the compaction hook and stores the prepared digest in `preparedCompaction`; it becomes `compacted` when the first message of the compaction request is gone from `context` messages, because applied compaction removes every earlier message id.
 - The hook receives only the messages that will be dropped and does not expose `keepID`. It can fire in the middle of a turn, so the summary has a separate part for the current turn.
 - Order around a compaction: `experimental.step` with the full context, queued input written to history, compaction applied, `experimental.step` with the compaction only, then `session.step.ended`, `session.inbox.delivered` and `session.compaction.ended`. Messages before the compaction are readable only in the first of these hooks (`capture`, `noteQueuedInput`, `noteDeliveredInput` and `removedByCompaction` in `src/ingest.ts`).
 - A delivered input gets the message id `inboxID`, and its `time.created` is the `created` of the delivered event.

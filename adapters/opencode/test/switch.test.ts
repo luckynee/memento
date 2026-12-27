@@ -789,6 +789,112 @@ describe("switch controller", () => {
         ]);
     });
 
+    test("keeps the rewritten snapshot while a compaction is prepared", async () => {
+        const fake = setup(false, "memento");
+        await fake.controller.onContext(fake.event(a));
+        const before = fake.event(b);
+        await fake.controller.onContext(before);
+        const expected = JSON.stringify({ system: before.system, messages: before.messages });
+        const compaction: { sessionID: string; model: ModelRef; messages: ConversationMessage[]; result?: { summary: string } } = {
+            sessionID: "s", model: b, messages: history(),
+        };
+        await fake.controller.onCompaction(compaction);
+        const after = fake.event(b);
+        await fake.controller.onContext(after);
+        expect(JSON.stringify({ system: after.system, messages: after.messages })).toBe(expected);
+        expect(fake.calls()).toBe(2);
+    });
+
+    test("settles an applied prepared compaction without another digest", async () => {
+        const fake = setup(false, "memento");
+        await fake.controller.onContext(fake.event(a));
+        await fake.controller.onContext(fake.event(b));
+        const compaction: { sessionID: string; model: ModelRef; messages: ConversationMessage[]; result?: { summary: string } } = {
+            sessionID: "s", model: b, messages: history(),
+        };
+        await fake.controller.onCompaction(compaction);
+        const messages = [
+            message("checkpoint", "user", `<conversation-checkpoint>\n<summary>\n${compaction.result!.summary}\n</summary>\n</conversation-checkpoint>`),
+            message("next", "user", "next"),
+        ];
+        const applied = { sessionID: "s", model: b, system: system(), messages };
+        await fake.controller.onContext(applied);
+        expect(applied.messages).toBe(messages);
+        expect(fake.values.get("memento/switch/s")).toMatchObject({
+            snapshots: { "p/b": { cutMessageID: null, digest: "digest-2", compacted: true } },
+        });
+        expect((fake.values.get("memento/switch/s") as { snapshots: Record<string, unknown> }).snapshots["p/b"]).not.toHaveProperty("preparedCompaction");
+        expect(fake.calls()).toBe(2);
+    });
+
+    test("replaces a discarded prepared compaction and settles the latest one", async () => {
+        const fake = setup(false, "memento");
+        await fake.controller.onContext(fake.event(a));
+        await fake.controller.onContext(fake.event(b));
+        const firstPreparation: { sessionID: string; model: ModelRef; messages: ConversationMessage[]; result?: { summary: string } } = {
+            sessionID: "s", model: b, messages: history(),
+        };
+        await fake.controller.onCompaction(firstPreparation);
+        const continued = [...history(), message("next", "user", "continued")];
+        const continueEvent = { ...fake.event(b), messages: continued };
+        await fake.controller.onContext(continueEvent);
+        expect(continueEvent.messages.length).toBeLessThan(continued.length);
+        const secondPreparation: { sessionID: string; model: ModelRef; messages: ConversationMessage[]; result?: { summary: string } } = {
+            sessionID: "s", model: b, messages: continued,
+        };
+        await fake.controller.onCompaction(secondPreparation);
+        const continuedAgain = [...continued, message("later", "user", "later")];
+        const secondContinue = { ...fake.event(b), messages: continuedAgain };
+        await fake.controller.onContext(secondContinue);
+        expect(secondContinue.messages.length).toBeLessThan(continuedAgain.length);
+        const appliedMessages = [message("checkpoint-2", "user", `<conversation-checkpoint>\n<summary>\n${secondPreparation.result!.summary}\n</summary>\n</conversation-checkpoint>`), message("after", "user", "after")];
+        const applied = { ...fake.event(b), messages: appliedMessages };
+        await fake.controller.onContext(applied);
+        expect(applied.messages).toBe(appliedMessages);
+        expect(fake.values.get("memento/switch/s")).toMatchObject({
+            snapshots: { "p/b": { digest: "digest-3", compacted: true } },
+        });
+        expect(fake.calls()).toBe(3);
+    });
+
+    test("settles a prepared compaction after switching away and back past the cache lifetime", async () => {
+        const fake = setup(false, "memento");
+        await fake.controller.onContext(fake.event(a));
+        await fake.controller.onContext(fake.event(b));
+        const compaction: { sessionID: string; model: ModelRef; messages: ConversationMessage[]; result?: { summary: string } } = {
+            sessionID: "s", model: b, messages: history(),
+        };
+        await fake.controller.onCompaction(compaction);
+        await fake.controller.onContext(fake.event(a));
+        fake.setTime(301001);
+        const returning = fake.event(b);
+        await fake.controller.onContext(returning);
+        expect(returning.messages.length).toBeLessThan(history().length);
+        const appliedMessages = [message("checkpoint", "user", "checkpoint"), message("after", "user", "after")];
+        const applied = { ...fake.event(b), messages: appliedMessages };
+        await fake.controller.onContext(applied);
+        expect(applied.messages).toBe(appliedMessages);
+        expect(fake.calls()).toBe(4);
+    });
+
+    test("keeps prepared compaction state across controller restart", async () => {
+        const fake = setup(false, "memento");
+        await fake.controller.onContext(fake.event(a));
+        await fake.controller.onContext(fake.event(b));
+        const compaction: { sessionID: string; model: ModelRef; messages: ConversationMessage[]; result?: { summary: string } } = {
+            sessionID: "s", model: b, messages: history(),
+        };
+        await fake.controller.onCompaction(compaction);
+        await fake.controller.forget("s");
+        const returning = fake.event(b);
+        await fake.controller.onContext(returning);
+        expect(returning.messages.length).toBeLessThan(history().length);
+        expect(fake.values.get("memento/switch/s")).toMatchObject({
+            snapshots: { "p/b": { preparedCompaction: { firstMessageID: "sys", digest: "digest-2" } } },
+        });
+        expect(fake.calls()).toBe(2);
+    });
+
     test("refreshes the returning model after uncached messages exceed the budget", async () => {
         const fake = setup();
         await fake.controller.onContext(fake.event(a));
