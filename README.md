@@ -22,6 +22,20 @@ https://github.com/user-attachments/assets/db553aa3-a786-4887-8c0c-f3c0387be2dc
 
 ## Measured in OpenCode
 
+**The same project, built with and without memento.** Two small projects, six builds per version, the same 40 scripted messages in 8 chats with three long breaks (Claude Haiku 5.5, default embedder, blind judge):
+
+| | With memento | Without | Difference (95% interval) |
+| --- | ---: | ---: | --- |
+| Agent asked again for a known fact, or got it wrong (78 moments) | **6 (7.7%)** | 26 (33.3%) | -25.6 points [-42.3, -10.3] |
+| Times the user had to repeat or correct something | **11** | 31 | |
+| Task score (of 100) | 98.5 | 97.3 | no measurable difference |
+| Total tokens, mostly cache reads | **194.9M** | 245.3M | -21% |
+| Cost at list price | **$7.02** | $11.88 | -41%, or -17% without Haiku's surcharge above 100k tokens |
+
+memento helped most with facts that were only said in chat: 4 of 54 missed, against 26 of 54 without it. It did not make the code better. The script refers to earlier decisions more often than real chats do, so expect a smaller gain in daily use, and large projects are not tested yet. The builds used a version shortly before v0.10.0, without its recall fallback. See the [fair test](docs/BENCHMARKS.md#fair-test-the-same-builds-with-and-without-memento-2026-12-27).
+
+**Single situations**, from earlier tests:
+
 | Scenario | Native | With memento | Accuracy / recall | Total cost / token win |
 | --- | --- | --- | --- | --- |
 | **Short session** (12 turns, no switch/break; 3 runs/arm) | 2.04M mean input | 2.05M mean input | 12/12 quiz (parity) | **~0% (parity)** |
@@ -34,7 +48,14 @@ Short single-model sessions without switches, breaks, or compaction see parity (
 
 **Search accuracy** (default Snowflake Arctic Embed S): replaying 30 real `memory_search` calls from one developer's history against memory as it was at the time, memento returned a full or partial answer in the top 8 for 23 of the 27 that had one stored. On 790 questions about one developer's 68 real OpenCode sessions (23,832 segments), agent-written queries found the exact fact in the top 8 for 82% and in the 12 results the OpenCode tool returns for 85%, with command output the weakest area (70% and 74%). A privately fine-tuned embedder reached 88% and 90%; it is not distributed. This measures search, not final answers. See [relevance ranking](docs/BENCHMARKS.md#relevance-ranking-2026-12-22) and [real agent queries](docs/BENCHMARKS.md#real-agent-queries-2026-12-21).
 
-**Automatic recall** (OpenCode, on by default): memento searches project memory for each message you type and adds strong matches before the agent answers. On 297 test messages that depend on stored facts, correct replies rose from 52% to 63% with about half the input tokens (48% to 64% with the private embedder); on unrelated messages it added text 3.4% of the time and quality did not measurably change. These figures are for v0.9.0; v0.10.0 and later [add memories more often](docs/BENCHMARKS.md#recall-that-speaks-up-more-often-2026-12-24) and, when nothing matches strongly, [the closest things you said earlier](docs/BENCHMARKS.md#recall-fallback-when-nothing-matches-strongly-2026-12-27). Set `autoRecall: false` to disable it. See [automatic recall](docs/BENCHMARKS.md#automatic-recall-2026-12-24).
+**Automatic recall** (OpenCode, on by default): memento searches project memory for each message you type and adds what fits before the agent answers. When nothing matches strongly, it adds the closest things you said earlier instead.
+
+| Added text holds the needed fact (default embedder) | v0.9.0 | v0.10.0 |
+| --- | ---: | ---: |
+| Questions about earlier work (1,302) | 65.4% | **78.4%** |
+| Work requests that need a stored fact (268) | 37.3% | **59.7%** |
+
+The fallback was tested on 28 replays of four messages where agents used to ask again or guess: right in 27, against 13 without it. Recall also adds text to most messages that do not need it. Replies to those did not measurably change, but a small loss is not ruled out. Set `autoRecall: false` to turn it off. See [recall in v0.10.0](docs/BENCHMARKS.md#recall-that-speaks-up-more-often-2026-12-24), [the fallback](docs/BENCHMARKS.md#recall-fallback-when-nothing-matches-strongly-2026-12-27) and [the first test](docs/BENCHMARKS.md#automatic-recall-2026-12-24).
 
 ## Install
 

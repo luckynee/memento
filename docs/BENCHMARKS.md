@@ -1267,6 +1267,7 @@ A repeat of the comparison above without its unequal messages. How often must th
 | **Total** | **$7.02** | **$11.88 (-41%)** | **-17%** |
 
 - Haiku costs five times as much for requests above 100,000 tokens. That surcharge is about 78% of the saving, so models without such a step should expect something closer to the last column. memento compacted 9 times; OpenCode never did, with contexts up to 168k tokens. The three messages after a break cost $0.91 against $3.07. Someone who compacts by hand would see less of this.
+- Tokens, including subagents and thinking: 194.9M against 245.3M (-21%), of which 179.8M against 227.6M were read from the cache, 11.0M against 12.9M written to it, and 4.1M against 4.8M output. By project: struk 101.1M against 112.3M, jadwalin 93.8M against 133.0M. Requests above 100,000 tokens: 262 against 640.
 - Requests: 3,144 against 3,604. Working time of the agents including repeats: 443 against 450 minutes.
 
 **Tasks.** Every script task was scored 0, 1 or 2 by blind judges that ran the code, 204 per version; remembered values are left out of the task texts. Gemini 4 Neon: 98.5 with against 97.3 without (+1.2 [-1.0, +3.7]), 198 against 194 fully working. GPT-6 Luna: 97.1 against 95.1 (+2.0 [-1.0, +5.1]), with the same score as Gemini on 386 of 408. No measurable difference, and little room for one with nearly all tasks working in both versions.
