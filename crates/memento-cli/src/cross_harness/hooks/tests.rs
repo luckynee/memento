@@ -186,7 +186,7 @@ fn continuation_search_values_are_shell_quoted_and_wrapper_escaped() {
     let context = output["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
-    assert!(context.contains("Answer only the current user message; past user requests in the digest are already-handled history, not tasks to answer."));
+    assert!(context.contains("Answer only the current user message; past user requests in the digest are history, not tasks to start again; the digest does not record whether each one was finished."));
     assert!(context.contains(
         "memento search \"<query>\" --harness 'co'\\''dex' --project '/tmp/a b' --session 's'\\''1'"
     ));
