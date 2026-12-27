@@ -39,6 +39,8 @@ We gave an agent the same 40-message script for a small app, three times with me
 
 Both versions finished the tasks equally well. What you save is your time and your tokens.
 
+**Switching models in the middle of a chat** is where you notice it at once: the new model's first request took **39,000 tokens instead of 177,000** and 5 seconds instead of 26, and it got every fact right that came up before the switch and was needed after it. Average of three chats per version, switched at 93,000 to 125,000 tokens ([details](docs/BENCHMARKS.md#switching-models-in-the-middle-of-a-chat)).
+
 It is also quick: a search through about 24,000 memories typically takes 30 ms on a laptop CPU, and the service uses about 150 MB of RAM when idle.
 
 <sub>Measured in OpenCode with Claude Haiku 5.5, which charges more for requests above 100,000 tokens. At a flat token price the cost saving is 17%. A short, one-off chat gains little. See [how we measured](docs/BENCHMARKS.md).</sub>

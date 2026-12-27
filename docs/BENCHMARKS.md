@@ -7,11 +7,13 @@ What memento changes in practice, how it was measured, and where the numbers sto
 | Does the agent forget less? | It asked again or got a known fact wrong at 8% of the moments that needed one, against 33% without memento |
 | Do you repeat yourself less? | 11 times against 31 |
 | Is it cheaper? | 21% fewer tokens and 41% lower cost with Claude Haiku 5.5, or 17% at a flat token price |
+| Does switching models cost less? | The first request after a switch took 39,000 tokens instead of 177,000, and no known fact was lost |
 | Does it write better code? | No measurable difference |
 | Does search find the right memory? | In the first 8 results for 82% of the searches agents wrote |
 | Is it fast? | 30 ms for a typical search through 23,832 memories on a laptop CPU |
 
 - [The same apps, built with and without memento](#the-same-apps-built-with-and-without-memento)
+- [Switching models in the middle of a chat](#switching-models-in-the-middle-of-a-chat)
 - [Finding the right memory](#finding-the-right-memory)
 - [Automatic recall](#automatic-recall)
 - [Speed and size](#speed-and-size)
@@ -77,6 +79,26 @@ Judges ran the code and scored every task, 204 per version, without knowing whic
 - The version without memento was not told to keep notes. A project where every decision is written down gains less.
 - The builds ran shortly before v0.10.0 was finished, without the step described under [when nothing matches strongly](#when-nothing-matches-strongly).
 
+## Switching models in the middle of a chat
+
+An agent built the receipt tool in one long chat of 22 fixed messages. After message 12, in the middle of the work, the chat was switched from GPT-6 Luna to Claude Haiku 5.5. This was done three times with memento and three times without, each pair at the same time. The rules were written before the first run.
+
+Without memento, the new model reads the whole chat again. With memento, it gets a short summary and the latest messages.
+
+| Average per chat | Without memento | With memento | Difference |
+| --- | ---: | ---: | ---: |
+| First request after the switch | 177,000 tokens | **39,000 tokens** | -78% |
+| Time until it was answered | 26 s | **5 s** | -81% |
+| Tokens for all work after the switch | 16.1M | **10.3M** | -36% |
+| Cost of that work | $0.97 | **$0.46** | -52% |
+| Cost without the price step at 100,000 tokens | $0.31 | **$0.24** | -23% |
+
+Each row points the same way in all three pairs. The total working time after the switch was the same, about 15 minutes.
+
+**Nothing was forgotten.** Nine facts per chat were said before the switch and needed after it. The agent used all of them correctly in both versions, 27 of 27 each. All 30 tasks after the switch worked in both versions. The judge, Gemini 4 Neon, did not know which version it was reading.
+
+**Limits:** one small app, one pair of models, three runs per version. The chats had 93,000 to 125,000 tokens at the switch, as GPT-6 Luna counts them; Haiku counts the same text as more tokens. A shorter chat saves less. No chat came close to the new model's limit after the switch.
+
 ## Finding the right memory
 
 Agents look things up with the `memory_search` tool. We asked 790 questions about 68 real OpenCode sessions of one developer (23,832 stored memories). Two agents, Claude Haiku 5.5 and GPT-6 Luna, each wrote a search from the question, knowing the project's latest summary but not the stored answer. A search counts only when a returned text contains the exact fact.
@@ -133,7 +155,6 @@ The service was ready in 0.3 seconds with the embedding model already downloaded
 ## What we have not measured
 
 - Large projects under the same equal conditions.
-- Savings from switching models in the middle of a chat, under these rules.
 - Other models as the main agent.
 - The effect in Claude Code, Codex and agy. They share the same memory and search but have no automatic recall for each message.
 - Languages other than English. The default embedding model is made for English.
