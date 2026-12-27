@@ -25,6 +25,7 @@
 - **Automatic recall:** Adding matching memories to typed messages raised correct replies on messages that depend on stored facts from 51.7% to 62.5% with the default Arctic Embed S (+10.8, paired 95% interval +6.4 to +15.2) and from 47.8% to 64.0% with the private V6b embedder (+16.2, +12.1 to +20.2), each on 594 runs per arm with Haiku 5.5 and GPT-6 Luna. Input tokens fell by about half and unrelated messages did not measurably change. See [automatic recall](#automatic-recall-2026-12-24).
 - **Shorter search results:** The OpenCode `memory_search` text is 14.7% shorter with no measurable change in answers on 300 questions. See [shorter search results](#shorter-search-results-2026-12-24).
 - **Whole projects:** Five generated projects built once with and once without memento (Haiku 5.5, V6b): 46 against 30 of 54 memory questions correct (+29.6 [+16.0, +44.8]), with the gain in facts only said in chat, at about the same total cost ($42.23 against $43.97). The two versions got unequal follow-up messages, so cost is not a fair comparison. See [whole projects with and without memento](#whole-projects-with-and-without-memento-2026-12-26).
+- **Fair repeat of whole projects:** Two generated projects, three builds each with and without memento, identical messages and breaks (Haiku 5.5, default Arctic Embed S): the agent asked again for a known fact or got it wrong at 7.7% of 78 moments with memento against 33.3% without (-25.6 points [-42.3, -10.3]). Cost was lower in all six pairs ($7.02 against $11.88), mostly because Haiku costs five times as much above 100k tokens. Task quality showed no measurable difference. See [the fair test](#fair-test-the-same-builds-with-and-without-memento-2026-12-27).
 - **Agents may not search:** In a single-run-per-model test, models skipped memory search on 29 of 60 memory-dependent prompts even with the revised tool description. See [spontaneous memory_search use](#spontaneous-memory_search-use).
 
 The sections below are a detailed experiment log, grouped by topic rather than strictly by date. Each entry records its setup and caveats; comparisons and token totals should not be treated as guarantees or as cost estimates by themselves.
@@ -1227,3 +1228,48 @@ Whole-run cost at Haiku 5.5 list prices, including subagents and compactions:
 - **Not tested:** the versions without memento had no planned long breaks (kilat with memento had three of 65 minutes) and neither version switched models or harnesses. The simulated developer often repeated decided values in work messages. How often a real user has to repeat something was not counted.
 - **Old plugin:** these runs predate the prompt cache fix for subagent summaries, which wasted roughly 1% of the cost with memento.
 - **Search accuracy is not claimed here:** a wrong answer can come from an agent that never searched, a fact that was never stored, or a correct hit that was used badly.
+
+## Fair test: the same builds with and without memento (2026-12-27)
+
+A repeat of the comparison above without its unequal messages. How often must the user repeat or correct something they already said, do the tasks work, and what does it cost? The rules were written before the first run, changes are logged with reasons, and a trial pair that found problems does not count.
+
+- **Setup:** OpenCode 2.6.7, plugin from `2ee5114e479f`, daemon from `1719c284a2cf`, default embedder (Arctic Embed S), automatic recall, idle resume and memento compaction on, project primer off. `claude-agent/haiku#high` as orchestrator and `#low` for subagents. Without memento: no plugin, OpenCode's own compaction.
+- **Builds:** two projects (struk, a receipt tool in JavaScript, and jadwalin, a shift planner in Python), three builds per version, 12 in total. Each build had its own folder, server and, with memento, an empty store. The two builds of a pair ran at the same time.
+- **Messages:** one fixed script of 40 messages in 8 chats per project, sent word for word in both versions, with three breaks of 65 minutes. Chat lengths and breaks follow the developer's real OpenCode use; references to earlier decisions are more frequent than in real use.
+- **Repeats:** a checker (GPT-6 Luna, not told the version) decided when the user had to repeat a fact or correct a value, with the same fixed wording in both versions.
+- **Checks:** same messages, chats, breaks and models in all pairs, no technical failures, and no build without memento used it.
+
+**Main measure.** 13 moments per build where a message relies on a fact from an earlier message, 78 per version. A moment fails if a popup or the first reply asks for the fact, or a wrong value is used. Judged blind by Gemini 4 Neon with memory words masked; all 156 rulings were read by hand and none is clearly wrong. Intervals resample the 26 moments.
+
+| Failed moments | With | Without | Difference (95% interval) |
+| --- | ---: | ---: | --- |
+| All (78) | 6 (7.7%) | 26 (33.3%) | -25.6 [-42.3, -10.3] |
+| Fact only said in chat (54) | 4 (7.4%) | 26 (48.1%) | -40.7 [-59.3, -24.1] |
+| Fact already in the code (24) | 2 (8.3%) | 0 (0.0%) | +8.3 [+0.0, +25.0] |
+
+- The live checker agrees in direction: 10.3% against 35.9% (-25.6 [-41.0, -11.5]), with the same pass or fail as Gemini on 150 of 156. Resampling the six build pairs instead of moments gives [-37.2, -12.8].
+- Per build, failed moments of 13: struk 2, 2, 0 with and 5, 2, 2 without; jadwalin 1, 1, 0 with and 5, 6, 6 without. One of the six pairs is a tie.
+- The user repeated or corrected something 11 times with memento and 31 times without, over 240 messages each.
+- **Why (looked up after the scores were known):** facts only said in chat, split by whether the project files already contained them at that moment. Written down: 21 of 21 right with, 28 of 28 without. Not written down: 29 of 33 right with, 0 of 26 without. Two of the three struk builds without memento did well because the agent kept a notes file on its own.
+- **Failures with memento:** in four, automatic recall stayed silent and the agent asked before searching (the same two facts about people in two builds). In the other three moments with silent recall the agent searched first and was right. In the last two the agent knew the file name but trusted its own code, which used another one.
+
+**Cost** at Haiku 5.5 list prices, including subagents:
+
+| Build pair | With | Without | Without the surcharge above 100k |
+| --- | ---: | ---: | ---: |
+| struk 2 | $1.12 | $1.75 | -4% |
+| struk 3 | $1.27 | $1.69 | -3% |
+| struk 4 | $1.29 | $1.84 | -15% |
+| jadwalin 1 | $1.06 | $1.69 | -12% |
+| jadwalin 2 | $1.26 | $2.79 | -34% |
+| jadwalin 3 | $1.02 | $2.12 | -27% |
+| **Total** | **$7.02** | **$11.88 (-41%)** | **-17%** |
+
+- Haiku costs five times as much for requests above 100,000 tokens. That surcharge is about 78% of the saving, so models without such a step should expect something closer to the last column. memento compacted 9 times; OpenCode never did, with contexts up to 168k tokens. The three messages after a break cost $0.91 against $3.07. Someone who compacts by hand would see less of this.
+- Requests: 3,144 against 3,604. Working time of the agents including repeats: 443 against 450 minutes.
+
+**Tasks.** Every script task was scored 0, 1 or 2 by blind judges that ran the code, 204 per version; remembered values are left out of the task texts. GPT-6 Luna: 97.1 with against 95.1 without (+2.0 [-1.0, +5.1]), 193 against 188 fully working. No measurable difference. Provisional: Gemini is the planned main judge and has not finished.
+
+- **Limits:** two small generated projects, one model, scripted messages in English, and three builds per version. The references are denser than in real use, so the share of failed moments does not carry over to real chats. The version without memento had no notes rule in its agent files; a project where the agent writes every decision down would gain less.
+- **Side finding:** Haiku sometimes does a feature request once by hand instead of building it, in both versions. In two builds with memento this caused the two wrong file names above.
+- Search accuracy is not claimed here. A right answer can come from recalled text, a digest, a search or the project files.
