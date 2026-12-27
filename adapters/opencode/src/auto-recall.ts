@@ -102,7 +102,7 @@ export function createAutoRecallController(deps: {
     async function requestRecall(request: RecallRequest): Promise<RecallEntry> {
         const started = deps.now();
         let entry: RecallEntry = { text: "", ids: [] };
-        let outcome: "injected" | "none" | "failed" = "none";
+        let outcome: "injected" | "fallback" | "none" | "failed" = "none";
         try {
             const signal = AbortSignal.timeout(RECALL_TIMEOUT_MS);
             const response: RecallResponse = await Promise.race([
@@ -111,7 +111,7 @@ export function createAutoRecallController(deps: {
             ]);
             if (response.recall?.text) {
                 entry = { text: response.recall.text, ids: response.recall.ids };
-                outcome = "injected";
+                outcome = response.fallback ? "fallback" : "injected";
             }
         } catch (error) {
             outcome = "failed";
@@ -148,6 +148,7 @@ export function createAutoRecallController(deps: {
                     project: deps.project,
                     session: sessionID,
                     message,
+                    fallback: true,
                     ...(since ? { visible_since: since } : {}),
                     exclude_ids: [...state].filter(([key]) => present.has(key)).flatMap(([, entry]) => entry.ids).slice(-MAX_EXCLUDED_IDS),
                 })

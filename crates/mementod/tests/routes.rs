@@ -3120,6 +3120,22 @@ async fn recall_returns_strong_matches_and_leaves_out_what_the_agent_still_sees(
             200
         );
     }
+    let user_history = json!({"harness":"h","project":"p","session":"user-history","items":[
+        {"source_id":"user-choice","ts":"2026-01-01T00:00:00Z","role":"user",
+         "text":"The deployment codename is copper kestrel and the release window is March."}
+    ]});
+    assert_eq!(
+        request(
+            &address,
+            "POST",
+            "/v1/ingest",
+            None,
+            &user_history.to_string()
+        )
+        .await
+        .0,
+        200
+    );
     let unrelated = UNRELATED_NOTES
         .iter()
     .enumerate()
@@ -3147,6 +3163,7 @@ async fn recall_returns_strong_matches_and_leaves_out_what_the_agent_still_sees(
     assert_eq!(status, 200);
     assert!(compacted["confidence"].as_f64().unwrap() >= f64::from(MIN_RECALL_CONFIDENCE));
     let text = compacted["recall"]["text"].as_str().unwrap();
+    assert!(compacted.get("fallback").is_none());
     assert!(text.starts_with("<memento-recall>\n"));
     assert!(text.ends_with("\n</memento-recall>"));
     assert!(text.contains("option north") && text.contains("option south"));
@@ -3177,6 +3194,33 @@ async fn recall_returns_strong_matches_and_leaves_out_what_the_agent_still_sees(
         .1;
     assert!(short["recall"].is_null());
     assert_eq!(short["confidence"], 0.0);
+
+    let weak = recall(json!({"message":"Explain earlier gateway configuration decisions"}))
+        .await
+        .1;
+    assert!(weak["recall"].is_null());
+    let fallback = recall(json!({
+        "message":"Explain earlier gateway configuration decisions",
+        "fallback":true,
+        "visible_since":"2026-01-03T00:00:00Z",
+        "exclude_ids":ids
+    }))
+    .await
+    .1;
+    assert_eq!(fallback["fallback"], true);
+    let fallback_text = fallback["recall"]["text"].as_str().unwrap();
+    assert!(fallback_text.contains("copper kestrel"));
+    assert!(!fallback_text.contains("option north"));
+    assert!(!fallback_text.contains("option east"));
+    let too_short = recall(json!({"message":"old gateway","fallback":true}))
+        .await
+        .1;
+    assert!(too_short["recall"].is_null());
+    assert!(too_short.get("fallback").is_none());
+
+    let strong_with_fallback = recall(json!({"fallback":true})).await.1;
+    assert!(strong_with_fallback["recall"].is_object());
+    assert!(strong_with_fallback.get("fallback").is_none());
 
     let too_many = vec!["00000000-0000-0000-0000-000000000000"; 65];
     assert_eq!(recall(json!({"exclude_ids":too_many})).await.0, 400);

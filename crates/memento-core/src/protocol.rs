@@ -297,6 +297,8 @@ pub struct RecallRequest {
     pub exclude_ids: Vec<Uuid>,
     #[serde(default = "default_recall_limit")]
     pub k: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fallback: bool,
 }
 
 fn default_recall_limit() -> usize {
@@ -307,6 +309,8 @@ fn default_recall_limit() -> usize {
 pub struct RecallResponse {
     pub recall: Option<Recall>,
     pub confidence: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fallback: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

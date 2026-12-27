@@ -6,7 +6,7 @@ function fixture(history: unknown[] = []) {
     const calls: unknown[] = [];
     const logs: unknown[] = [];
     const activity: unknown[] = [];
-    let response: { recall: { text: string; ids: string[] } | null; confidence: number } = {
+    let response: { recall: { text: string; ids: string[] } | null; confidence: number; fallback?: boolean } = {
         recall: { text: "<memento-recall>fact</memento-recall>", ids: ["memory-1"] },
         confidence: 0.9,
     };
@@ -46,6 +46,7 @@ function fixture(history: unknown[] = []) {
         values, calls, logs, activity, controller, event,
         setHistory(value: unknown[]) { history = value; },
         setNull() { response = { recall: null, confidence: 0 }; },
+        setFallback() { response = { recall: { text: "<memento-recall>earlier</memento-recall>", ids: ["memory-2"] }, confidence: 0.01, fallback: true }; },
         fail() { reject = true; },
         timeout() { hang = true; },
     };
@@ -62,6 +63,7 @@ test("injects before typed text after memento parts and reuses stored text", asy
     const event = f.event([{ ...original, content: [{ type: "text", text: "<memento-project-primer>p</memento-project-primer>" }, ...original.content] }]);
     const originalMessages = event.messages;
     await f.controller.onContext(event);
+    expect(f.calls[0]).toMatchObject({ fallback: true });
     expect(texts(event.messages[0])).toEqual([
         "<memento-project-primer>p</memento-project-primer>",
         "<memento-recall>fact</memento-recall>",
@@ -78,6 +80,16 @@ test("injects before typed text after memento parts and reuses stored text", asy
     await recreated.onContext(again);
     expect(texts(again.messages[0])[0]).toBe("<memento-recall>fact</memento-recall>");
     expect(f.calls).toHaveLength(1);
+});
+
+test("records fallback recalls with the fallback outcome", async () => {
+    const f = fixture([typed("u1", "first")]);
+    f.setFallback();
+    await f.controller.onContext(f.event([user("u1", "first")]));
+    expect(f.activity[0]).toMatchObject({
+        event: "recall",
+        detail: { outcome: "fallback", segments: 1 },
+    });
 });
 
 test("skips synthetic messages and recalls a second typed message excluding the first ids", async () => {
