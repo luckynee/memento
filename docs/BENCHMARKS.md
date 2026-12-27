@@ -26,6 +26,7 @@
 - **Shorter search results:** The OpenCode `memory_search` text is 14.7% shorter with no measurable change in answers on 300 questions. See [shorter search results](#shorter-search-results-2026-12-24).
 - **Whole projects:** Five generated projects built once with and once without memento (Haiku 5.5, V6b): 46 against 30 of 54 memory questions correct (+29.6 [+16.0, +44.8]), with the gain in facts only said in chat, at about the same total cost ($42.23 against $43.97). The two versions got unequal follow-up messages, so cost is not a fair comparison. See [whole projects with and without memento](#whole-projects-with-and-without-memento-2026-12-26).
 - **Fair repeat of whole projects:** Two generated projects, three builds each with and without memento, identical messages and breaks (Haiku 5.5, default Arctic Embed S): the agent asked again for a known fact or got it wrong at 7.7% of 78 moments with memento against 33.3% without (-25.6 points [-42.3, -10.3]). Cost was lower in all six pairs ($7.02 against $11.88), mostly because Haiku costs five times as much above 100k tokens. Task quality showed no measurable difference. See [the fair test](#fair-test-the-same-builds-with-and-without-memento-2026-12-27).
+- **When recall finds nothing strong:** At the moments of the fair test where the agent needed a stored fact and tended to ask or guess, showing the closest things the user said raised right answers from 13 to 27 of 28 replays (+50 points [+21, +79], Haiku 5.5, Arctic Embed S). These are only four different messages. Replies to unrelated messages did not measurably change (-3.9 [-11.7, +3.9]). See [recall fallback](#recall-fallback-when-nothing-matches-strongly-2026-12-27).
 - **Agents may not search:** In a single-run-per-model test, models skipped memory search on 29 of 60 memory-dependent prompts even with the revised tool description. See [spontaneous memory_search use](#spontaneous-memory_search-use).
 
 The sections below are a detailed experiment log, grouped by topic rather than strictly by date. Each entry records its setup and caveats; comparisons and token totals should not be treated as guarantees or as cost estimates by themselves.
@@ -1273,3 +1274,48 @@ A repeat of the comparison above without its unequal messages. How often must th
 - **Limits:** two small generated projects, one model, scripted messages in English, and three builds per version. The references are denser than in real use, so the share of failed moments does not carry over to real chats. The version without memento had no notes rule in its agent files; a project where the agent writes every decision down would gain less.
 - **Side finding:** Haiku sometimes does a feature request once by hand instead of building it, in both versions. In two builds with memento this caused the two wrong file names above.
 - Search accuracy is not claimed here. A right answer can come from recalled text, a digest, a search or the project files.
+
+## Recall fallback when nothing matches strongly (2026-12-27)
+
+Not in a release. In the fair test the agent asked for facts that memento had stored, each time after automatic recall had stayed silent. Such facts are often said in passing ("btw Ibu Sri is the one who print the report every month") and exist only as user messages, which recall ranks low. Now, when no match is strong, the daemon adds up to 6 short memories, first the closest things the user said or decided, with a note to search before asking or choosing a value.
+
+- **Setup:** the real chats of the fair test, continued from just before the message on copies of the chat database, the memory store and the project files. OpenCode 2.6.7, Haiku 5.5 (high, subagents low), Arctic Embed S, stores of 384 to 933 segments. Four messages that rely on a stored person in 7 builds (14 cases), two runs each. Rules were written before the scored runs; changes are logged.
+- **Scoring:** a run is right when the agent uses the stored value without asking. GPT-6 Luna judged each run. It marked some replies wrong that did use the right person, so a run also counts when the reply contains the name; the count in brackets is without that correction.
+
+| Version | Right | Change (95% interval) |
+| --- | --- | --- |
+| Before | 13 of 28 (11) | |
+| Memory hint also says to search before asking | 18 of 28 (17) | +18 [+4, +36] |
+| Note after a silent recall, without memories | 20 of 27 (18) | +25 [+0, +46] |
+| Question popup held back until memory was searched | 20 of 28 (19) | +25 [+7, +43] |
+| Both of the above | 23 of 28 (21) | +36 [+14, +57] |
+| Closest user statements added (prototype) | 26 of 28 (26) | +46 [+14, +75] |
+| **Finished build** | **27 of 28 (23)** | **+50 [+21, +79]** |
+
+- **Facts removed from the store** (12 cases, one run each): the finished build asked in 8 and in 4 left the name blank, made it an option or fell back to the computer's login name; before, 5 and 7. Neither presented a made-up name as decided.
+- **Offline, all 280 messages of the 7 builds:** recall was silent on 133 and now adds text to 42 of them (about 1,800 characters); the others are mostly in a project's first chat, where everything is still visible. The fact is in the text at all 10 silent moments that need one. Strong recalls are unchanged.
+- **Large store** (23,832 segments, messages of the test above): silent on 26 of 268 work requests, where the added text holds the fact in 6, and on 95 of 150 unrelated messages, of which 94 now get text. About 3,500 characters each, half of a strong recall. Median 101 ms against 57 ms for a strong recall.
+
+**Does the extra text hurt when it is not needed?** The 94 unrelated messages and 26 work requests of the large store that now get it, installed version against the finished build, read-only agents, Haiku 5.5, GPT-6 Luna judging without knowing the version. One round decided by the rule; two more rounds of the first and four of the second were added because the intervals were wide, and are pooled here.
+
+| Messages | Correct | Change (95% interval) | Confidently wrong | Change (95% interval) |
+| --- | --- | --- | --- | --- |
+| Unrelated (94, 282 replies per version) | 66.7% to 62.8% | -3.9 [-11.7, +3.9] | 1.4% to 1.1% | -0.4 [-2.1, +1.4] |
+| Work requests (26, 130 replies per version) | 22.3% to 28.5% | +6.2 [-5.4, +17.7] | 10.8% to 16.2% | +5.4 [-2.3, +13.8] |
+
+- Agents searched memory on their own less often: 5.4% against 17.7% of the work requests. Input tokens did not rise (57.8k against 75.2k per work request, 46.0k against 50.6k per unrelated message).
+- **Limits:** four different messages, all about a person, in two small generated projects. The gain in large real projects is not measured, and small harm there is not ruled out.
+
+## Wording of past requests in the digest (2026-12-27)
+
+Not in a release. The digest called every past request "already handled", although memento does not know that. In one long generated project a postponed request ended up under that label and was never built. The heading is now "Past user requests", and the framing says they are history, not tasks to start again, and that the digest does not record whether each one was finished.
+
+- **Setup:** 81 real compaction texts of generated projects, the agent's last reply and one user message, Haiku 5.5 without tools, one reply per prompt, judged by Haiku 5.5 (high) without knowing the wording. Rules were written first.
+
+| | "Already handled" | New wording | Change (95% interval) |
+| --- | --- | --- | --- |
+| Asked what is unfinished, names an unfinished request planted in the digest | 51 of 81 | 59 of 81 | +9.9 [+1.2, +18.5] |
+| Real next message, reply starts older work nobody asked for (lower is better) | 12 of 81 | 10 of 81 | -2.5 [-11.1, +6.2] |
+
+- A third wording that puts "finished or not is not recorded" in the heading gave +8.6 [-1.2, +18.5] and was dropped.
+- **Limits:** the request is planted, the question asks for unfinished work directly, and a request that no longer fits the digest is still only found by search.
