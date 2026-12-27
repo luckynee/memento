@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/db553aa3-a786-4887-8c0c-f3c0387be2dc
 
 - **Say it once.** Decisions, preferences and small facts from earlier chats come back on their own. No more explaining your project again.
 - **Switch models mid-task.** The new model gets a short summary and your latest messages, not the whole transcript.
-- **Come back without the bill.** After a long break, memento shortens the chat before your next message is sent, so you don't pay to load all of it again.
+- **Come back without the bill.** After a long break, memento shortens the chat before your next message is sent, so you don't pay to load all of it again. In our test, the first messages after a break cost [$0.91 instead of $3.07](docs/BENCHMARKS.md#coming-back-after-a-break).
 - **Compact in an instant.** Summaries are built locally from what memento already stored, with no model call and no tokens spent.
 - **Take your memory anywhere.** Start in OpenCode and carry on in Claude Code, Codex or agy. Subagents get the context of the main chat too.
 - **Keep it local.** One small service and one SQLite file. No account, no cloud service, no Docker.
