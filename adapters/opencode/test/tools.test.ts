@@ -274,3 +274,14 @@ describe("memory note", () => {
         expect((await tool.execute({ text: "x", kind: "note" }, context)).content).toContain("memento daemon unavailable");
     });
 });
+
+test("the first sentence of each tool description names its fields, because OpenCode may list only that sentence", () => {
+    const client = {} as never;
+    const deps = { client, harness: "opencode", project: "p" };
+    for (const tool of [createMemorySearchTool(deps), createMemoryNoteTool(deps)]) {
+        const firstSentence = /^.*?[.!?](?=\s|$)/.exec(tool.description)?.[0] ?? "";
+        for (const field of Object.keys(tool.input.properties)) {
+            expect(firstSentence).toContain(field);
+        }
+    }
+});

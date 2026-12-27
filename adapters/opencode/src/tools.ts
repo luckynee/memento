@@ -73,7 +73,7 @@ export function createMemorySearchTool(deps: {
 }) {
     return {
         name: "memory_search",
-        description: "Search stored memory from earlier sessions in this project for facts, decisions, rationale, experiments, and prior work absent from files. Call this before guessing whenever the user references past work, asks why something was decided, or workspace files do not answer it. Ask one full natural-language question per topic. Include known names, flags, or exact errors, e.g. \"Why did we raise INGEST_TIMEOUT_MS in adapters/opencode/src/client.ts?\" Do not guess identifiers. Scope defaults to project (up to 12 hits); use session or lineage for this conversation, or global for all projects.",
+        description: "Search stored memory from earlier sessions in this project for facts, decisions, rationale, experiments, and prior work absent from files with { query, scope (optional) }. Call this before guessing whenever the user references past work, asks why something was decided, or workspace files do not answer it. Ask one full natural-language question per topic. Include known names, flags, or exact errors, e.g. \"Why did we raise INGEST_TIMEOUT_MS in adapters/opencode/src/client.ts?\" Do not guess identifiers. Scope defaults to project (up to 12 hits); use session or lineage for this conversation, or global for all projects.",
         input: {
             type: "object",
             properties: {
@@ -171,7 +171,7 @@ export function createMemoryNoteTool(deps: {
 }) {
     return {
         name: "memory_note",
-        description: "Record a decision, constraint, or task in memory for later sessions. For a decision that may change later, pass a specific stable key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture. Record one decision per note and key (for example release.codename and release.port separately). If the response names a possible earlier version, re-record with that key when it is the same decision.",
+        description: "Record a decision, constraint, or task in memory for later sessions with { text, kind: \"decision\" | \"constraint\" | \"task\" | \"note\", key (optional) }. For a decision that may change later, pass a specific stable key such as release.codename; reusing the same key replaces the earlier decision (older notes are marked superseded in searches and omitted from digests). Avoid broad keys like release or architecture. Record one decision per note and key (for example release.codename and release.port separately). If the response names a possible earlier version, re-record with that key when it is the same decision.",
         input: {
             type: "object",
             properties: {
