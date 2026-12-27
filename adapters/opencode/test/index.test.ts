@@ -311,6 +311,10 @@ test("native compaction reuses stored context injection without recalling", asyn
 
 test("memento compaction leaves native messages unchanged", async () => {
     const hooks = new Map<string, (event: any) => Promise<void>>();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (url) => Response.json(
+        new URL(String(url)).pathname === "/v1/digest" ? { text: "stored digest", segments: 1 } : {},
+    )) as typeof fetch;
     const registration = () => ({ async dispose() {} });
     const ctx = {
         options: { reconcile: false, compaction: "memento" },
@@ -326,8 +330,9 @@ test("memento compaction leaves native messages unchanged", async () => {
         command: { async transform() { return registration(); } },
         event: { async *subscribe(input: { signal: AbortSignal }) { if (!input.signal.aborted) { await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true })); } } },
     } as unknown as Plugin.Context;
-    const cleanup = await plugin.setup(ctx);
+    let cleanup: void | (() => void | Promise<void>) = undefined;
     try {
+        cleanup = await plugin.setup(ctx);
         const messages = [{ id: "u", role: "user", content: [{ type: "text", text: "hello" }] }];
         const event: any = { sessionID: "s", model: { providerID: "p", id: "m" }, system: [], messages };
         await hooks.get("compaction")!(event);
@@ -335,6 +340,7 @@ test("memento compaction leaves native messages unchanged", async () => {
         expect(event.messages).toBe(messages);
     } finally {
         await cleanup?.();
+        globalThis.fetch = originalFetch;
     }
 });
 
