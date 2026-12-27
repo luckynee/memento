@@ -32,7 +32,7 @@ https://github.com/user-attachments/assets/db553aa3-a786-4887-8c0c-f3c0387be2dc
 | Total tokens, mostly cache reads | **194.9M** | 245.3M | -21% |
 | Cost at list price | **$7.02** | $11.88 | -41%, or -17% without Haiku's surcharge above 100k tokens |
 
-memento helped most with facts that were only said in chat: 4 of 54 missed, against 26 of 54 without it. It did not make the code better. The script refers to earlier decisions more often than real chats do, so expect a smaller gain in daily use, and large projects are not tested yet. The builds used a version shortly before v0.10.0, without its recall fallback. See the [fair test](docs/BENCHMARKS.md#fair-test-the-same-builds-with-and-without-memento-2026-12-27).
+memento helped most with facts that were only said in chat: 4 of 54 missed, against 26 of 54 without it. It did not make the code better. The script refers to earlier decisions more often than real chats do, so expect a smaller gain in daily use. Larger projects were only compared in an [earlier, less equal test](docs/BENCHMARKS.md#whole-projects-with-and-without-memento-2026-12-26). The builds used a version shortly before v0.10.0, without its recall fallback. See the [fair test](docs/BENCHMARKS.md#fair-test-the-same-builds-with-and-without-memento-2026-12-27).
 
 **Single situations**, from earlier tests:
 
