@@ -1064,7 +1064,7 @@ The OpenCode `memory_search` tool now heads each result with `[n] kind date minu
 
 ## Recall that speaks up more often (2026-12-24)
 
-Not in a release. v0.9.0 showed the needed fact on 41% of work requests although search had it in the first 4 results for about 62%. Recall now uses a cutoff of 0.05 instead of 0.35 and 6 memories instead of 4, ranks earlier user messages and to-do lists below the agent's own notes, and puts near copies behind other hits. `/v1/search` is unchanged.
+Released in v0.10.0. v0.9.0 showed the needed fact on 41% of work requests although search had it in the first 4 results for about 62%. Recall now uses a cutoff of 0.05 instead of 0.35 and 6 memories instead of 4, ranks earlier user messages and to-do lists below the agent's own notes, and puts near copies behind other hits. `/v1/search` is unchanged.
 
 - **Setup:** v0.9.0 against this build, same plugin, on a copy of the 23,832-segment store. New work requests (268), unused questions (120) and unrelated messages (150), locked before any tuning result. Settings were chosen on other messages, the rules were written first, and the test was run once.
 - **Fact in the added text** (exact wording):
@@ -1091,7 +1091,7 @@ Not in a release. v0.9.0 showed the needed fact on 41% of work requests although
 
 ## Lessons from real sessions (2026-12-24)
 
-Not in a release. All real `memory_search` calls outside test folders on one developer's machine (48 calls, 54 queries, 11 sessions) were replayed on copies of the live store, each cut to the moment of its search (V6b, 12 results, old and new daemon and plugin).
+Released in v0.10.0. All real `memory_search` calls outside test folders on one developer's machine (48 calls, 54 queries, 11 sessions) were replayed on copies of the live store, each cut to the moment of its search (V6b, 12 results, old and new daemon and plugin).
 
 - **Saving a note:** `memory_note` with a new key embedded the current note of every other key again. On a copy of the live store (about 15,000 segments), 25 notes took a median of 5,169 ms each before and 49 ms after, with identical answers, also with the hint threshold lowered to 0.4 so that 9 of them got a hint.
 - **Named notes:** 11 of the 54 queries contain the exact key of an existing note. That note now comes first and whole; one of them was not in the first 16 results before. In OpenCode at most 3 other results follow, and replaced versions are cut to 200 characters.
@@ -1277,7 +1277,7 @@ A repeat of the comparison above without its unequal messages. How often must th
 
 ## Recall fallback when nothing matches strongly (2026-12-27)
 
-Not in a release. In the fair test the agent asked for facts that memento had stored, each time after automatic recall had stayed silent. Such facts are often said in passing ("btw Ibu Sri is the one who print the report every month") and exist only as user messages, which recall ranks low. Now, when no match is strong, the daemon adds up to 6 short memories, first the closest things the user said or decided, with a note to search before asking or choosing a value.
+Released in v0.10.0. In the fair test the agent asked for facts that memento had stored, each time after automatic recall had stayed silent. Such facts are often said in passing ("btw Ibu Sri is the one who print the report every month") and exist only as user messages, which recall ranks low. Now, when no match is strong, the daemon adds up to 6 short memories, first the closest things the user said or decided, with a note to search before asking or choosing a value.
 
 - **Setup:** the real chats of the fair test, continued from just before the message on copies of the chat database, the memory store and the project files. OpenCode 2.6.7, Haiku 5.5 (high, subagents low), Arctic Embed S, stores of 384 to 933 segments. Four messages that rely on a stored person in 7 builds (14 cases), two runs each. Rules were written before the scored runs; changes are logged.
 - **Scoring:** a run is right when the agent uses the stored value without asking. GPT-6 Luna judged each run. It marked some replies wrong that did use the right person, so a run also counts when the reply contains the name; the count in brackets is without that correction.
@@ -1308,7 +1308,7 @@ Not in a release. In the fair test the agent asked for facts that memento had st
 
 ## Wording of past requests in the digest (2026-12-27)
 
-Not in a release. The digest called every past request "already handled", although memento does not know that. In one long generated project a postponed request ended up under that label and was never built. The heading is now "Past user requests", and the framing says they are history, not tasks to start again, and that the digest does not record whether each one was finished.
+Released in v0.10.0. The digest called every past request "already handled", although memento does not know that. In one long generated project a postponed request ended up under that label and was never built. The heading is now "Past user requests", and the framing says they are history, not tasks to start again, and that the digest does not record whether each one was finished.
 
 - **Setup:** 81 real compaction texts of generated projects, the agent's last reply and one user message, Haiku 5.5 without tools, one reply per prompt, judged by Haiku 5.5 (high) without knowing the wording. Rules were written first.
 
