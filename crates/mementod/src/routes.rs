@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     net::SocketAddr,
     sync::{Arc, Weak},
@@ -142,7 +143,7 @@ pub async fn run_stale_sweep(state: RouterState, mut shutdown: oneshot::Receiver
         if let Err(error) = sessions::sweep_projects(&state, None, false, Utc::now()).await {
             tracing::error!(
                 code = error.code,
-                message = error.message,
+                message = %error.message,
                 "background stale sweep failed"
             );
         }
@@ -178,17 +179,17 @@ async fn service_result<T>(
         Err(crate::service::ServiceError::ParentNotFound) => Err(ApiError {
             status: StatusCode::NOT_FOUND,
             code: "not_found",
-            message: "parent session not found",
+            message: "parent session not found".into(),
         }),
         Err(crate::service::ServiceError::ParentDeleted) => Err(ApiError {
             status: StatusCode::CONFLICT,
             code: "parent_deleted",
-            message: "parent session is deleted",
+            message: "parent session is deleted".into(),
         }),
         Err(crate::service::ServiceError::ParentUnavailable) => Err(ApiError {
             status: StatusCode::CONFLICT,
             code: "parent_unavailable",
-            message: "parent session is missing or deleted",
+            message: "parent session is missing or deleted".into(),
         }),
     }
 }
@@ -233,15 +234,15 @@ pub fn router_with_state(state: RouterState) -> Router {
 struct ApiError {
     status: StatusCode,
     code: &'static str,
-    message: &'static str,
+    message: Cow<'static, str>,
 }
 
 impl ApiError {
-    fn invalid(message: &'static str) -> Self {
+    fn invalid(message: impl Into<Cow<'static, str>>) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,
             code: "invalid_request",
-            message,
+            message: message.into(),
         }
     }
 
@@ -249,7 +250,7 @@ impl ApiError {
         Self {
             status: StatusCode::BAD_REQUEST,
             code: "invalid_key",
-            message: "key must be 1 to 64 characters of a-z, 0-9, '.' and '-' after normalization (whitespace, '_', '/' and ':' become '.')",
+            message: "key must be 1 to 64 characters of a-z, 0-9, '.' and '-' after normalization (whitespace, '_', '/' and ':' become '.')".into(),
         }
     }
 
@@ -257,7 +258,7 @@ impl ApiError {
         Self {
             status: StatusCode::CONFLICT,
             code: "cycle",
-            message: "session link would create a cycle",
+            message: "session link would create a cycle".into(),
         }
     }
 
@@ -265,7 +266,7 @@ impl ApiError {
         Self {
             status: StatusCode::CONFLICT,
             code: "cross_project",
-            message: "parent and child projects differ",
+            message: "parent and child projects differ".into(),
         }
     }
 
@@ -273,7 +274,7 @@ impl ApiError {
         Self {
             status: StatusCode::CONFLICT,
             code: "too_deep",
-            message: "session lineage exceeds depth limit",
+            message: "session lineage exceeds depth limit".into(),
         }
     }
 
@@ -282,7 +283,7 @@ impl ApiError {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             code: "internal",
-            message: "internal server error",
+            message: "internal server error".into(),
         }
     }
 
@@ -296,13 +297,13 @@ impl ApiError {
             Self {
                 status: StatusCode::SERVICE_UNAVAILABLE,
                 code: "store_unavailable",
-                message: "SQLite request failed",
+                message: "SQLite request failed".into(),
             }
         } else {
             Self {
                 status: StatusCode::INTERNAL_SERVER_ERROR,
                 code: "internal",
-                message: "internal server error",
+                message: "internal server error".into(),
             }
         }
     }
@@ -315,7 +316,7 @@ impl IntoResponse for ApiError {
             Json(ErrorBody {
                 error: ErrorDetail {
                     code: self.code.into(),
-                    message: self.message.into(),
+                    message: self.message.into_owned(),
                 },
             }),
         )
@@ -327,7 +328,7 @@ type ApiResult<T> = Result<Json<T>, ApiError>;
 
 fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
     body.map(|Json(value)| value)
-        .map_err(|_| ApiError::invalid("invalid JSON request"))
+        .map_err(|rejection| ApiError::invalid(json_problem::describe(&rejection)))
 }
 
 fn query_params<T>(query: Result<Query<T>, QueryRejection>) -> Result<T, ApiError> {
@@ -377,7 +378,7 @@ async fn authorize(State(state): State<RouterState>, request: Request, next: Nex
         ApiError {
             status: StatusCode::UNAUTHORIZED,
             code: "unauthorized",
-            message: "authentication required",
+            message: "authentication required".into(),
         }
         .into_response()
     }
@@ -387,7 +388,7 @@ async fn not_found() -> ApiError {
     ApiError {
         status: StatusCode::NOT_FOUND,
         code: "not_found",
-        message: "route not found",
+        message: "route not found".into(),
     }
 }
 
@@ -431,6 +432,7 @@ use crate::service::SessionUpdate;
 mod admin;
 mod digest;
 mod ingest;
+mod json_problem;
 mod project_primer;
 mod recall;
 mod search;

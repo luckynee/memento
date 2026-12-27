@@ -25,7 +25,7 @@ pub(super) async fn digest(
             return Err(ApiError {
                 status: StatusCode::BAD_REQUEST,
                 code: "invalid_profile",
-                message: "profile must be default or subagent",
+                message: "profile must be default or subagent".into(),
             });
         }
     };

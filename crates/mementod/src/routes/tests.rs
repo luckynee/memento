@@ -233,3 +233,76 @@
             now
         ));
     }
+
+    async fn problem_with<T: serde::de::DeserializeOwned + std::fmt::Debug>(
+        body: &'static str,
+        content_type: Option<&str>,
+    ) -> String {
+        use axum::extract::FromRequest;
+        let mut request = Request::builder().method(Method::POST);
+        if let Some(content_type) = content_type {
+            request = request.header("content-type", content_type);
+        }
+        let request = request.body(axum::body::Body::from(body)).unwrap();
+        let error = json_body(Json::<T>::from_request(request, &()).await)
+            .err()
+            .unwrap();
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+        assert_eq!(error.code, "invalid_request");
+        error.message.into_owned()
+    }
+
+    #[tokio::test]
+    async fn rejected_json_names_the_field_and_never_repeats_the_content() {
+        let json = Some("application/json");
+        let cases = [
+            (
+                r#"{"harness":"h","project":"p","query":"private words"}"#,
+                json,
+                "missing field `session`",
+            ),
+            (
+                r#"{"harness":"h","project":"p","session":"s","query":"q","k":"private words"}"#,
+                json,
+                "wrong value for `k`",
+            ),
+            (
+                r#"{"harness":"h","project":"p","session":"s","query":"q","scope":"private words"}"#,
+                json,
+                "wrong value for `scope`",
+            ),
+            (
+                r#"{"query": private words"#,
+                json,
+                "the body is not valid JSON",
+            ),
+            (
+                r#"{"query":"private words"}"#,
+                None,
+                "the content type must be application/json",
+            ),
+        ];
+        for (body, content_type, expected) in cases {
+            assert_eq!(
+                problem_with::<SearchRequest>(body, content_type).await,
+                format!("invalid JSON request: {expected}")
+            );
+        }
+        assert_eq!(
+            problem_with::<IngestRequest>(
+                r#"{"harness":"h","project":"p","session":"s","items":[{"role":"user","text":"private words"}]}"#,
+                json
+            )
+            .await,
+            "invalid JSON request: missing field `source_id` in `items[0]`"
+        );
+        for body in [
+            r#"{"harness":"h","project":"p","session":"s","items":[{"role":"missing field `private words`"}]}"#,
+            r#""private words""#,
+            r#"["missing field `private words`"]"#,
+        ] {
+            let problem = problem_with::<IngestWithRecall>(body, json).await;
+            assert!(problem.starts_with("invalid JSON request"), "{problem}");
+            assert!(!problem.contains("private words"), "{problem}");
+        }
+    }
