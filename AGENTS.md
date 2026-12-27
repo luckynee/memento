@@ -6,7 +6,7 @@ Session-continuation memory for coding-agent harnesses (OpenCode, Claude Code, C
 
 - `docs/MAP.md`: code map and verified runtime facts. Read before exploring; update it with verified, durable findings.
 - `docs/DESIGN.md`: architecture, HTTP API, segmentation, digest and adapter contracts. Read before changing behavior.
-- `docs/BENCHMARKS.md`: measured results and their caveats. Do not quote numbers that are not recorded there or in the map.
+- `docs/BENCHMARKS.md`: current results for users, with their limits. Do not quote numbers in user docs that are not recorded there.
 
 ## Layout
 
@@ -37,12 +37,22 @@ cd adapters/opencode && bun test && bun run typecheck
 scripts/sync-adapter-skills.sh --check
 ```
 
+## Writing user docs
+
+`README.md`, `docs/GUIDE.md`, `docs/BENCHMARKS.md` and the adapter READMEs are for people who use memento.
+
+- The README sells the product: what it does for the reader, one short results table, install, use. Details go to the guide and the benchmarks.
+- Describe test projects by what they are ("a receipt tool in JavaScript"), never by internal name. Leave out private models, private paths, commit hashes, session ids and test diaries.
+- Show only current results. Replace a result when a newer test supersedes it. Comparisons with earlier versions belong in the release notes.
+- Keep limits short, honest and next to the number they apply to.
+- Keep the full test record outside this repository.
+
 ## Measuring search accuracy
 
 - Report top 8: `memory_search` returns 8 hits by default. Other cutoffs are secondary.
 - Agents do the searching, so headline agent-written queries. Name the model that wrote them and the context it had (project primer, compaction digest, or none).
 - Raw user wording almost never reaches `memory_search`. Label raw vague or reworded questions as a worst case, never headline them, and do not tune for them alone.
-- State the embedder, scope, segment count, question count, and whether scoring was exact or judged. The shipped default is Arctic Embed S; V6b is a private model and is not released.
+- State the embedder, scope, segment count, question count, and whether scoring was exact or judged. Users get Arctic Embed S, so publish results for that model only.
 - Break results down by where the fact was stored. Command output is the weakest area and averages hide it.
 - Compare builds or models on the same stores and queries, with a paired interval. Do not present differences within noise as gains.
 - Search accuracy is not answer accuracy: it misses agents that never search, facts that were never stored, and wrong answers from correct hits. Say so when quoting it.
